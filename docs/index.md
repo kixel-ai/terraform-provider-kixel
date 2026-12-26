@@ -8,20 +8,20 @@ description: |-
 
 Manage [MoQ Pro](https://moq.pro) CDN resources through its `/v1` [management API](https://doc.moq.pro/api): projects, the signing keys that mint media tokens, recording rules, sync targets, and webhooks, with usage and recordings as data sources. Works with Terraform and OpenTofu.
 
-Create a **write** account token with access to all projects in [account settings](https://moq.pro/settings/tokens) and export it as `MOQ_TOKEN`. Point `MOQ_ENDPOINT` at another `/v1` base, such as staging, to manage that environment instead.
+Create a **write** account token with access to all projects in [account settings](https://moq.pro/settings/tokens) and export it as `KIXEL_TOKEN`. Point `KIXEL_ENDPOINT` at another `/v1` base, such as staging, to manage that environment instead.
 
 ```terraform
 terraform {
   required_providers {
-    moq = {
-      source = "moq-dev/moq"
+    kixel = {
+      source = "kixel-ai/kixel"
     }
   }
 }
 
-# Reads the account token from MOQ_TOKEN. Set MOQ_ENDPOINT, or endpoint here,
+# Reads the account token from KIXEL_TOKEN. Set KIXEL_ENDPOINT, or endpoint here,
 # for anything but production.
-provider "moq" {}
+provider "kixel" {}
 ```
 
 ## Quickstart
@@ -31,28 +31,28 @@ Create a project and a signing key that mints publish and watch tokens. This is 
 ```terraform
 terraform {
   required_providers {
-    moq = {
-      source = "moq-dev/moq"
+    kixel = {
+      source = "kixel-ai/kixel"
     }
   }
 }
 
-provider "moq" {}
+provider "kixel" {}
 
-resource "moq_project" "app" {}
+resource "kixel_project" "app" {}
 
-resource "moq_signing_key" "publish" {
-  project_id = moq_project.app.id
+resource "kixel_signing_key" "publish" {
+  project_id = kixel_project.app.id
   algorithm  = "HS256"
   label      = "Quickstart"
 }
 
 output "project_id" {
-  value = moq_project.app.id
+  value = kixel_project.app.id
 }
 
 output "key_id" {
-  value = moq_signing_key.publish.id
+  value = kixel_signing_key.publish.id
 }
 ```
 
@@ -69,5 +69,5 @@ The quickstart continues from `project_id` and `key_id` to a live broadcast.
 
 ### Optional
 
-- `endpoint` (String) API base URL including `/v1`. Defaults to the `MOQ_ENDPOINT` environment variable, then `https://api.moq.pro/v1`.
-- `token` (String, Sensitive) Account API token (`moqpro_...`) from [account settings](https://moq.pro/settings/tokens). Managing resources needs a `write` token; creating projects needs one with access to all projects. Defaults to the `MOQ_TOKEN` environment variable.
+- `endpoint` (String) API base URL including `/v1`. Defaults to the `KIXEL_ENDPOINT` environment variable, then `https://api.moq.pro/v1`.
+- `token` (String, Sensitive) Account API token (`moqpro_...`) from [account settings](https://moq.pro/settings/tokens). Managing resources needs a `write` token; creating projects needs one with access to all projects. Defaults to the `KIXEL_TOKEN` environment variable.

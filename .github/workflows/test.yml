@@ -65,8 +65,8 @@ jobs:
           - { name: tofu, version: "1.13.*" }
     env:
       TF_ACC: "1"
-      MOQ_TOKEN: ${{ secrets.MOQ_WTF_TOKEN }}
-      MOQ_ENDPOINT: https://api.moq.wtf/v1
+      KIXEL_TOKEN: ${{ secrets.MOQ_WTF_TOKEN }}
+      KIXEL_ENDPOINT: https://api.moq.wtf/v1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -86,4 +86,4 @@ jobs:
           provider_acceptance_tests: true
       - run: go test -v -timeout 15m ./internal/provider/
       - if: always()
-        run: go test -v ./internal/provider/ -sweep=wtf -sweep-run=moq_project
+        run: go test -v ./internal/provider/ -sweep=wtf -sweep-run=kixel_project
