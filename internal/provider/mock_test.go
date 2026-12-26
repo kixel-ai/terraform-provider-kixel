@@ -21,13 +21,14 @@ import (
 // mockV1 is intentionally small and stateful. It exercises the same provider
 // protocol as the real API without requiring credentials or a network service.
 type mockV1 struct {
-	mu       sync.Mutex
-	project  client.Project
-	public   client.PublicAccess
-	limits   client.SessionLimits
-	auth     client.AuthEndpoint
-	deleted  bool
-	failures map[string][]mockFailure
+	mu               sync.Mutex
+	project          client.Project
+	public           client.PublicAccess
+	limits           client.SessionLimits
+	auth             client.AuthEndpoint
+	deleted          bool
+	failures         map[string][]mockFailure
+	postPatchFailure *mockFailure
 }
 
 type mockFailure struct {
@@ -51,6 +52,12 @@ func (m *mockV1) failNext(method string, status int, code, message string) {
 	defer m.mu.Unlock()
 	key := method + " /v1/projects/demo-project"
 	m.failures[key] = append(m.failures[key], mockFailure{status: status, code: code, message: message})
+}
+
+func (m *mockV1) failReadAfterPatch(status int, code, message string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.postPatchFailure = &mockFailure{status: status, code: code, message: message}
 }
 
 func (m *mockV1) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +106,12 @@ func (m *mockV1) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if name, ok := body["name"].(string); ok {
 				m.project.Name = name
+			}
+			if m.postPatchFailure != nil {
+				failure := *m.postPatchFailure
+				m.postPatchFailure = nil
+				key := http.MethodGet + " /v1/projects/demo-project"
+				m.failures[key] = append(m.failures[key], failure)
 			}
 			m.json(w, http.StatusOK, m.project)
 		case http.MethodDelete:
@@ -274,7 +287,7 @@ resource "kixel_auth_endpoint" "test" {
 			},
 			{
 				PreConfig: func() {
-					mock.failNext(http.MethodGet, http.StatusForbidden, "forbidden", "refresh refused")
+					mock.failReadAfterPatch(http.StatusForbidden, "forbidden", "refresh refused")
 				},
 				Config:      strings.ReplaceAll(config, `name = "Demo"`, `name = "Renamed"`),
 				ExpectError: regexp.MustCompile("Reading project"),
