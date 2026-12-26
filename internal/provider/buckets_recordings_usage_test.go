@@ -115,6 +115,7 @@ func TestProviderValidatesManagedRecordingRuleWithoutFormat(t *testing.T) {
 	}
 	values["project_id"] = tftypes.NewValue(tftypes.String, "p")
 	values["prefix"] = tftypes.NewValue(tftypes.String, "live")
+	values["retention_days"] = tftypes.NewValue(tftypes.Number, 30)
 	dynamic, err := tfprotov6.NewDynamicValue(ruleSchema.ValueType(), tftypes.NewValue(ruleSchema.ValueType(), values))
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +147,7 @@ func TestProviderPlansRecordingRuleCreateWithoutPriorState(t *testing.T) {
 	}
 	values["project_id"] = tftypes.NewValue(tftypes.String, "p")
 	values["prefix"] = tftypes.NewValue(tftypes.String, "live")
+	values["retention_days"] = tftypes.NewValue(tftypes.Number, 30)
 	configValue := tftypes.NewValue(ruleSchema.ValueType(), values)
 	dynamic, err := tfprotov6.NewDynamicValue(ruleSchema.ValueType(), configValue)
 	if err != nil {
@@ -159,6 +161,24 @@ func TestProviderPlansRecordingRuleCreateWithoutPriorState(t *testing.T) {
 		if diagnostic.Severity == tfprotov6.DiagnosticSeverityError {
 			t.Fatalf("unexpected plan error: %s: %s", diagnostic.Summary, diagnostic.Detail)
 		}
+	}
+	planned, err := resp.PlannedState.Unmarshal(ruleSchema.ValueType())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plannedMap map[string]tftypes.Value
+	if err := planned.As(&plannedMap); err != nil {
+		t.Fatal(err)
+	}
+	format := plannedMap["format"]
+	var formatString string
+	if format.IsKnown() && !format.IsNull() {
+		if err := format.As(&formatString); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if format.IsNull() || format.IsKnown() && formatString != "archive" {
+		t.Fatalf("planned format = %v", format)
 	}
 }
 

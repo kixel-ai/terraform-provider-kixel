@@ -132,6 +132,7 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 	} else {
 		plan.Format = types.StringValue("archive")
 	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("format"), plan.Format)...)
 	effective := types.Int64Null()
 	if !hasBucket {
 		effective = types.Int64Value(7)
