@@ -92,7 +92,6 @@ rotation on both resources.
 ## Required
 
 - [Sync projects and add public access, limits, and auth endpoint](/quest/m0/v2-contract-sync/projects-access-limits.md) - adds `kixel_auth_endpoint`
-- [Sync signing keys, sync targets, and webhooks to v2](/quest/m0/v2-contract-sync/keys-sync-webhooks.md) - syncs `kixel_webhook` to `/v1`
 
 ## Related
 
