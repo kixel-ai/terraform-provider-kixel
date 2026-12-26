@@ -177,7 +177,7 @@ func TestProviderPlansRecordingRuleCreateWithoutPriorState(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if format.IsNull() || format.IsKnown() && formatString != "archive" {
+	if !format.IsKnown() || format.IsNull() || formatString != "archive" {
 		t.Fatalf("planned format = %v", format)
 	}
 }
