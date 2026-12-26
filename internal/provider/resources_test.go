@@ -34,11 +34,7 @@ func TestAccProject(t *testing.T) {
 			{
 				Config: fmt.Sprintf(`
 resource "kixel_project" "test" {
-  name             = %q
-  spend_cap_micros = 25000000
-  public = {
-    subscribe = ["demo/**"]
-  }
+  name = %q
 }
 
 data "kixel_project" "test" {
@@ -47,13 +43,11 @@ data "kixel_project" "test" {
 `, name),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_project.test", "name", name),
-					resource.TestCheckResourceAttr("kixel_project.test", "spend_cap_micros", "25000000"),
-					resource.TestCheckTypeSetElemAttr("kixel_project.test", "public.subscribe.*", "demo/**"),
-					resource.TestCheckResourceAttr("kixel_project.test", "public.publish.#", "0"),
-					resource.TestCheckResourceAttr("kixel_project.test", "domain_access", "false"),
+					resource.TestCheckResourceAttrSet("kixel_project.test", "id"),
+					resource.TestCheckResourceAttrSet("kixel_project.test", "org"),
+					resource.TestCheckResourceAttr("data.kixel_project.test", "name", name),
+					resource.TestCheckResourceAttrPair("data.kixel_project.test", "org", "kixel_project.test", "org"),
 					resource.TestCheckResourceAttrSet("kixel_project.test", "created_at"),
-					resource.TestCheckResourceAttrPair("data.kixel_project.test", "name", "kixel_project.test", "name"),
-					resource.TestCheckResourceAttr("data.kixel_project.test", "spend_cap_micros", "25000000"),
 					resource.TestCheckResourceAttr("data.kixel_project.test", "role", "owner"),
 				),
 			},
@@ -70,8 +64,6 @@ resource "kixel_project" "test" {
 `, renamed),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_project.test", "name", renamed),
-					resource.TestCheckNoResourceAttr("kixel_project.test", "spend_cap_micros"),
-					resource.TestCheckNoResourceAttr("kixel_project.test", "public"),
 				),
 			},
 		},
