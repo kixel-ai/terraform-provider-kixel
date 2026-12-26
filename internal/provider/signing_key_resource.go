@@ -283,7 +283,7 @@ func (r *signingKeyResource) ImportState(ctx context.Context, req resource.Impor
 
 func (r *signingKeyResource) secret(ctx context.Context, pid, kid string) (string, error) {
 	var private client.PrivateKey
-	err := r.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(pid, "keys", kid, "private"), Out: &private})
+	err := r.client.Do(ctx, client.Request{Method: http.MethodPost, Path: projectPath(pid, "keys", kid, "private"), Safe: true, Out: &private})
 	return private.PrivateKey, err
 }
 

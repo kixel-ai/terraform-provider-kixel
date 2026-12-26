@@ -3,10 +3,17 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -36,7 +43,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"id": "p1"})
 }
 
-func testClient(t *testing.T, s *server) *Client {
+func testClient(t *testing.T, s http.Handler) *Client {
 	t.Helper()
 	ts := httptest.NewServer(s)
 	t.Cleanup(ts.Close)
@@ -44,7 +51,7 @@ func testClient(t *testing.T, s *server) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.baseWait, c.maxWait = 0, time.Second
+	c.baseWait = 0
 	return c
 }
 
@@ -58,15 +65,21 @@ func TestRetries(t *testing.T) {
 		ok       bool
 	}{
 		{"get retries a 503", Request{Method: http.MethodGet}, []int{503, 200}, nil, 2, true},
-		{"get gives up after the budget", Request{Method: http.MethodGet}, []int{503}, nil, 4, false},
+		{"get gives up after the budget", Request{Method: http.MethodGet}, []int{503}, nil, 6, false},
 		{"404 is permanent", Request{Method: http.MethodGet}, []int{404}, nil, 1, false},
 		{"501 is permanent", Request{Method: http.MethodGet}, []int{501}, nil, 1, false},
 		{"patch does not retry an ambiguous 503", Request{Method: http.MethodPatch, Body: map[string]any{}}, []int{503, 200}, nil, 1, false},
+		{"unkeyed PUT does not retry", Request{Method: http.MethodPut}, []int{503, 200}, []string{"unavailable"}, 1, false},
+		{"keyed PUT retries", Request{Method: http.MethodPut, IdempotencyKey: "k"}, []int{503, 201}, nil, 2, true},
+		{"repeatable PUT retries", Request{Method: http.MethodPut, Safe: true}, []int{503, 200}, nil, 2, true},
+		{"read-like POST retries", Request{Method: http.MethodPost, Safe: true}, []int{503, 200}, nil, 2, true},
+		{"retired conflict code is permanent", Request{Method: http.MethodPost, IdempotencyKey: "k"}, []int{409}, []string{"idempotency_in_progress"}, 1, false},
+		{"patch retries unavailable", Request{Method: http.MethodPatch, Body: map[string]any{}}, []int{503, 200}, []string{"unavailable"}, 2, true},
 		{"patch retries a 429", Request{Method: http.MethodPatch, Body: map[string]any{}}, []int{429, 200}, nil, 2, true},
 		{"keyed create retries a 503", Request{Method: http.MethodPost, Body: map[string]any{}, IdempotencyKey: "k"}, []int{503, 201}, nil, 2, true},
 		{"unkeyed post does not retry a 503", Request{Method: http.MethodPost}, []int{503, 200}, nil, 1, false},
 		{"keyed create retries 425 in flight", Request{Method: http.MethodPost, IdempotencyKey: "k"}, []int{425, 201}, nil, 2, true},
-		{"keyed create retries 409 in progress", Request{Method: http.MethodPost, IdempotencyKey: "k"}, []int{409, 201}, []string{"idempotency_in_progress"}, 2, true},
+		{"keyed create retries held", Request{Method: http.MethodPost, IdempotencyKey: "k"}, []int{409, 201}, []string{"held"}, 2, true},
 		{"other 409 is permanent", Request{Method: http.MethodPost, IdempotencyKey: "k"}, []int{409, 201}, []string{"already_exists"}, 1, false},
 	}
 	for _, tc := range cases {
@@ -74,7 +87,7 @@ func TestRetries(t *testing.T) {
 			s := &server{statuses: tc.statuses, codes: tc.codes}
 			c := testClient(t, s)
 			tc.req.Path = "/projects"
-			err := c.Do(context.Background(), tc.req)
+			err := c.Do(t.Context(), tc.req)
 			if (err == nil) != tc.ok {
 				t.Fatalf("err = %v, want ok %v", err, tc.ok)
 			}
@@ -85,15 +98,15 @@ func TestRetries(t *testing.T) {
 	}
 }
 
-func TestIdempotencyKeyIsStableAndQuoted(t *testing.T) {
+func TestIdempotencyKeyIsStableAndVisibleASCII(t *testing.T) {
 	s := &server{statuses: []int{503, 503, 201}}
 	c := testClient(t, s)
 	key := NewIdempotencyKey()
-	if err := c.Do(context.Background(), Request{Method: http.MethodPost, Path: "/projects", Body: map[string]any{}, IdempotencyKey: key}); err != nil {
+	if err := c.Do(t.Context(), Request{Method: http.MethodPost, Path: "/projects", Body: map[string]any{}, IdempotencyKey: key}); err != nil {
 		t.Fatal(err)
 	}
 	for _, h := range s.headers {
-		if got := h.Get("Idempotency-Key"); got != strconv.Quote(key) {
+		if got := h.Get("Idempotency-Key"); got != key {
 			t.Fatalf("Idempotency-Key = %s, want %q", got, key)
 		}
 	}
@@ -110,7 +123,7 @@ func TestRetryAfterBeyondBudgetIsReturned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = c.Do(context.Background(), Request{Method: http.MethodGet, Path: "/projects"})
+	err = c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
 	if !HasCode(err, "rate_limited") {
 		t.Fatalf("err = %v, want the rate_limited refusal without waiting", err)
 	}
@@ -126,8 +139,8 @@ func TestErrorWithoutEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = c.Do(context.Background(), Request{Method: http.MethodGet, Path: "/projects"})
-	if err == nil || err.Error() != "403 unknown: blocked by proxy" {
+	err = c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
+	if err == nil || !strings.Contains(err.Error(), "403 unknown: blocked by proxy\nCheck the token") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -135,6 +148,306 @@ func TestErrorWithoutEnvelope(t *testing.T) {
 func TestEndpointMustIncludeVersion(t *testing.T) {
 	if _, err := New("https://api.moq.pro", "moqpro_test", "test"); err == nil {
 		t.Fatal("accepted an endpoint without /v1")
+	}
+}
+
+func TestNewRejectsEndpointComponentsAndTokenWhitespace(t *testing.T) {
+	for _, endpoint := range []string{
+		"https://user:pass@example.test/v1",
+		"https://example.test/v1?region=one",
+		"https://example.test/v1#fragment",
+		"https://example.test/v1?",
+		"https://example.test/v1#",
+		"https://:443/v1",
+		"https://example.test:65536/v1",
+	} {
+		if _, err := New(endpoint, "kixel_test", "test"); err == nil {
+			t.Fatalf("accepted invalid endpoint %q", endpoint)
+		}
+	}
+	for _, token := range []string{"kixel_test\n", "kixel test", "kixel\x00test", "kixel\u00a0test", "kixel\x7ftest"} {
+		if _, err := New("https://example.test/v1", token, "test"); err == nil {
+			t.Fatalf("accepted invalid token %q", token)
+		}
+	}
+}
+
+func TestRetryAfter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for raw, want := range map[string]time.Duration{
+			" 12 ":       12 * time.Second,
+			"9223372036": 9223372036 * time.Second,
+			"9223372037": 0, "18446744073709551616": 0,
+			"NaN": 0, "+Inf": 0, "-Inf": 0, "-1": 0, "1e100": 0, "1.5": 0,
+			time.Now().UTC().Add(30 * time.Second).Format(http.TimeFormat): 30 * time.Second,
+			time.Now().UTC().Add(-time.Second).Format(http.TimeFormat):     0,
+			"Fri, 31 Dec 9999 23:59:59 GMT":                                0,
+		} {
+			if got := retryAfter(http.Header{"Retry-After": {raw}}); got != want {
+				t.Errorf("Retry-After %q = %s, want %s", raw, got, want)
+			}
+		}
+	})
+}
+
+func TestIdempotencyKeyBoundaries(t *testing.T) {
+	s := &server{statuses: []int{201}}
+	c := testClient(t, s)
+	for _, key := range []string{"a b", "a\nb", "a\x7f", "é", strings.Repeat("a", 256)} {
+		err := c.Do(t.Context(), Request{Method: http.MethodPost, IdempotencyKey: key})
+		if err == nil || !strings.Contains(err.Error(), "Idempotency-Key") {
+			t.Errorf("key %q: %v", key, err)
+		}
+	}
+	key := "!" + strings.Repeat("~", 254)
+	if err := c.Do(t.Context(), Request{Method: http.MethodPost, IdempotencyKey: key}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.headers) != 1 || s.headers[0].Get("Idempotency-Key") != key {
+		t.Fatal("expected only the valid, unquoted 255-byte key to reach the server")
+	}
+}
+
+func TestFinalRetryAfterIsIncludedInError(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		code   string
+		method string
+		key    string
+	}{
+		{name: "rate limited", status: http.StatusTooManyRequests, code: "rate_limited", method: http.MethodGet},
+		{name: "held", status: http.StatusConflict, code: "held", method: http.MethodPost, key: "create-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Retry-After", "2")
+				w.WriteHeader(tc.status)
+				_, _ = fmt.Fprintf(w, `{"code":%q,"message":"slow down"}`, tc.code)
+			}))
+			t.Cleanup(ts.Close)
+			c, err := New(ts.URL+"/v1", "kixel_test", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.attempts = 1
+			err = c.Do(t.Context(), Request{Method: tc.method, Path: "/projects", IdempotencyKey: tc.key})
+			if err == nil || !strings.Contains(err.Error(), "retry after 2s") {
+				t.Fatalf("err = %v, want Retry-After", err)
+			}
+			var apiErr *Error
+			if !errors.As(err, &apiErr) || apiErr.RetryAfter != 2*time.Second {
+				t.Fatalf("error = %#v, want RetryAfter 2s", apiErr)
+			}
+		})
+	}
+}
+
+func TestLegacyTokenHint(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"code":"unauthenticated","message":"invalid token"}`))
+	}))
+	t.Cleanup(ts.Close)
+	c, err := New(ts.URL+"/v1", "moqpro_legacy", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
+	if err == nil || !strings.Contains(err.Error(), "kixel_ Organization or Project token") {
+		t.Fatalf("err = %v, want migration hint", err)
+	}
+}
+
+// Run the real retry loop against a virtual clock. No network or wall
+// time is needed to check exact Retry-After floors and cancellation.
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestParallelProbeDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, err := New(DefaultEndpoint, "kixel_test", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Both probe slots start busy, then two free up per second.
+		c.baseWait = 0
+		start := time.Now()
+		var waves [6]atomic.Int32
+		c.http.Transport = transport(func(*http.Request) (*http.Response, error) {
+			wave := time.Since(start) / time.Second
+			if wave >= 6 {
+				return nil, fmt.Errorf("unexpected probe after %s", time.Since(start))
+			}
+			if waves[wave].Add(1) <= 2 && wave > 0 {
+				return &http.Response{StatusCode: 201, Body: http.NoBody}, nil
+			}
+			return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"1"}}, Body: http.NoBody}, nil
+		})
+		var probes sync.WaitGroup
+		for range 10 {
+			probes.Go(func() {
+				if err := c.Do(t.Context(), Request{Method: http.MethodPost, Path: "/projects/p/buckets", IdempotencyKey: NewIdempotencyKey()}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		probes.Wait()
+		for i, want := range []int32{10, 10, 8, 6, 4, 2} {
+			if got := waves[i].Load(); got != want {
+				t.Errorf("wave %d: %d probes, want %d", i, got, want)
+			}
+		}
+	})
+}
+
+func TestHeldWaitAndCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, err := New(DefaultEndpoint, "kixel_test", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		c.http.Transport = transport(func(*http.Request) (*http.Response, error) {
+			calls++
+			if calls == 2 {
+				return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+			}
+			return &http.Response{StatusCode: 409, Header: http.Header{"Retry-After": {"30"}},
+				Body: io.NopCloser(strings.NewReader(`{"code":"held","message":"busy"}`))}, nil
+		})
+		req := Request{Method: http.MethodPost, IdempotencyKey: "k"}
+		start := time.Now()
+		if err := c.Do(t.Context(), req); err != nil || time.Since(start) != 30*time.Second {
+			t.Fatalf("held after %s: %v", time.Since(start), err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := c.Do(ctx, req); !errors.Is(err, context.DeadlineExceeded) || calls != 3 {
+			t.Fatalf("calls = %d, err = %v", calls, err)
+		}
+	})
+}
+
+func TestMidBodyEOF(t *testing.T) {
+	for _, tc := range []struct {
+		method, key, body string
+		attempts          int32
+	}{
+		{http.MethodPost, "create-1", `{"name":"test"}`, 2},
+		{http.MethodGet, "", "", 2},
+		{http.MethodPut, "", `{"name":"test"}`, 1},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			var calls atomic.Int32
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				data, err := io.ReadAll(r.Body)
+				if err != nil || string(data) != tc.body || r.Header.Get("Idempotency-Key") != tc.key {
+					t.Errorf("unexpected request body %q, key %q, error %v", data, r.Header.Get("Idempotency-Key"), err)
+				}
+				if calls.Add(1) == 1 {
+					w.Header().Set("Content-Length", "20")
+					_, _ = io.WriteString(w, `{"id":`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"id":"ok"}`)
+			}))
+			var out map[string]string
+			req := Request{Method: tc.method, Path: "/projects", IdempotencyKey: tc.key, Out: &out}
+			if tc.body != "" {
+				req.Body = map[string]string{"name": "test"}
+			}
+			err := c.Do(t.Context(), req)
+			if tc.attempts == 1 {
+				if !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Fatalf("want unexpected EOF, got %v", err)
+				}
+			} else if err != nil || out["id"] != "ok" {
+				t.Fatalf("err = %v, out = %v", err, out)
+			}
+			if calls.Load() != tc.attempts {
+				t.Fatalf("calls = %d, want %d", calls.Load(), tc.attempts)
+			}
+		})
+	}
+}
+
+func TestOversizedResponseRejected(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, strings.Repeat("x", maxResponseBytes+1))
+	}))
+	t.Cleanup(ts.Close)
+	c, err := New(ts.URL+"/v1", "kixel_test", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
+	if err == nil || !strings.Contains(err.Error(), "exceeds 16 MiB") {
+		t.Fatalf("err = %v, want oversized body error", err)
+	}
+}
+
+func TestPagination(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cursors  []string
+		maxPages uint
+		wantErr  string
+	}{
+		{"empty cursor", []string{""}, 0, "empty nextCursor"},
+		{"cycle", []string{"a", "b", "a"}, 0, "repeated nextCursor"},
+		{"initial cursor", []string{"start"}, 0, "repeated nextCursor"},
+		{"limit", []string{"a", "b"}, 2, "maximum of 2 pages"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				i := int(calls.Add(1)) - 1
+				if i >= len(tc.cursors) {
+					http.Error(w, "unexpected extra page", http.StatusBadRequest)
+					return
+				}
+				cursor := "start"
+				if i > 0 {
+					cursor = tc.cursors[i-1]
+				}
+				q := r.URL.Query()
+				if q.Get("limit") != "10000" || q.Get("cursor") != cursor || q.Get("period") != "hour" {
+					t.Errorf("unexpected query %s", r.URL.RawQuery)
+				}
+				_, _ = fmt.Fprintf(w, `{"items":[1],"nextCursor":%q}`, tc.cursors[i])
+			}))
+			query := url.Values{"limit": {"10000"}, "cursor": {"start"}, "period": {"hour"}}
+			got, err := List[int](t.Context(), c.WithMaxPages(tc.maxPages), "/projects/p/usage", query)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || got != nil || int(calls.Load()) != len(tc.cursors) || query.Get("cursor") != "start" {
+				t.Fatalf("items = %v, err = %v, calls = %d, query = %v", got, err, calls.Load(), query)
+			}
+		})
+	}
+}
+
+func TestPageBudgetAllowsCompletion(t *testing.T) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("limit") != "200" {
+			t.Errorf("query: %s", r.URL.RawQuery)
+		}
+		if r.URL.Query().Get("cursor") == "" {
+			_, _ = io.WriteString(w, `{"items":[1],"nextCursor":"next"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"items":[2],"nextCursor":null}`)
+	}))
+	first, err := Find(t.Context(), c.WithMaxPages(1), "/projects", func(i int) bool { return i == 1 })
+	if err != nil || first == nil || *first != 1 {
+		t.Fatalf("Find = %v, %v", first, err)
+	}
+	got, err := List[int](t.Context(), c.WithMaxPages(2), "/projects", nil)
+	if err != nil || len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("List = %v, %v", got, err)
 	}
 }
 

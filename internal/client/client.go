@@ -11,78 +11,107 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // DefaultEndpoint is production; staging is https://api.moq.wtf/v1.
 const DefaultEndpoint = "https://api.moq.pro/v1"
+
+const maxResponseBytes = 16 << 20
+
+var idempotencyKey = regexp.MustCompile("^[!-~]{1,255}$")
 
 type Client struct {
 	endpoint  string
 	token     string
 	userAgent string
 	http      *http.Client
+	maxPages  uint
 
-	// Retry budget: 4 attempts, waiting 200 ms doubling to 5 s, with jitter.
+	// Six attempts let ten concurrent probes drain two at a time. Accept
+	// Retry-After windows up to 30 seconds, subject to the caller's context.
 	attempts int
 	baseWait time.Duration
 	maxWait  time.Duration
 }
 
 func New(endpoint, token, userAgent string) (*Client, error) {
-	u, err := url.Parse(endpoint)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return nil, fmt.Errorf("endpoint %q is not an http(s) URL", endpoint)
+	if err := ValidateEndpoint(endpoint); err != nil {
+		return nil, err
 	}
-	if !strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/v1") {
-		return nil, fmt.Errorf("endpoint %q must include the /v1 path, for example %s", endpoint, DefaultEndpoint)
-	}
-	if token == "" {
-		return nil, errors.New("an account API token is required")
+	if err := ValidateToken(token); err != nil {
+		return nil, err
 	}
 	return &Client{
 		endpoint:  strings.TrimRight(endpoint, "/"),
 		token:     token,
 		userAgent: userAgent,
 		http:      &http.Client{Timeout: 60 * time.Second},
-		attempts:  4,
+		attempts:  6,
 		baseWait:  200 * time.Millisecond,
-		maxWait:   5 * time.Second,
+		maxWait:   30 * time.Second,
 	}, nil
+}
+
+// ValidateEndpoint checks the URL shape accepted by the /v1 API.
+func ValidateEndpoint(endpoint string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+		return errors.New("the endpoint must be an HTTP or HTTPS URL with a host")
+	}
+	// Empty query and fragment delimiters also swallow an appended path.
+	if u.User != nil || strings.ContainsAny(endpoint, "?#") {
+		return errors.New("the endpoint must not include userinfo, a query string, or a fragment")
+	}
+	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return errors.New("the endpoint has an invalid port")
+		}
+	}
+	if !strings.HasSuffix(strings.TrimRight(u.EscapedPath(), "/"), "/v1") {
+		return fmt.Errorf("the endpoint must end in /v1, for example %s", DefaultEndpoint)
+	}
+	return nil
+}
+
+// ValidateToken checks that a token can be sent in an HTTP header.
+func ValidateToken(token string) error {
+	if token == "" {
+		return errors.New("an account API token is required")
+	}
+	for _, r := range token {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return errors.New("the API token must not contain whitespace or control characters. Use trimspace(file(...)) to remove trailing newlines")
+		}
+	}
+	return nil
 }
 
 // Error is the API's refusal envelope.
 type Error struct {
-	Status      int          `json:"-"`
-	Code        string       `json:"code"`
-	Message     string       `json:"message"`
-	Errors      []FieldError `json:"errors,omitempty"`
-	LockedUntil string       `json:"lockedUntil,omitempty"`
-}
-
-type FieldError struct {
-	Path    []any  `json:"path"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Status     int           `json:"-"`
+	Code       string        `json:"code"`
+	Message    string        `json:"message"`
+	RetryAfter time.Duration `json:"-"`
+	hint       string
 }
 
 func (e *Error) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d %s: %s", e.Status, e.Code, e.Message)
-	for _, f := range e.Errors {
-		path := make([]string, len(f.Path))
-		for i, p := range f.Path {
-			path[i] = fmt.Sprint(p)
-		}
-		fmt.Fprintf(&b, "\n  %s: %s", strings.Join(path, "."), f.Message)
+	if e.RetryAfter > 0 {
+		fmt.Fprintf(&b, " (retry after %s)", e.RetryAfter)
 	}
-	if e.LockedUntil != "" {
-		fmt.Fprintf(&b, " (locked until %s)", e.LockedUntil)
+	if e.hint != "" {
+		fmt.Fprintf(&b, "\n%s", e.hint)
 	}
 	return b.String()
 }
@@ -113,6 +142,7 @@ type Request struct {
 	Query          url.Values
 	Body           any
 	IdempotencyKey string
+	Safe           bool // Opt in for repeatable updates and reads. Creates need an Idempotency-Key.
 	Out            any
 }
 
@@ -124,6 +154,9 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 			return err
 		}
 	}
+	if r.IdempotencyKey != "" && !idempotencyKey.MatchString(r.IdempotencyKey) {
+		return errors.New("invalid Idempotency-Key: must be 1-255 visible ASCII characters")
+	}
 	target := c.endpoint + r.Path
 	if len(r.Query) > 0 {
 		target += "?" + r.Query.Encode()
@@ -131,26 +164,30 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 
 	// Only a request that is safe to repeat retries an ambiguous failure: a
 	// non-idempotent PATCH or POST might have taken effect before it surfaced.
-	safe := r.Method == http.MethodGet || r.Method == http.MethodDelete || r.IdempotencyKey != ""
+	safe := r.Safe || r.Method == http.MethodGet || r.Method == http.MethodDelete || r.IdempotencyKey != ""
 
 	for attempt := 1; ; attempt++ {
 		last := attempt >= c.attempts
 		res, err := c.send(ctx, r, target, body)
-		if err != nil {
-			if ctx.Err() != nil || !safe || last {
+		var data []byte
+		var floor time.Duration
+		if err == nil {
+			data, err = io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+			_ = res.Body.Close()
+			if len(data) > maxResponseBytes {
+				return fmt.Errorf("%s %s: response body exceeds 16 MiB", r.Method, r.Path)
+			}
+			floor = retryAfter(res.Header)
+		}
+
+		switch {
+		case err != nil:
+			// A dropped response can follow a committed write. Reuse exactly
+			// the same body and key, and respect any headers already received.
+			if ctx.Err() != nil || !safe || last || floor > c.maxWait {
 				return err
 			}
-			if err := c.wait(ctx, attempt, 0); err != nil {
-				return err
-			}
-			continue
-		}
-		data, err := io.ReadAll(res.Body)
-		_ = res.Body.Close()
-		if err != nil {
-			return err
-		}
-		if res.StatusCode < 300 {
+		case res.StatusCode < 300:
 			if r.Out == nil || len(data) == 0 {
 				return nil
 			}
@@ -158,23 +195,18 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 				return fmt.Errorf("%s %s: decoding response: %w", r.Method, r.Path, err)
 			}
 			return nil
+		default:
+			apiErr := &Error{Status: res.StatusCode, RetryAfter: floor}
+			if json.Unmarshal(data, apiErr) != nil || apiErr.Code == "" {
+				apiErr.Code = "unknown"
+				apiErr.Message = strings.TrimSpace(string(data))
+			}
+			if last || floor > c.maxWait || !retryable(r.Method, apiErr.Status, apiErr.Code, safe) {
+				apiErr.hint = apiErr.remediation(c.token)
+				return apiErr
+			}
 		}
-
-		apiErr := &Error{Status: res.StatusCode}
-		if json.Unmarshal(data, apiErr) != nil || apiErr.Code == "" {
-			apiErr.Code = "unknown"
-			apiErr.Message = strings.TrimSpace(string(data))
-		}
-		if last || !retryable(res.StatusCode, apiErr.Code, safe) {
-			return apiErr
-		}
-		// Retry-After is a floor on the backoff, never a replacement. An ask
-		// longer than this call can wait is returned rather than ignored.
-		asked := retryAfter(res.Header)
-		if asked > c.maxWait {
-			return apiErr
-		}
-		if err := c.wait(ctx, attempt, asked); err != nil {
+		if err := c.wait(ctx, attempt, floor); err != nil {
 			return err
 		}
 	}
@@ -200,32 +232,54 @@ func (c *Client) send(ctx context.Context, r Request, target string, body []byte
 		}
 	}
 	if r.IdempotencyKey != "" {
-		// A Structured Field string: the key is quoted.
-		req.Header.Set("Idempotency-Key", strconv.Quote(r.IdempotencyKey))
+		req.Header.Set("Idempotency-Key", r.IdempotencyKey)
 	}
 	return c.http.Do(req)
 }
 
-// retryable reports whether a refusal is transient. A 429 was refused before
-// any work, so it always retries. Otherwise only a safe request retries, and
-// only on a transient status or an in-flight idempotent create. Every other
-// refusal, including an unrecognized one, is permanent.
-func retryable(status int, code string, safe bool) bool {
-	if status == http.StatusTooManyRequests {
-		return true
-	}
-	if !safe {
-		return false
-	}
-	switch status {
+func (e *Error) remediation(token string) string {
+	switch e.Status {
+	case http.StatusUnauthorized:
+		if strings.HasPrefix(token, "moqpro_") {
+			return "Replace the legacy moqpro_ token with a kixel_ Organization or Project token."
+		}
+	case http.StatusForbidden:
+		return "Check the token's organization, project access and grants for this operation."
 	case http.StatusConflict:
-		return code == "idempotency_in_progress"
-	case http.StatusRequestTimeout, http.StatusTooEarly:
+		switch e.Code {
+		case "held":
+			if e.RetryAfter == 0 {
+				return "Wait for the current holder to finish before retrying."
+			}
+		case "already_exists":
+			return "Import the existing resource or choose a different name."
+		case "limit_reached":
+			return "Check the resource limit and free capacity before retrying."
+		default:
+			return "Run terraform plan to refresh state and resolve the conflict before retrying."
+		}
+	case http.StatusNotImplemented:
+		return "Check whether the configured endpoint supports this feature for the resource."
+	}
+	return ""
+}
+
+// Explicit refusals can be retried even on writes. Only repeatable requests
+// may retry timeouts and ambiguous server errors.
+func retryable(method string, status int, code string, safe bool) bool {
+	switch status {
+	case http.StatusTooManyRequests:
 		return true
+	case http.StatusConflict:
+		return code == "held"
+	case http.StatusServiceUnavailable:
+		return safe || method == http.MethodPatch && code == "unavailable"
+	case http.StatusRequestTimeout, http.StatusTooEarly:
+		return safe
 	case http.StatusNotImplemented, http.StatusHTTPVersionNotSupported:
 		return false
 	default:
-		return status >= 500
+		return safe && status >= 500
 	}
 }
 
@@ -234,11 +288,20 @@ func retryAfter(h http.Header) time.Duration {
 	if raw == "" {
 		return 0
 	}
-	secs, err := strconv.ParseFloat(raw, 64)
-	if err != nil || secs < 0 {
+	// RFC 9110 delay-seconds is a decimal integer. Check the duration
+	// range before converting, without float rounding at the boundary.
+	if secs, err := strconv.ParseUint(raw, 10, 64); err == nil {
+		if secs > math.MaxInt64/uint64(time.Second) {
+			return 0
+		}
+		return time.Duration(secs) * time.Second
+	}
+	when, err := http.ParseTime(raw)
+	now := time.Now()
+	if err != nil || when.After(now.Add(math.MaxInt64)) {
 		return 0
 	}
-	return time.Duration(secs * float64(time.Second))
+	return max(0, when.Sub(now))
 }
 
 // wait sleeps an exponential, equal-jittered backoff of at least floor.
@@ -261,6 +324,13 @@ type page[T any] struct {
 	NextCursor *string `json:"nextCursor"`
 }
 
+// WithMaxPages returns a copy that fails List and Find if they need more
+// than n pages. Zero leaves the page count unrestricted.
+func (c Client) WithMaxPages(n uint) *Client {
+	c.maxPages = n
+	return &c
+}
+
 // List reads every page of a paginated collection.
 func List[T any](ctx context.Context, c *Client, path string, query url.Values) ([]T, error) {
 	var all []T
@@ -268,7 +338,10 @@ func List[T any](ctx context.Context, c *Client, path string, query url.Values) 
 		all = append(all, item)
 		return false
 	})
-	return all, err
+	if err != nil {
+		return nil, err
+	}
+	return all, nil
 }
 
 // Find pages through a collection until match accepts an item. The API has
@@ -290,8 +363,17 @@ func each[T any](ctx context.Context, c *Client, path string, query url.Values, 
 	for k, v := range query {
 		q[k] = v
 	}
-	q.Set("limit", "200")
-	for {
+	if _, ok := q["limit"]; !ok {
+		q.Set("limit", "200")
+	}
+	seen := map[string]struct{}{}
+	if cursor := q.Get("cursor"); cursor != "" {
+		seen[cursor] = struct{}{}
+	}
+	for pages := uint(0); ; pages++ {
+		if c.maxPages > 0 && pages >= c.maxPages {
+			return fmt.Errorf("%s: pagination exceeded maximum of %d pages", path, c.maxPages)
+		}
 		var p page[T]
 		if err := c.Do(ctx, Request{Method: http.MethodGet, Path: path, Query: q, Out: &p}); err != nil {
 			return err
@@ -304,7 +386,15 @@ func each[T any](ctx context.Context, c *Client, path string, query url.Values, 
 		if p.NextCursor == nil {
 			return nil
 		}
-		q.Set("cursor", *p.NextCursor)
+		cursor := *p.NextCursor
+		if cursor == "" {
+			return errors.New("pagination returned an empty nextCursor")
+		}
+		if _, ok := seen[cursor]; ok {
+			return errors.New("pagination repeated nextCursor")
+		}
+		seen[cursor] = struct{}{}
+		q.Set("cursor", cursor)
 	}
 }
 

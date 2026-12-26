@@ -14,7 +14,7 @@ import (
 	"github.com/moq-dev/terraform-provider-moq/internal/client"
 )
 
-var _ provider.Provider = &moqProvider{}
+var _ provider.ProviderWithValidateConfig = &moqProvider{}
 
 type moqProvider struct {
 	version string
@@ -53,6 +53,42 @@ func (p *moqProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *
 	}
 }
 
+// Resolve defaults only for omitted attributes. Unknown expressions may
+// override the environment once Terraform has evaluated them.
+func (m *providerModel) defaults() {
+	if m.Endpoint.IsNull() {
+		endpoint := os.Getenv("MOQ_ENDPOINT")
+		if endpoint == "" {
+			endpoint = client.DefaultEndpoint
+		}
+		m.Endpoint = types.StringValue(endpoint)
+	}
+	if m.Token.IsNull() {
+		if token := os.Getenv("MOQ_TOKEN"); token != "" {
+			m.Token = types.StringValue(token)
+		}
+	}
+}
+
+func (p *moqProvider) ValidateConfig(ctx context.Context, req provider.ValidateConfigRequest, resp *provider.ValidateConfigResponse) {
+	var config providerModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	config.defaults()
+	if !config.Endpoint.IsUnknown() {
+		if err := client.ValidateEndpoint(config.Endpoint.ValueString()); err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("endpoint"), "Invalid provider endpoint", err.Error())
+		}
+	}
+	if !config.Token.IsNull() && !config.Token.IsUnknown() {
+		if err := client.ValidateToken(config.Token.ValueString()); err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("token"), "Invalid provider token", err.Error())
+		}
+	}
+}
+
 func (p *moqProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
 	var config providerModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
@@ -64,26 +100,22 @@ func (p *moqProvider) Configure(ctx context.Context, req provider.ConfigureReque
 		return
 	}
 
-	token := os.Getenv("MOQ_TOKEN")
-	if !config.Token.IsNull() {
-		token = config.Token.ValueString()
-	}
-	endpoint := client.DefaultEndpoint
-	if env := os.Getenv("MOQ_ENDPOINT"); env != "" {
-		endpoint = env
-	}
-	if !config.Endpoint.IsNull() {
-		endpoint = config.Endpoint.ValueString()
-	}
+	config.defaults()
+	token := config.Token.ValueString()
 	if token == "" {
 		resp.Diagnostics.AddAttributeError(path.Root("token"), "Missing API token",
 			"Set the provider's token or the MOQ_TOKEN environment variable to an account API token from https://moq.pro/settings/tokens.")
 		return
 	}
 
-	c, err := client.New(endpoint, token, "terraform-provider-moq/"+p.version)
+	if err := client.ValidateToken(token); err != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("token"), "Invalid provider token", err.Error())
+		return
+	}
+
+	c, err := client.New(config.Endpoint.ValueString(), token, "terraform-provider-moq/"+p.version)
 	if err != nil {
-		resp.Diagnostics.AddAttributeError(path.Root("endpoint"), "Invalid provider configuration", err.Error())
+		resp.Diagnostics.AddAttributeError(path.Root("endpoint"), "Invalid provider endpoint", err.Error())
 		return
 	}
 	resp.DataSourceData = c
