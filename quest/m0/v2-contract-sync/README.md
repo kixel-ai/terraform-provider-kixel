@@ -14,7 +14,3 @@ provider tests, followed by a single cutover quest that flips endpoint
 defaults and acceptance CI to `kixel.wtf` / `kixel.ai` and closes issues
 [#8](https://github.com/kixel-ai/terraform-provider-kixel/issues/8) and
 [#10](https://github.com/kixel-ai/terraform-provider-kixel/issues/10).
-
-## Required
-
-- [Harden CI, linting, Nix dev shell, and dependency hygiene](/quest/m0/ci-dev-inner-loop.md) - enables `-race` + pinned linters
