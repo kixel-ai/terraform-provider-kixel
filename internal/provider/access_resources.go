@@ -350,12 +350,11 @@ func sessionLimitsState(m *sessionLimitsModel, limits *client.SessionLimits) {
 type authEndpointResource struct{ client *client.Client }
 
 type authEndpointModel struct {
-	ProjectID               types.String `tfsdk:"project_id"`
-	URL                     types.String `tfsdk:"url"`
-	TimeoutMs               types.Int64  `tfsdk:"timeout_ms"`
-	Origin                  types.String `tfsdk:"origin"`
-	PreviousSecretExpiresAt types.String `tfsdk:"previous_secret_expires_at"`
-	Secret                  types.String `tfsdk:"secret"`
+	ProjectID types.String `tfsdk:"project_id"`
+	URL       types.String `tfsdk:"url"`
+	TimeoutMs types.Int64  `tfsdk:"timeout_ms"`
+	Origin    types.String `tfsdk:"origin"`
+	secretRotation
 }
 
 var (
@@ -371,7 +370,7 @@ func (r *authEndpointResource) Metadata(_ context.Context, req resource.Metadata
 
 func (r *authEndpointResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "The per-project HTTPS endpoint that authorizes tokenless sessions. This is a singleton. Never use `create_before_destroy` for it.",
+		MarkdownDescription: "The HTTPS endpoint that authorizes tokenless sessions. This is a per-project singleton. Never use `create_before_destroy` because replacement can delete the live endpoint. Change `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures, or set `secret_rotation_overlap_seconds = 0` when rotating after a leak.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
 			"url": schema.StringAttribute{
@@ -385,16 +384,10 @@ func (r *authEndpointResource) Schema(_ context.Context, _ resource.SchemaReques
 				Optional:            true,
 				Validators:          []validator.Int64{int64validator.Between(100, 10_000)},
 			},
-			"origin":                     schema.StringAttribute{MarkdownDescription: "The normalized URL origin.", Computed: true},
-			"previous_secret_expires_at": schema.StringAttribute{MarkdownDescription: "When a rotated previous secret expires, or null.", Computed: true},
-			"secret": schema.StringAttribute{
-				MarkdownDescription: "The signing secret, returned once when the endpoint is created.",
-				Computed:            true,
-				Sensitive:           true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
-			},
+			"origin": schema.StringAttribute{MarkdownDescription: "The normalized URL origin.", Computed: true},
 		},
 	}
+	addSecretRotation(resp.Schema.Attributes)
 }
 
 func (r *authEndpointResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -455,19 +448,29 @@ func (r *authEndpointResource) Update(ctx context.Context, req resource.UpdateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	var endpoint client.AuthEndpoint
-	err := r.client.Do(ctx, client.Request{
-		Method: http.MethodPut, Path: projectPath(plan.ProjectID.ValueString(), "auth", "endpoint"),
-		Body: authEndpointBody(&plan), Safe: true, Out: &endpoint,
-	})
-	if err != nil {
-		resp.Diagnostics.AddError("Updating auth endpoint", err.Error())
-		return
+	endpointPath := projectPath(plan.ProjectID.ValueString(), "auth", "endpoint")
+	plan.Origin = prior.Origin
+	if !plan.URL.Equal(prior.URL) || !plan.TimeoutMs.Equal(prior.TimeoutMs) {
+		var endpoint client.AuthEndpoint
+		err := r.client.Do(ctx, client.Request{
+			Method: http.MethodPut, Path: endpointPath,
+			Body: authEndpointBody(&plan), Safe: true, Out: &endpoint,
+		})
+		if err != nil {
+			resp.Diagnostics.AddError("Updating auth endpoint", err.Error())
+			return
+		}
+		authEndpointState(&plan, &endpoint)
+		partial := plan
+		partial.secretRotation = prior.secretRotation
+		resp.Diagnostics.Append(resp.State.Set(ctx, &partial)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 	}
-	plan.Secret = prior.Secret
-	authEndpointState(&plan, &endpoint)
-	if endpoint.Secret == "" {
-		plan.Secret = prior.Secret
+	if err := plan.applyRotation(ctx, r.client, endpointPath, prior.secretRotation); err != nil {
+		resp.Diagnostics.AddError("Rotating auth endpoint secret", err.Error())
+		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }

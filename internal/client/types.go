@@ -30,6 +30,15 @@ type AuthEndpoint struct {
 	Secret                  string  `json:"secret"`
 }
 
+type RotateSecretInput struct {
+	OverlapSeconds *int64 `json:"overlapSeconds,omitempty"`
+}
+
+type RotatedSecret struct {
+	Secret                  string  `json:"secret"`
+	PreviousSecretExpiresAt *string `json:"previousSecretExpiresAt"`
+}
+
 type Key struct {
 	ID         string          `json:"id"`
 	Algorithm  string          `json:"algorithm"`

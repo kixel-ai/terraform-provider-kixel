@@ -26,14 +26,13 @@ var (
 
 type webhookResource struct{ client *client.Client }
 type webhookModel struct {
-	ProjectID               types.String `tfsdk:"project_id"`
-	ID                      types.String `tfsdk:"id"`
-	URL                     types.String `tfsdk:"url"`
-	Events                  types.Set    `tfsdk:"events"`
-	Enabled                 types.Bool   `tfsdk:"enabled"`
-	Origin                  types.String `tfsdk:"origin"`
-	PreviousSecretExpiresAt types.String `tfsdk:"previous_secret_expires_at"`
-	Secret                  types.String `tfsdk:"secret"`
+	ProjectID types.String `tfsdk:"project_id"`
+	ID        types.String `tfsdk:"id"`
+	URL       types.String `tfsdk:"url"`
+	Events    types.Set    `tfsdk:"events"`
+	Enabled   types.Bool   `tfsdk:"enabled"`
+	Origin    types.String `tfsdk:"origin"`
+	secretRotation
 }
 
 var webhookEvents = []string{"broadcast.started", "broadcast.ended", "recording.started", "recording.ready", "recording.failed", "recording.deleted"}
@@ -44,15 +43,14 @@ func (r *webhookResource) Metadata(_ context.Context, req resource.MetadataReque
 }
 func (r *webhookResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{MarkdownDescription: "An endpoint that receives a project's media and recording events.", Attributes: map[string]schema.Attribute{
-		"project_id":                 schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}, Validators: []validator.String{projectIDValidator{}}},
-		"id":                         schema.StringAttribute{MarkdownDescription: "Webhook endpoint ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-		"url":                        schema.StringAttribute{MarkdownDescription: "An HTTPS URL on a public hostname. Sensitive because it may carry a credential.", Required: true, Sensitive: true, Validators: []validator.String{httpsURLValidator{}, stringvalidator.LengthAtMost(2000)}},
-		"events":                     schema.SetAttribute{MarkdownDescription: "Events to deliver, one or more of `broadcast.started`, `broadcast.ended`, `recording.started`, `recording.ready`, `recording.failed`, or `recording.deleted`.", ElementType: types.StringType, Required: true, Validators: []validator.Set{setvalidator.SizeAtLeast(1), setvalidator.ValueStringsAre(stringvalidator.OneOf(webhookEvents...))}},
-		"enabled":                    schema.BoolAttribute{MarkdownDescription: "Whether the endpoint receives deliveries. Repeated failures disable it, and the next apply re-enables it while this remains `true`.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
-		"origin":                     schema.StringAttribute{MarkdownDescription: "The URL origin returned by the API.", Computed: true},
-		"previous_secret_expires_at": schema.StringAttribute{MarkdownDescription: "When a rotated previous secret stops signing.", Computed: true},
-		"secret":                     schema.StringAttribute{MarkdownDescription: "The signing secret, returned only at creation.", Computed: true, Sensitive: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+		"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}, Validators: []validator.String{projectIDValidator{}}},
+		"id":         schema.StringAttribute{MarkdownDescription: "Webhook endpoint ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+		"url":        schema.StringAttribute{MarkdownDescription: "An HTTPS URL on a public hostname. Sensitive because it may carry a credential.", Required: true, Sensitive: true, Validators: []validator.String{httpsURLValidator{}, stringvalidator.LengthAtMost(2000)}},
+		"events":     schema.SetAttribute{MarkdownDescription: "Events to deliver, one or more of `broadcast.started`, `broadcast.ended`, `recording.started`, `recording.ready`, `recording.failed`, or `recording.deleted`.", ElementType: types.StringType, Required: true, Validators: []validator.Set{setvalidator.SizeAtLeast(1), setvalidator.ValueStringsAre(stringvalidator.OneOf(webhookEvents...))}},
+		"enabled":    schema.BoolAttribute{MarkdownDescription: "Whether the endpoint receives deliveries. Repeated failures disable it, and the next apply re-enables it while this remains `true`.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
+		"origin":     schema.StringAttribute{MarkdownDescription: "The URL origin returned by the API.", Computed: true},
 	}}
+	addSecretRotation(resp.Schema.Attributes)
 }
 
 func (r *webhookResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -120,14 +118,26 @@ func (r *webhookResource) Update(ctx context.Context, req resource.UpdateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	plan.Secret = state.Secret
+	endpoint := projectPath(plan.ProjectID.ValueString(), "webhooks", plan.ID.ValueString())
+	plan.Origin = state.Origin
 	if len(patch) > 0 {
 		var hook client.Webhook
-		if err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: projectPath(plan.ProjectID.ValueString(), "webhooks", plan.ID.ValueString()), Body: patch, Out: &hook}); err != nil {
+		if err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: endpoint, Body: patch, Safe: true, Out: &hook}); err != nil {
 			resp.Diagnostics.AddError("Updating webhook", err.Error())
 			return
 		}
 		webhookState(&plan, &hook)
+		// A failed rotation must leave the successful patch and old version in state.
+		partial := plan
+		partial.secretRotation = state.secretRotation
+		resp.Diagnostics.Append(resp.State.Set(ctx, &partial)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+	if err := plan.applyRotation(ctx, r.client, endpoint, state.secretRotation); err != nil {
+		resp.Diagnostics.AddError("Rotating webhook secret", err.Error())
+		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -157,11 +167,7 @@ func webhookState(m *webhookModel, h *client.Webhook) {
 	m.Origin = types.StringValue(h.Origin)
 	m.Events = stringSet(h.Events)
 	m.Enabled = types.BoolValue(h.Enabled)
-	if h.PreviousSecretExpiresAt == nil {
-		m.PreviousSecretExpiresAt = types.StringNull()
-	} else {
-		m.PreviousSecretExpiresAt = types.StringValue(*h.PreviousSecretExpiresAt)
-	}
+	m.PreviousSecretExpiresAt = optionalString(h.PreviousSecretExpiresAt)
 }
 func webhookURL(known types.String, read string) types.String {
 	if withheld(known, read) {
