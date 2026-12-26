@@ -30,7 +30,6 @@ resource "kixel_project" "example" {
 
 - `created_at` (String) Creation time, RFC 3339.
 - `org` (String) The organization that owns the project. API tokens are pinned to one organization, so this is read-only.
-- `role` (String) The configured token owner's role on the project.
 
 ## Import
 

@@ -30,7 +30,6 @@ type projectModel struct {
 	ID        types.String `tfsdk:"id"`
 	Name      types.String `tfsdk:"name"`
 	Org       types.String `tfsdk:"org"`
-	Role      types.String `tfsdk:"role"`
 	CreatedAt types.String `tfsdk:"created_at"`
 }
 
@@ -62,10 +61,6 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				MarkdownDescription: "The organization that owns the project. API tokens are pinned to one organization, so this is read-only.",
 				Computed:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
-			},
-			"role": schema.StringAttribute{
-				MarkdownDescription: "The configured token owner's role on the project.",
-				Computed:            true,
 			},
 			"created_at": schema.StringAttribute{
 				MarkdownDescription: "Creation time, RFC 3339.",
@@ -135,9 +130,6 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 	}
 	if plan.Org.IsUnknown() {
 		plan.Org = prior.Org
-	}
-	if plan.Role.IsUnknown() {
-		plan.Role = prior.Role
 	}
 	if plan.CreatedAt.IsUnknown() {
 		plan.CreatedAt = prior.CreatedAt
@@ -231,7 +223,6 @@ func projectState(project *client.Project) projectModel {
 		ID:        types.StringValue(project.ID),
 		Name:      types.StringValue(project.Name),
 		Org:       types.StringValue(project.Org),
-		Role:      types.StringValue(project.Role),
 		CreatedAt: types.StringValue(project.CreatedAt),
 	}
 }

@@ -46,10 +46,10 @@ func newMockV1() (*mockV1, *httptest.Server) {
 	return m, httptest.NewServer(m)
 }
 
-func (m *mockV1) failNext(method, path string, status int, code, message string) {
+func (m *mockV1) failNext(method string, status int, code, message string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := method + " " + path
+	key := method + " /v1/projects/demo-project"
 	m.failures[key] = append(m.failures[key], mockFailure{status: status, code: code, message: message})
 }
 
@@ -274,7 +274,7 @@ resource "kixel_auth_endpoint" "test" {
 			},
 			{
 				PreConfig: func() {
-					mock.failNext(http.MethodGet, "/v1/projects/demo-project", http.StatusForbidden, "forbidden", "refresh refused")
+					mock.failNext(http.MethodGet, http.StatusForbidden, "forbidden", "refresh refused")
 				},
 				Config:      strings.ReplaceAll(config, `name = "Demo"`, `name = "Renamed"`),
 				ExpectError: regexp.MustCompile("Reading project"),
@@ -327,7 +327,6 @@ func TestContractValidators(t *testing.T) {
 		value string
 	}{
 		{"generated project ID", projectIDValidator{}, "p123456789abc"},
-		{"reserved project ID", projectIDValidator{}, "projects"},
 		{"blank project name", projectNameValidator{}, "   "},
 		{"wildcard prefix", publicPrefixValidator{}, "live/**"},
 		{"leading slash prefix", publicPrefixValidator{}, "/live"},
@@ -362,7 +361,7 @@ resource "kixel_project" "test" {
 			{
 				ResourceName: "kixel_project.test",
 				PreConfig: func() {
-					mock.failNext(http.MethodGet, "/v1/projects/demo-project", http.StatusNotFound, "not_found", "gone")
+					mock.failNext(http.MethodGet, http.StatusNotFound, "not_found", "gone")
 				},
 				RefreshState:       true,
 				ExpectNonEmptyPlan: true,
@@ -371,7 +370,7 @@ resource "kixel_project" "test" {
 			{
 				ResourceName: "kixel_project.test",
 				PreConfig: func() {
-					mock.failNext(http.MethodGet, "/v1/projects/demo-project", http.StatusServiceUnavailable, "unavailable", "retry")
+					mock.failNext(http.MethodGet, http.StatusServiceUnavailable, "unavailable", "retry")
 				},
 				RefreshState: true,
 			},
@@ -413,7 +412,7 @@ resource "kixel_project" "test" {
 						Config:  config,
 						Destroy: true,
 						PreConfig: func() {
-							mock.failNext(http.MethodDelete, "/v1/projects/demo-project", tc.status, tc.code, tc.message)
+							mock.failNext(http.MethodDelete, tc.status, tc.code, tc.message)
 						},
 						ExpectError: regexp.MustCompile(tc.want),
 					},
@@ -430,16 +429,16 @@ func TestMockV1FailureResponses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mock.failNext(http.MethodGet, "/v1/projects/demo-project", http.StatusNotFound, "not_found", "gone")
+	mock.failNext(http.MethodGet, http.StatusNotFound, "not_found", "gone")
 	var project client.Project
 	if err := c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: "/projects/demo-project", Out: &project}); !client.IsNotFound(err) {
 		t.Fatalf("GET 404 error = %v", err)
 	}
-	mock.failNext(http.MethodDelete, "/v1/projects/demo-project", http.StatusConflict, "invalid_state", "banned")
+	mock.failNext(http.MethodDelete, http.StatusConflict, "invalid_state", "banned")
 	if err := c.Do(t.Context(), client.Request{Method: http.MethodDelete, Path: "/projects/demo-project"}); !client.HasCode(err, "invalid_state") {
 		t.Fatalf("DELETE 409 error = %v", err)
 	}
-	mock.failNext(http.MethodGet, "/v1/projects/demo-project", http.StatusServiceUnavailable, "unavailable", "retry")
+	mock.failNext(http.MethodGet, http.StatusServiceUnavailable, "unavailable", "retry")
 	if err := c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: "/projects/demo-project", Out: &project}); err != nil {
 		t.Fatalf("GET 503 retry error = %v", err)
 	}

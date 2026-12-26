@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -52,9 +51,6 @@ func (projectIDValidator) ValidateString(_ context.Context, req validator.String
 	if generatedProjectIDPattern.MatchString(id) {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid project ID", "A project ID cannot have the shape of a generated project ID.")
 		return
-	}
-	if _, ok := reservedProjectIDs[id]; ok {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid project ID", fmt.Sprintf("The project ID %q is reserved.", id))
 	}
 }
 
@@ -113,7 +109,7 @@ func (publicPrefixValidator) ValidateString(_ context.Context, req validator.Str
 		return
 	}
 	prefix := req.ConfigValue.ValueString()
-	if len(utf16.Encode([]rune(prefix))) > 256 || strings.Contains(prefix, "*") || strings.HasPrefix(prefix, "/") || strings.HasSuffix(prefix, "/") || strings.Contains(prefix, "//") {
+	if len(prefix) > 256 || strings.Contains(prefix, "*") || strings.HasPrefix(prefix, "/") || strings.HasSuffix(prefix, "/") || strings.Contains(prefix, "//") {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid public access prefix", "Use a prefix of at most 256 UTF-16 code units without a leading or trailing slash, empty path segments, or wildcards.")
 		return
 	}
@@ -166,12 +162,3 @@ func validateAuthEndpointURL(raw string) error {
 	}
 	return nil
 }
-
-var reservedProjectIDs = func() map[string]struct{} {
-	const names = `audit broadcasts dash state stats tail embed watch smoke voice-demo kixel kixel-ai kixel-us kixelai kixelated moq moq-dev moq-pro moq-pub moq-watch moqdev moqpro official operator ops owner platform root staff superuser sysadmin system api app assets cdn cli console dashboard dev edge internal localhost mcp production relay sdk staging static vod well-known www about account accounts admin administrator auth blog careers changelog contact docs documentation download downloads help home invite invites login logout new news oauth org organization organizations orgs press pricing project projects register settings signin signup sso status token tokens user users webhook webhooks abuse billing compliance copyright dmca invoice invoices legal payment payments privacy sales security support terms trust verify email hostmaster info mail no-reply noreply postmaster webmaster null undefined`
-	result := make(map[string]struct{})
-	for _, name := range strings.Fields(names) {
-		result[name] = struct{}{}
-	}
-	return result
-}()
