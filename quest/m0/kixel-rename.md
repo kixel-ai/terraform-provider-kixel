@@ -105,5 +105,4 @@ Verification:
 
 ## Related
 
-- [Harden CI, linting, Nix dev shell, and dependency hygiene](/quest/m0/ci-dev-inner-loop.md) - edits the same sweeper, `justfile`, and workflow
 - [Harden HTTP client retries, Retry-After, and pagination](/quest/m0/client-resilience.md) - edits the same client package
