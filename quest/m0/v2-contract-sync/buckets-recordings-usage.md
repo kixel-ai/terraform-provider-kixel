@@ -23,11 +23,12 @@ Decided 2026-12-25 (`quest-plan`, maintainer delegated decisions):
   attributes, no `RequiresReplace`) so rotating S3 keys never replaces buckets
   or rules.
 - ✅ Add opt-in `force_destroy` (default `false`) on `kixel_recording_rule` to
-  call `DELETE /v1/projects/{pid}/recordings?rule={id}` before deleting the
-  rule, and otherwise surface a clear diagnostic on `409 invalid_state`
-  explaining how to remove recordings first (rejected: silently deleting
-  customer recordings on destroy, or leaving users trapped by `409` with no
-  Terraform escape hatch).
+  disable the rule first, loop `DELETE /v1/projects/{pid}/recordings?rule={id}`
+  until `more == false`, and then delete the rule — otherwise surfacing a clear
+  diagnostic on `409 invalid_state` explaining how to remove recordings first
+  (rejected: silently deleting customer recordings on destroy, calling bulk
+  delete once without looping `more`, or leaving the rule enabled while
+  draining recordings so live broadcasts immediately recreate them).
 
 Implementation:
 
@@ -58,47 +59,74 @@ Implementation:
     `PUT /v1/projects/{pid}/buckets/{id}/credentials` (`Safe: true`) for
     in-place credential rotation. On partial failure (e.g., `PATCH` succeeds
     and `PUT .../credentials` fails), persist the refreshed bucket state before
-    returning the error so state stays accurate.
+    returning the error so state stays accurate. Surface actionable `409
+    invalid_state` diagnostics when disabling `readable` or deleting a bucket
+    blocked by an active recording rule or pending recording transcription.
 - **`internal/provider/recording_rule_resource.go` & `internal/client/types.go`:**
   - Update schema to `project_id` (`RequiresReplace`), `id`, `prefix`
-    (optional/computed canonical string, default `""`, `RequiresReplace`),
-    `format` (`archive` | `hls`, default `archive`), `bucket_id` (optional),
-    `retention_days` (optional/computed `*int64`: `1|7|30|90|180|365` default
-    `7` for managed `archive`; `1..3650` or `null` for `bucket_id` `hls`),
-    `transcribe` (bool, default `false`), `enabled` (bool, default `true`),
-    `force_destroy` (bool, default `false`), `refusal` (computed nested
-    `{reason, by, since}` or null), `created_at`, `updated_at`. Drop `patterns`,
-    `label`, inline `bucket`, `vod_enabled`, `upload_refusal`.
+    (optional/computed canonical string, default `""`, `RequiresReplace`,
+    rejecting leading/trailing `/` so server-side `trim_matches('/')` never
+    causes inconsistent-apply diffs), `format` (`archive` | `hls`, default
+    `archive`), `bucket_id` (optional), `retention_days` (optional/computed
+    `*int64`: `1|7|30|90|180|365` default `7` for managed `archive`; `1..3650`
+    or `null` for `bucket_id` `hls`), `transcribe` (bool, default `false`),
+    `enabled` (bool, default `true`), `force_destroy` (bool, default `false`),
+    `refusal` (computed nested `{reason, by, since}` or null), `created_at`,
+    `updated_at`. Drop `patterns`, `label`, inline `bucket`, `vod_enabled`,
+    `upload_refusal`.
   - Add `ValidateConfig` enforcing `bucket_id != null` requires `format == "hls"`,
     `bucket_id == null` requires `format == "archive"`, and `retention_days`
-    bounds per format (fixing the default-7 inconsistent-apply crash).
+    bounds per format (fixing the default-7 inconsistent-apply crash), and add
+    `ModifyPlan` so omitted `retention_days` plans as `7` when `format ==
+    "archive"` and `null` when `format == "hls"` (preventing inconsistent-apply
+    crashes when transitioning between managed `archive` and BYOB `hls`). In
+    `Update`, explicitly send `"retentionDays": null` and/or `"bucketId": null`
+    in the merge patch when cleared. Surface actionable diagnostics on `409
+    invalid_state` when `transcribe = true` lacks a payment method or targets a
+    non-`readable` HLS bucket, and on `501 not_implemented` when transcription
+    is disabled on the deployment.
   - Switch `Read` from `client.Find` to `GET /v1/projects/{pid}/recording/rules/{id}`
     and always refresh `prefix` from the API (fixing silent drift).
-  - In `Delete`: when `force_destroy = true`, call
-    `DELETE /v1/projects/{pid}/recordings?rule={id}` first; then call
-    `DELETE /v1/projects/{pid}/recording/rules/{id}` directly (no prior
-    disable PATCH), turning `409 invalid_state` into an actionable error naming
-    `force_destroy`.
+  - In `Delete`: when `force_destroy = true`, first disable the rule
+    (`PATCH /v1/projects/{pid}/recording/rules/{id}` `{"enabled": false}`,
+    ignoring `404`) so live broadcasts cannot spawn new recordings mid-delete,
+    then loop `DELETE /v1/projects/{pid}/recordings?rule={id}` while
+    `resp.More == true` (the API deletes at most `DELETE_BATCH = 200` per call;
+    guard against zero-progress loops if `pending == 0 && more == true`); then
+    call `DELETE /v1/projects/{pid}/recording/rules/{id}` (no disable PATCH
+    when `force_destroy = false`), turning `409 invalid_state` into an
+    actionable error naming `force_destroy`.
 - **`internal/provider/data_sources.go` & `internal/client/types.go`:**
   - Sync `data.kixel_recordings` to `GET /v1/projects/{pid}/recordings` with
-    optional `rule_id` filter; expose `id`, `path`, `format`, `status`
-    (`live`/`ended`), `rule_id`, `bucket_id`, `object_prefix`, `duration_ms`
-    (nullable `Int64`), `storage_bytes` (`Int64`), `transcript_status`,
-    `started_at`, `ended_at`, `expires_at`.
-  - Sync `data.kixel_usage` to `GET /v1/projects/{pid}/usage` with `granularity`
-    (`hour` | `day` | `month`), `from`/`to` (RFC 3339 validator + `from < to`
-    cross-check), optional `meter` and `tier` filters, and long-format `items`
-    (`start`, `project`, `meter`, `tier`, `quantity` string, `cost_micros`
-    `Int64`).
+    optional `rule_id` filter mapped explicitly to query parameter `rule` (the
+    API rejects `?rule_id=` with `400`); expose `id`, `path`, `format`,
+    `status` (`live`/`ended`), `rule_id`, `bucket_id`, `object_prefix`,
+    `duration_ms` (nullable `Int64`), `storage_bytes` (`Int64`),
+    `transcript_status`, `started_at`, `ended_at`, `expires_at`.
+  - Sync `data.kixel_usage` to `GET /v1/projects/{pid}/usage` (passing
+    `limit=10000` to avoid 50× extra paginated calls against the 300 req/10s
+    burst limit) with `granularity` (`hour` | `day` | `month`), `from`/`to`
+    (RFC 3339 validator + `from < to` cross-check, exposing resolved `from`/
+    `to` or documenting API span limits: 31d/35d retention for `hour`, 366d for
+    `day`, 3660d for `month`), optional `meter` (`OneOf` the 8 billed meters:
+    `delivery`, `recording_delivery`, `recording`, `storage`, `transcode`,
+    `transcribe`, `transcribe_recording`, `transcribe_addon`) and `tier`
+    (`OneOf` the 11 customer-visible metered tiers: `moq`, `webtransport`,
+    `websocket`, `rtmp`, `srt`, `webrtc`, `sync`, `hls`, `fetch`, `byob`,
+    `record`) filters, and long-format `items` (`start`, `project`, `meter`,
+    `tier`, `quantity` string, `cost_micros` `Int64`, plus nullable
+    `eligible_quantity` string and `eligible_cost_micros` `Int64`).
 - **Tests, examples, docs:**
   - Add offline `httptest` provider tests for `kixel_bucket` (including
     `RequiresReplace` on `endpoint`, `bucket`, and `region`, `PATCH` sending
     only `prefix`/`readable` and skipping `PATCH` on credential-only updates,
     in-place credential rotation, and partial-update state safety),
-    `kixel_recording_rule` (managed `archive` vs BYOB `hls` validation,
-    `retention_days` nullability, `force_destroy`, `409` delete refusal),
-    `data.kixel_recordings`, and `data.kixel_usage` (RFC 3339 & `from < to`
-    validation).
+    `kixel_recording_rule` (managed `archive` vs BYOB `hls` validation and
+    in-place transitions via `ModifyPlan`, `retention_days` nullability,
+    multi-batch `force_destroy` disabling first and looping `more: true` ->
+    `more: false`, `409` delete refusal), `data.kixel_recordings` (verifying
+    `?rule=` query parameter), and `data.kixel_usage` (RFC 3339, `from < to`,
+    `meter`/`tier` validation, `limit=10000`, and `eligible_*` fields).
   - Update `TestAccRecordingRule`, affected `examples/`, and regenerate `docs/`.
 
 Verification: `just ci` passes with offline mock tests covering `kixel_bucket`,

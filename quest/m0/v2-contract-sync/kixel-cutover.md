@@ -23,8 +23,13 @@ Implementation:
 - Update `client.DefaultEndpoint` in `internal/client/client.go` to
   `https://api.kixel.ai/v1` (staging comment `https://api.kixel.wtf/v1`).
 - Update `internal/provider/provider.go` schema descriptions and diagnostics to
-  reference `kixel_...` organization/project tokens and
-  `https://kixel.ai/settings/tokens`.
+  reference `kixel_...` **Organization tokens** (created under **Organization →
+  API tokens** in [Kixel](https://kixel.ai/project), which act with the `owner`
+  role required to delete projects and outlive individual members) and
+  **Project tokens** (**Settings → API tokens** inside one project, for
+  single-project stacks without creating/deleting projects), noting that
+  personal Account tokens from `https://kixel.ai/settings/tokens` tie CI to one
+  member's lifecycle and cannot delete projects without the `owner` role.
 - Update the `.github/workflows/test.yml` acceptance job: switch to
   `KIXEL_ENDPOINT: https://api.kixel.wtf/v1` and
   `KIXEL_TOKEN: ${{ secrets.KIXEL_WTF_TOKEN }}`, and drop the

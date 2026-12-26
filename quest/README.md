@@ -11,5 +11,6 @@ branding, backed by fast offline provider tests and drift-proof docs.
 - `m0`: The `kixel-ai/kixel` rename, CI/dev inner-loop hardening, HTTP client
   resilience, and the full `/v1` contract + `kixel.ai` cutover (with CRUD state-safety fixes and offline mock
   acceptance tests).
-- `m1`: Cold-start LLM docs, schema-generated `llms.txt`, and validated Registry
-  guides and examples ahead of first publish.
+- `m1`: Stream keys, project API tokens, dual-signed zero-downtime secret
+  rotation, transcode/transcribe rules, cold-start LLM docs, schema-generated
+  `llms.txt`, and validated Registry guides and examples ahead of first publish.

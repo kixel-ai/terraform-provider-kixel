@@ -37,32 +37,51 @@ Implementation:
   - Update `kixel_project` to `id` (`Optional`, `Computed`, `RequiresReplace`,
     4–32 lowercase alphanumeric/inner-hyphen, validator rejecting generated-pid
     shape `p[0-9a-hjkmnp-tv-z]{12}` and reserved slugs), `name` (`Optional`,
-    `Computed`, 1–100 trimmed chars, mutable via `PATCH /v1/projects/{pid}`
-    with `{name}`), `org` (`Optional`, `Computed`, `RequiresReplace`), `role`
+    `Computed`, `Default: "Project"`, 1–100 trimmed non-blank chars validator so
+    server-side `trim()` and blank-to-`"Project"` fallback never trigger
+    inconsistent-apply crashes; mutable via `PATCH /v1/projects/{pid}` with
+    `{name}`, never sending `{"name": null}` which `/v1` rejects with `400`),
+    `org` (`Computed`, `UseStateForUnknown` — read-only because API tokens are
+    pinned to one org and `POST /v1/projects` rejects any other org or an org
+    slug with `403`; multi-org stacks use separate provider aliases), `role`
     (`Computed`), and `created_at` (`Computed`). Drop `public`,
     `domain_access`, `domain_role`, `domain`, and `spend_cap_micros`.
+  - Remove the retired v1 `limit_reached` / `hello@kixel.us` project-cap
+    diagnostic (`rs/api/src/v1/projects.rs` enforces no project cap). In
+    `Delete`, turn `403 forbidden` ("this needs the owner role") into an
+    actionable diagnostic explaining that `DELETE /v1/projects/{pid}` requires
+    an `Owner` role (use an Organization token from **Organization → API
+    tokens**, which acts as `Owner`, rather than a `write`-role Account token),
+    and surface banned-project `409 invalid_state` clearly.
   - Validate `ImportState` rejects empty IDs and `/` segments.
   - Fix `Create`/`Update` post-write `read()` handling: never call
     `resp.State.Set` with `Unknown` or null `ID` when `read()` errors or gets
     `404`.
   - Update `data.kixel_project` to drop `GET /spend-cap` and expose
-    `id`, `name`, `org`, `role`, `created_at` with `id` `LengthAtLeast(1)`.
+    `id`, `name`, `org`, `role`, `created_at` with `id` non-empty and no `/`
+    validator.
 - **New resources registered in `internal/provider/provider.go`:**
   - `kixel_public_access` (`GET`/`PUT /v1/projects/{pid}/public-access` with
     `Safe: true`, `Delete` clears with `PUT {publish:[], subscribe:[]}`, import
-    by `project_id`, `publish`/`subscribe` sets max 20 canonical prefixes each).
+    by `project_id`, `publish`/`subscribe` sets max 20 canonical prefixes each;
+    validate each prefix has no leading/trailing `/`, ≤ 256 UTF-16 code units,
+    and no legacy wildcards so server canonicalization never causes
+    inconsistent-apply crashes).
   - `kixel_session_limits` (`GET`/`PATCH /v1/projects/{pid}/limits`, `Delete`
     resets `{token:null, remote:null}`, import by `project_id`, `token`/`remote`
     optional `Int64` in `1..1_000_000`).
   - `kixel_auth_endpoint` (`GET`/`PUT`/`DELETE /v1/projects/{pid}/auth/endpoint`,
-    import by `project_id`, `url` HTTPS public-host validator without IP or
-    userinfo, optional `timeout_ms` in `100..10_000`, `origin` and
-    `previous_secret_expires_at` computed, `secret` `Computed` + `Sensitive`.
+    import by `project_id`, `url` HTTPS public-host validator without IP,
+    userinfo, fragment, or leading/trailing whitespace, optional `timeout_ms`
+    in `100..10_000`, `origin` and `previous_secret_expires_at` computed,
+    `secret` `Computed` + `Sensitive`.
     `Create` sends `PUT` with `IdempotencyKey: client.NewIdempotencyKey()` so a
     retry after a mid-body drop replays the one-time `secret`, and fails if the
     response omits `secret`; `Update` sends `PUT` with `Safe: true` and
     preserves `state.Secret`; `Read` removes resource on `404` or
-    `origin == null` with normalized origin drift handling).
+    `origin == null` with normalized origin drift handling). Document that
+    `kixel_auth_endpoint` is a per-project singleton so users must never use
+    `create_before_destroy` replacement on it.
 - **Offline tests (`internal/provider/mock_test.go`):**
   - Build a reusable `httptest.NewServer` + `terraform-plugin-testing` harness
     testing `kixel_project`, `data.kixel_project`, `kixel_public_access` (including

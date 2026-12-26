@@ -32,6 +32,11 @@ Decided 2026-12-25 (`quest-plan`, maintainer delegated decisions):
 Implementation:
 
 - **`internal/client/client.go`:**
+  - Sync `client.Error` to `/v1`'s `{code, message}` envelope (dropping retired
+    v1 `Errors` and `LockedUntil` fields) and record `RetryAfter time.Duration`
+    so final `429 rate_limited` and `409 held` errors surface how long the
+    server asked the caller to wait instead of an opaque `429 rate_limited: too
+    many requests`.
   - Retry `io.ReadAll(res.Body)` errors on `safe` requests inside `Client.Do`
     with the same `Idempotency-Key` rather than aborting immediately.
   - Bound response reads with `io.LimitReader` (16 MiB cap, returning an
@@ -39,6 +44,11 @@ Implementation:
   - Update `retryAfter` to parse both `delay-seconds` and RFC 9110 HTTP-date
     (`http.ParseTime`), rejecting `NaN`, `Inf`, negative values, and overflow
     before converting to `time.Duration`.
+  - Raise the retry attempt budget from `4` to `6` (still bounded by `ctx` and
+    `maxWait = 30s`) so parallel BYOB bucket probes hitting `/v1`'s per-project
+    probe concurrency cap (`IN_FLIGHT = 2`, `Retry-After: 1s`) under
+    Terraform's default `-parallelism=10` drain cleanly instead of exhausting 3
+    retries in ~3 seconds.
   - Add `Safe bool` to `Request` so idempotent `PUT`s and read-like `POST`s
     opt into retries explicitly while unkeyed creating `PUT`s never retry
     ambiguously; in `retryable()`, allow `PATCH` retries on `503` when
@@ -46,20 +56,28 @@ Implementation:
     `code == "held"` (honoring `Retry-After`), and allow unquoted visible ASCII
     `Idempotency-Key` values matching `/v1` (`^[!-~]{1,255}$`).
   - Guard `each()` against infinite pagination loops: stop or error on empty
-    (`""`) or repeated `nextCursor` values, and add a helper/option so callers
-    can bound total pages when needed.
+    (`""`) or repeated `nextCursor` values, respect a caller-supplied `limit`
+    in `query` (defaulting to `200` only when unset, so `data.kixel_usage` can
+    request `/v1/projects/{pid}/usage`'s `limit=10000` instead of making 50×
+    extra calls against the 300 req/10s burst budget), and add a helper/option
+    so callers can bound total pages when needed.
   - Tighten `client.New`: reject `endpoint` URLs with query strings, fragments,
     or userinfo, and reject `token` values containing whitespace or control
     characters (e.g., trailing newlines from `file("token")`).
+  - Add actionable error hints on `401` when `c.token` has a legacy `moqpro_`
+    prefix (pointing to `kixel_` Organization/Project tokens) and on `403` /
+    `409` / `501` where the raw envelope omits remediation.
 - **`internal/provider/provider.go`:**
   - Add `ValidateConfig` (or schema validators) so malformed `endpoint` and
     whitespace-containing `token` fail at `terraform validate` instead of at
     first HTTP request.
 - **`internal/client/client_test.go`:**
   - Add unit tests for mid-body EOF retry on keyed `POST`/`GET`, oversized body
-    rejection, HTTP-date and `NaN`/overflow `Retry-After`, unkeyed `PUT` NOT
-    retrying vs `Safe: true` `PUT`/`POST` retrying, `503 unavailable` on
-    `PATCH`, `409 held`, repeating-cursor termination, and endpoint/token
+    rejection, HTTP-date and `NaN`/overflow `Retry-After`, `RetryAfter`
+    formatting on final `429`/`409 held`, 6-attempt parallel `429` probe drain,
+    unkeyed `PUT` NOT retrying vs `Safe: true` `PUT`/`POST` retrying, `503
+    unavailable` on `PATCH`, `409 held`, repeating-cursor termination,
+    caller-supplied `limit` preservation in `List`, and endpoint/token
     rejection.
 
 Verification: `go test -race -v ./internal/client/...` passes all new and

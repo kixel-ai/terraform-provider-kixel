@@ -35,8 +35,13 @@ Implementation:
   - Author concise Registry guide sources in `templates/guides/` (rendered into
     `docs/guides/` by `just docs`, since `tfplugindocs` wipes `docs/guides/` on
     every run): least-privilege Organization vs Project token permissions
-    matrix, zero-downtime key/secret rotation, and BYOB bucket + recording
-    setup with `prevent_destroy`.
+    matrix (including the `Write` vs `Owner` split on `kixel_project` destroy
+    and `write:recording` + `write:recordings` for `force_destroy`),
+    zero-downtime rotation (signing keys + stream keys + project tokens via
+    `create_before_destroy`, bucket credentials via in-place `PUT`, and
+    webhooks / auth endpoints via dual-signed `POST .../rotate`), and BYOB
+    bucket + recording setup with `prevent_destroy` and encoder ingest
+    (RTMPS/SRT stream keys and WHIP/MoQ media tokens).
   - Document `just install` before `dev_overrides` and the local plugin-dir
     build flow in `README.md`.
 - **Example schema validation test (`internal/provider/examples_test.go`):**
@@ -60,3 +65,10 @@ file, and `docs/` + `llms.txt` regenerate with zero diff.
 ## Required
 
 - [Switch provider defaults and acceptance CI to kixel.ai / kixel.wtf](/quest/m0/v2-contract-sync/kixel-cutover.md) - finalize settled `/v1` schemas, env vars, and `kixel.ai` URLs before generating final Registry docs, guides, and `llms.txt`
+
+## Related
+
+- [Add kixel_stream_key resource for RTMPS and SRT ingest](/quest/m1/stream-key-resource.md) - included in `llms.txt`, validated examples, and ingest guide when landed
+- [Add kixel_project_token resource for least-privilege app backends](/quest/m1/project-token-resource.md) - included in `llms.txt` and least-privilege token guide when landed
+- [Add zero-downtime secret rotation for webhooks and auth endpoints](/quest/m1/zero-downtime-secret-rotation.md) - included in `llms.txt` and zero-downtime rotation guide when landed
+- [Add kixel_transcode_rule and kixel_transcribe_rule resources](/quest/m1/transcode-and-transcribe-rules.md) - included in `llms.txt` and validated examples when landed
