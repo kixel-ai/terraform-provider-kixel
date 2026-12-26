@@ -178,6 +178,10 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 		var data []byte
 		var floor time.Duration
 		if err == nil {
+			if res.StatusCode >= 300 && res.StatusCode < 400 {
+				_ = res.Body.Close()
+				return redirectError(res, c.token)
+			}
 			data, err = io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 			_ = res.Body.Close()
 			if len(data) > maxResponseBytes {
@@ -193,8 +197,6 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 			if ctx.Err() != nil || !safe || last || floor > c.maxWait {
 				return err
 			}
-		case res.StatusCode >= 300 && res.StatusCode < 400:
-			return redirectError(res)
 		case res.StatusCode < 300:
 			if r.Out == nil {
 				return nil
@@ -225,14 +227,14 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 	}
 }
 
-func redirectError(res *http.Response) error {
+func redirectError(res *http.Response, token string) error {
 	location := "(missing Location)"
 	if raw := res.Header.Get("Location"); raw != "" {
 		if u, err := res.Location(); err == nil {
 			u.User = nil
 			u.RawQuery = ""
 			u.Fragment = ""
-			location = u.String()
+			location = scrubToken(u.String(), token)
 		}
 	}
 	return &Error{

@@ -166,7 +166,7 @@ func TestRedirectsAreRefused(t *testing.T) {
 			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				originMethod = r.Method
 				originAuthorization = r.Header.Get("Authorization")
-				location, err := url.Parse(target.URL + "/landing?token=kixel_secret#fragment")
+				location, err := url.Parse(target.URL + "/landing/kixel_secret?token=kixel_secret#fragment")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -246,8 +246,11 @@ func TestErrorDiagnosticsScrubAndTruncateToken(t *testing.T) {
 			if strings.Contains(apiErr.Message, token) || (tc.want != "" && !strings.Contains(apiErr.Message, tc.want)) {
 				t.Fatalf("diagnostic = %q, want scrubbed token", apiErr.Message)
 			}
-			if tc.name == "raw body" && (len(apiErr.Message) > 512 || !strings.HasSuffix(apiErr.Message, "…") || !utf8.ValidString(apiErr.Message)) {
-				t.Fatalf("raw diagnostic length/encoding = %d/%t, want <=512 UTF-8 bytes with ellipsis", len(apiErr.Message), utf8.ValidString(apiErr.Message))
+			if tc.name == "raw body" {
+				want := strings.Repeat("A", 508) + "[…"
+				if len(apiErr.Message) > 512 || apiErr.Message != want || !utf8.ValidString(apiErr.Message) {
+					t.Fatalf("raw diagnostic = %q, want <=512 UTF-8 bytes with redacted prefix and ellipsis", apiErr.Message)
+				}
 			}
 		})
 	}
