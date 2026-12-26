@@ -21,7 +21,7 @@ data "kixel_usage" "monthly" {
 }
 
 output "cost_micros" {
-  value = sum([for item in data.kixel_usage.monthly.items : item.cost_micros])
+  value = sum(concat([0], [for item in data.kixel_usage.monthly.items : item.cost_micros]))
 }
 ```
 

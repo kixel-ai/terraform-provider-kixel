@@ -348,7 +348,7 @@ func List[T any](ctx context.Context, c *Client, path string, query url.Values) 
 }
 
 // Find pages through a collection until match accepts an item. The API has
-// no single-item GET for keys, rules, or sync targets.
+// no single-item GET for keys or sync targets.
 func Find[T any](ctx context.Context, c *Client, path string, match func(T) bool) (*T, error) {
 	var found *T
 	err := each(ctx, c, path, nil, func(item T) bool {

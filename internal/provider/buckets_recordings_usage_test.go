@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
@@ -85,5 +87,36 @@ func TestOfflineUsageLimitAndEligibleFields(t *testing.T) {
 	}
 	if len(usage.Items) != 1 || usage.Items[0].EligibleQuantity == nil || usage.Items[0].EligibleCostMicros == nil {
 		t.Fatalf("eligible fields missing: %#v", usage.Items)
+	}
+}
+
+func TestProviderValidatesManagedRecordingRuleWithoutFormat(t *testing.T) {
+	server, err := factories["kixel"]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemaResp, err := server.GetProviderSchema(context.Background(), &tfprotov6.GetProviderSchemaRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ruleSchema := schemaResp.ResourceSchemas["kixel_recording_rule"]
+	values := map[string]tftypes.Value{}
+	for _, attribute := range ruleSchema.Block.Attributes {
+		values[attribute.Name] = tftypes.NewValue(attribute.ValueType(), nil)
+	}
+	values["project_id"] = tftypes.NewValue(tftypes.String, "p")
+	values["prefix"] = tftypes.NewValue(tftypes.String, "live")
+	dynamic, err := tfprotov6.NewDynamicValue(ruleSchema.ValueType(), tftypes.NewValue(ruleSchema.ValueType(), values))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := server.ValidateResourceConfig(context.Background(), &tfprotov6.ValidateResourceConfigRequest{TypeName: "kixel_recording_rule", Config: &dynamic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, diagnostic := range resp.Diagnostics {
+		if diagnostic.Severity == tfprotov6.DiagnosticSeverityError {
+			t.Fatalf("unexpected validation error: %s: %s", diagnostic.Summary, diagnostic.Detail)
+		}
 	}
 }

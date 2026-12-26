@@ -58,17 +58,17 @@ func (r *recordingRuleResource) Metadata(_ context.Context, req resource.Metadat
 func (r *recordingRuleResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Record broadcasts matching a path prefix into managed archive storage or a first-class `kixel_bucket`. A force destroy disables the rule and removes its recordings before deleting it.",
+		MarkdownDescription: "Record broadcasts matching a path prefix into managed archive storage or a first-class `kixel_bucket`. Changing `prefix` or `project_id` replaces the rule. With `force_destroy = true`, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.",
 		Attributes: map[string]schema.Attribute{
 			"project_id":     schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true, PlanModifiers: replace},
 			"id":             schema.StringAttribute{MarkdownDescription: "Rule ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"prefix":         schema.StringAttribute{MarkdownDescription: "Broadcast path prefix relative to the project. Empty matches every path. The API fixes this at creation.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace, Validators: []validator.String{stringvalidator.LengthAtMost(200), stringvalidator.RegexMatches(regexp.MustCompile(`^(|[^/](?:.*[^/])?)$`), "must be empty or must not begin or end with `/")}},
+			"prefix":         schema.StringAttribute{MarkdownDescription: "Broadcast path prefix relative to the project. Empty matches every path. Changing the prefix replaces the rule and deletes its recordings when `force_destroy = true`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace, Validators: []validator.String{stringvalidator.LengthAtMost(200), stringvalidator.RegexMatches(regexp.MustCompile(`^(|[^/](?:.*[^/])?)$`), "must be empty or must not begin or end with `/")}},
 			"format":         schema.StringAttribute{MarkdownDescription: "`archive` for managed storage, or `hls` with a customer bucket.", Optional: true, Computed: true, Default: stringdefault.StaticString("archive"), Validators: []validator.String{stringvalidator.OneOf("archive", "hls")}},
 			"bucket_id":      schema.StringAttribute{MarkdownDescription: "A `kixel_bucket` ID for HLS recordings, or null for managed archive storage.", Optional: true},
 			"retention_days": schema.Int64Attribute{MarkdownDescription: "Managed archive retention is 1, 7, 30, 90, 180, or 365 days. HLS accepts 1 to 3650 days or null to keep recordings until deleted.", Optional: true, Computed: true, Validators: []validator.Int64{int64validator.Between(1, 3650)}},
 			"transcribe":     schema.BoolAttribute{MarkdownDescription: "Batch-transcribe completed recordings.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
 			"enabled":        schema.BoolAttribute{MarkdownDescription: "Whether the rule records new broadcasts.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
-			"force_destroy":  schema.BoolAttribute{MarkdownDescription: "Disable the rule and delete all recordings before deleting it. Defaults to false, which refuses while recordings remain.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
+			"force_destroy":  schema.BoolAttribute{MarkdownDescription: "On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to false, which refuses while recordings remain.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
 			"refusal": schema.SingleNestedAttribute{MarkdownDescription: "The first refusal that stopped a recording, or null.", Computed: true, Attributes: map[string]schema.Attribute{
 				"reason": schema.StringAttribute{MarkdownDescription: "Why recording was refused.", Computed: true},
 				"by":     schema.StringAttribute{MarkdownDescription: "`source` or `bucket`.", Computed: true},
@@ -89,6 +89,9 @@ func (r *recordingRuleResource) ValidateConfig(ctx context.Context, req resource
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+	if config.Format.IsNull() {
+		config.Format = types.StringValue("archive")
 	}
 	if config.Format.IsUnknown() || config.BucketID.IsUnknown() {
 		return
@@ -135,7 +138,7 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 		effective = types.Int64Value(7)
 	}
 	if !config.RetentionDays.IsNull() && !config.RetentionDays.IsUnknown() {
-		effective = plan.RetentionDays
+		effective = config.RetentionDays
 	}
 	if config.RetentionDays.IsUnknown() {
 		return
@@ -143,7 +146,11 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 	changed := !plan.RetentionDays.Equal(effective)
 	if changed {
 		plan.RetentionDays = effective
+		plan.UpdatedAt = types.StringUnknown()
 		resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
+	}
+	if req.State.Raw.IsNull() {
+		return
 	}
 	var state recordingRuleModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -171,7 +178,7 @@ func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateR
 	var out client.RecordingRule
 	err := r.client.Do(ctx, client.Request{Method: http.MethodPost, Path: projectPath(plan.ProjectID.ValueString(), "recording", "rules"), Body: body, IdempotencyKey: client.NewIdempotencyKey(), Out: &out})
 	if err != nil {
-		addRuleAPIError(&resp.Diagnostics, "Creating recording rule", err)
+		addRuleAPIError(&resp.Diagnostics, "Creating recording rule", err, plan.Transcribe.ValueBool())
 		return
 	}
 	ruleState(&plan, &out, &resp.Diagnostics)
@@ -195,6 +202,9 @@ func (r *recordingRuleResource) Read(ctx context.Context, req resource.ReadReque
 		return
 	}
 	ruleState(&state, &out, &resp.Diagnostics)
+	if state.ForceDestroy.IsNull() {
+		state.ForceDestroy = types.BoolValue(false)
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -230,13 +240,17 @@ func (r *recordingRuleResource) Update(ctx context.Context, req resource.UpdateR
 		patch["enabled"] = plan.Enabled.ValueBool()
 	}
 	if len(patch) == 0 {
-		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+		state.ForceDestroy = plan.ForceDestroy
+		if state.ForceDestroy.IsNull() {
+			state.ForceDestroy = types.BoolValue(false)
+		}
+		resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 		return
 	}
 	var out client.RecordingRule
 	err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: projectPath(plan.ProjectID.ValueString(), "recording", "rules", plan.ID.ValueString()), Body: patch, Safe: true, Out: &out})
 	if err != nil {
-		addRuleAPIError(&resp.Diagnostics, "Updating recording rule", err)
+		addRuleAPIError(&resp.Diagnostics, "Updating recording rule", err, plan.Transcribe.ValueBool())
 		return
 	}
 	ruleState(&plan, &out, &resp.Diagnostics)
@@ -253,12 +267,15 @@ func (r *recordingRuleResource) Delete(ctx context.Context, req resource.DeleteR
 	if state.ForceDestroy.ValueBool() {
 		err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: rulePath, Body: map[string]any{"enabled": false}, Safe: true})
 		if err != nil && !client.IsNotFound(err) {
-			addRuleAPIError(&resp.Diagnostics, "Disabling recording rule before force destroy", err)
+			addRuleAPIError(&resp.Diagnostics, "Disabling recording rule before force destroy", err, false)
 			return
 		}
 		for {
 			var deleted client.DeletingRecordings
 			err = r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(state.ProjectID.ValueString(), "recordings"), Query: url.Values{"rule": []string{state.ID.ValueString()}}, Safe: true, Out: &deleted})
+			if client.IsNotFound(err) {
+				return
+			}
 			if err != nil {
 				addRuleDeleteError(&resp.Diagnostics, err, true)
 				return
@@ -314,10 +331,10 @@ func ruleState(m *recordingRuleModel, rule *client.RecordingRule, diags *diag.Di
 	m.UpdatedAt = types.StringValue(rule.UpdatedAt)
 }
 
-func addRuleAPIError(diags *diag.Diagnostics, summary string, err error) {
+func addRuleAPIError(diags *diag.Diagnostics, summary string, err error, transcribe bool) {
 	var apiErr *client.Error
-	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotImplemented {
-		diags.AddError(summary, "Transcription is disabled on this deployment. Choose an endpoint with transcription enabled or set transcribe = false.")
+	if transcribe && errors.As(err, &apiErr) && apiErr.Status == http.StatusNotImplemented {
+		diags.AddError(summary, fmt.Sprintf("Transcription may be disabled on this deployment. Choose an endpoint with transcription enabled or set transcribe = false. API error: %s", err))
 		return
 	}
 	if client.HasCode(err, "invalid_state") {
@@ -330,9 +347,9 @@ func addRuleAPIError(diags *diag.Diagnostics, summary string, err error) {
 func addRuleDeleteError(diags *diag.Diagnostics, err error, force bool) {
 	if client.HasCode(err, "invalid_state") {
 		if force {
-			diags.AddError("Deleting recording rule", "A concurrent broadcast created a recording while force_destroy was draining. Re-run terraform destroy.")
+			diags.AddError("Deleting recording rule", fmt.Sprintf("A concurrent broadcast created a recording while force_destroy was draining. Re-run terraform destroy. API error: %s", err))
 		} else {
-			diags.AddError("Deleting recording rule", "The rule still holds recordings. Remove them first or set force_destroy = true.")
+			diags.AddError("Deleting recording rule", fmt.Sprintf("The rule still holds recordings. Remove them first or set force_destroy = true. API error: %s", err))
 		}
 		return
 	}

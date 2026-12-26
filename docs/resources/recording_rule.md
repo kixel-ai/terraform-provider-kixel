@@ -3,12 +3,12 @@
 page_title: "kixel_recording_rule Resource - kixel"
 subcategory: ""
 description: |-
-  Record broadcasts matching a path prefix into managed archive storage or a first-class kixel_bucket. A force destroy disables the rule and removes its recordings before deleting it.
+  Record broadcasts matching a path prefix into managed archive storage or a first-class kixel_bucket. Changing prefix or project_id replaces the rule. With force_destroy = true, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.
 ---
 
 # kixel_recording_rule (Resource)
 
-Record broadcasts matching a path prefix into managed archive storage or a first-class `kixel_bucket`. A force destroy disables the rule and removes its recordings before deleting it.
+Record broadcasts matching a path prefix into managed archive storage or a first-class `kixel_bucket`. Changing `prefix` or `project_id` replaces the rule. With `force_destroy = true`, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.
 
 ## Example Usage
 
@@ -50,9 +50,9 @@ resource "kixel_recording_rule" "hls" {
 
 - `bucket_id` (String) A `kixel_bucket` ID for HLS recordings, or null for managed archive storage.
 - `enabled` (Boolean) Whether the rule records new broadcasts.
-- `force_destroy` (Boolean) Disable the rule and delete all recordings before deleting it. Defaults to false, which refuses while recordings remain.
+- `force_destroy` (Boolean) On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to false, which refuses while recordings remain.
 - `format` (String) `archive` for managed storage, or `hls` with a customer bucket.
-- `prefix` (String) Broadcast path prefix relative to the project. Empty matches every path. The API fixes this at creation.
+- `prefix` (String) Broadcast path prefix relative to the project. Empty matches every path. Changing the prefix replaces the rule and deletes its recordings when `force_destroy = true`.
 - `retention_days` (Number) Managed archive retention is 1, 7, 30, 90, 180, or 365 days. HLS accepts 1 to 3650 days or null to keep recordings until deleted.
 - `transcribe` (Boolean) Batch-transcribe completed recordings.
 

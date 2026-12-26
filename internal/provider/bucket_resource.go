@@ -143,6 +143,7 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 	}
 	path := projectPath(plan.ProjectID.ValueString(), "buckets", plan.ID.ValueString())
 	patch := map[string]any{}
+	patched := false
 	if !plan.Prefix.Equal(state.Prefix) {
 		patch["prefix"] = plan.Prefix.ValueString()
 	}
@@ -158,6 +159,7 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 			return
 		}
 		setBucketState(&plan, &out)
+		patched = true
 		// Keep state accurate even if credential rotation below fails.
 		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	}
@@ -170,9 +172,11 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 		if err != nil {
 			// The patch, if any, was already persisted above. Preserve the
 			// refreshed state while reporting the credential failure.
-			plan.AccessKeyID = state.AccessKeyID
-			plan.SecretAccessKey = state.SecretAccessKey
-			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+			if patched {
+				plan.AccessKeyID = state.AccessKeyID
+				plan.SecretAccessKey = state.SecretAccessKey
+				resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+			}
 			resp.Diagnostics.AddError("Rotating bucket credentials", err.Error())
 			return
 		}
@@ -262,6 +266,11 @@ func canonicalBucketEndpoint(raw string) (string, error) {
 		return "", fmt.Errorf("must be an HTTPS URL on a public host, without credentials, path, or query")
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	for _, r := range host {
+		if r > 127 {
+			return "", fmt.Errorf("must use an ASCII hostname, or its punycode form")
+		}
+	}
 	if net.ParseIP(host) != nil || !strings.Contains(host, ".") || host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".lan") || strings.HasSuffix(host, ".home.arpa") {
 		return "", fmt.Errorf("must use a public host name")
 	}
