@@ -6,12 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
-	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
@@ -166,15 +166,19 @@ func TestKeysSyncWebhooksHTTPFailures(t *testing.T) {
 func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 	t.Helper()
 	type apiState struct {
-		key     client.Key
-		target  client.SyncTarget
-		hook    client.Webhook
-		patches []map[string]any
+		key      client.Key
+		target   client.SyncTarget
+		hook     client.Webhook
+		imported client.Key
+		patches  []map[string]any
+		drift    bool
+		missing  bool
 	}
 	state := apiState{
-		key:    client.Key{ID: "k1", Algorithm: "ES256", Label: "one", PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`), CanSign: true, CreatedAt: "2026-01-01T00:00:00Z", PrivateKey: `{"kty":"EC","d":"private"}`},
-		target: client.SyncTarget{ID: "t1", Origin: "https://relay.example.com", Prefix: "one", Label: "one", Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"},
-		hook:   client.Webhook{ID: "h1", Origin: "https://hooks.example.com", Events: []string{"recording.ready"}, Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"},
+		key:      client.Key{ID: "k1", Algorithm: "ES256", Label: "one", PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`), CanSign: true, CreatedAt: "2026-01-01T00:00:00Z", PrivateKey: `{"kty":"EC","d":"private"}`},
+		target:   client.SyncTarget{ID: "t1", Origin: "https://relay.example.com", Prefix: "one", Label: "one", Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"},
+		hook:     client.Webhook{ID: "h1", Origin: "https://hooks.example.com", Events: []string{"recording.ready"}, Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"},
+		imported: client.Key{ID: "k2", Algorithm: "ES256", Label: "", PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k2","x":"x","y":"y"}`), CanSign: false, CreatedAt: "2026-01-01T00:00:00Z"},
 	}
 	var mu sync.Mutex
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -197,8 +201,16 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 				t.Errorf("key create label has type %T", body["label"])
 			}
 			writeJSON(state.key, http.StatusCreated)
+		case http.MethodPost + " /v1/projects/p1/keys/import":
+			writeJSON(state.imported, http.StatusCreated)
 		case http.MethodGet + " /v1/projects/p1/keys/k1":
-			writeJSON(state.key, http.StatusOK)
+			if state.missing {
+				w.WriteHeader(http.StatusNotFound)
+			} else {
+				writeJSON(state.key, http.StatusOK)
+			}
+		case http.MethodGet + " /v1/projects/p1/keys/k2":
+			writeJSON(state.imported, http.StatusOK)
 		case http.MethodPatch + " /v1/projects/p1/keys/k1":
 			state.patches = append(state.patches, body)
 			if v, ok := body["label"].(string); ok {
@@ -209,6 +221,8 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 			}
 			writeJSON(state.key, http.StatusOK)
 		case http.MethodDelete + " /v1/projects/p1/keys/k1":
+			w.WriteHeader(http.StatusNoContent)
+		case http.MethodDelete + " /v1/projects/p1/keys/k2":
 			w.WriteHeader(http.StatusNoContent)
 		case http.MethodPost + " /v1/projects/p1/sync/targets":
 			if v, ok := body["label"].(string); ok {
@@ -275,6 +289,10 @@ resource "kixel_signing_key" "key" {
   algorithm = "ES256"
   label = "one"
 }
+resource "kixel_signing_key" "imported" {
+  project_id = "p1"
+  public_key = "{\"kty\":\"EC\",\"alg\":\"ES256\",\"x\":\"x\",\"y\":\"y\"}"
+}
 resource "kixel_sync_target" "target" {
   project_id = "p1"
   url = "https://relay.example.com/token"
@@ -302,6 +320,10 @@ resource "kixel_signing_key" "key" {
   algorithm = "ES256"
   label = "two"
 }
+resource "kixel_signing_key" "imported" {
+  project_id = "p1"
+  public_key = "{ \"y\": \"y\", \"x\": \"x\", \"alg\": \"ES256\", \"kty\": \"EC\" }"
+}
 resource "kixel_sync_target" "target" {
   project_id = "p1"
   url = "https://relay.example.com/changed"
@@ -319,26 +341,195 @@ resource "kixel_webhook" "hook" {
 					resource.TestCheckTypeSetElemAttr("kixel_webhook.hook", "events.*", "recording.failed"),
 				),
 			},
-			{
-				ResourceName:            "kixel_webhook.hook",
-				ImportState:             true,
-				ImportStateIdFunc:       func(_ *terraform.State) (string, error) { return "p1/h1", nil },
-				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"url", "secret"},
-			},
 		},
 	})
 	mu.Lock()
 	defer mu.Unlock()
-	foundURLPatch := false
+	foundTargetURLPatch, foundWebhookURLPatch := false, false
 	for _, patch := range state.patches {
-		if patch["url"] == "https://relay.example.com/changed" || patch["url"] == "https://hooks.example.com/changed" {
-			foundURLPatch = true
+		if patch["url"] == "https://relay.example.com/changed" {
+			foundTargetURLPatch = true
+		}
+		if patch["url"] == "https://hooks.example.com/changed" {
+			foundWebhookURLPatch = true
 		}
 	}
-	if !foundURLPatch {
-		t.Fatalf("path-only URL changes did not produce PATCH requests: %#v", state.patches)
+	if !foundTargetURLPatch || !foundWebhookURLPatch {
+		t.Fatalf("path-only URL changes did not produce separate PATCH requests: %#v", state.patches)
 	}
 }
 
+func TestKeysSyncWebhooksInvalidConfiguration(t *testing.T) {
+	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: `provider "kixel" {
+  token = "kixel_test"
+  endpoint = "https://example.com/v1"
+}
+resource "kixel_webhook" "bad" {
+  project_id = "p1"
+  url = "https://203.0.113.7/hook"
+  events = ["billing.created"]
+}`, ExpectError: regexp.MustCompile("Invalid")},
+	}})
+}
+
 func pointer(s string) *string { return &s }
+
+type postImportAPI struct {
+	kind    string
+	origin  string
+	missing bool
+	label   string
+	patches []map[string]any
+	mu      sync.Mutex
+}
+
+func newPostImportServer(t *testing.T, kind string) (*httptest.Server, *postImportAPI) {
+	t.Helper()
+	api := &postImportAPI{kind: kind}
+	api.origin = map[string]string{"key": "", "target": "https://relay.example.com", "webhook": "https://hooks.example.com"}[kind]
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		write := func(value any, status int) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(value)
+		}
+		var body map[string]any
+		if r.Body != nil && r.ContentLength != 0 {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+		}
+		switch kind + " " + r.Method + " " + r.URL.Path {
+		case "key GET /v1/projects/p1/keys/k1":
+			if api.missing {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			write(client.Key{ID: "k1", Algorithm: "ES256", Label: api.label, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`), CanSign: false, CreatedAt: "2026-01-01T00:00:00Z"}, http.StatusOK)
+		case "key PATCH /v1/projects/p1/keys/k1":
+			api.patches = append(api.patches, body)
+			if value, ok := body["label"].(string); ok {
+				api.label = value
+			}
+			write(client.Key{ID: "k1", Algorithm: "ES256", Label: api.label, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`), CanSign: false, CreatedAt: "2026-01-01T00:00:00Z"}, http.StatusOK)
+		case "key DELETE /v1/projects/p1/keys/k1":
+			w.WriteHeader(http.StatusNoContent)
+		case "target GET /v1/projects/p1/sync/targets/t1":
+			write(client.SyncTarget{ID: "t1", Label: "", Origin: api.origin, Prefix: "", Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}, http.StatusOK)
+		case "target PATCH /v1/projects/p1/sync/targets/t1":
+			api.patches = append(api.patches, body)
+			write(client.SyncTarget{ID: "t1", Label: bodyString(body, "label"), Origin: api.origin, Prefix: bodyString(body, "prefix"), Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}, http.StatusOK)
+		case "target DELETE /v1/projects/p1/sync/targets/t1":
+			w.WriteHeader(http.StatusNoContent)
+		case "webhook GET /v1/projects/p1/webhooks/h1":
+			write(client.Webhook{ID: "h1", Origin: api.origin, Events: []string{"recording.ready"}, Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}, http.StatusOK)
+		case "webhook PATCH /v1/projects/p1/webhooks/h1":
+			api.patches = append(api.patches, body)
+			write(client.Webhook{ID: "h1", Origin: api.origin, Events: []string{"recording.ready"}, Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}, http.StatusOK)
+		case "webhook DELETE /v1/projects/p1/webhooks/h1":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected post-import %s %s %s", kind, r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})), api
+}
+
+func bodyString(body map[string]any, key string) string {
+	if value, ok := body[key].(string); ok {
+		return value
+	}
+	return ""
+}
+
+func TestKeysSyncWebhooksPostImport(t *testing.T) {
+	t.Run("signing key", func(t *testing.T) {
+		server, api := newPostImportServer(t, "key")
+		defer server.Close()
+		config := func(label, jwk string) string {
+			return fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_signing_key" "test" {
+  project_id = "p1"
+  public_key = %q
+  label = %q
+}`, server.URL+"/v1", jwk, label)
+		}
+		resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+			{ResourceName: "kixel_signing_key.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/k1", Config: config("", `{"kty":"EC","alg":"ES256","x":"x"}`)},
+			{Config: config("after-import", `{ "x": "x", "alg": "ES256", "kty": "EC" }`)},
+			{Config: config("after-import", `{ "x": "x", "alg": "ES256", "kty": "EC" }`), PlanOnly: true, PreConfig: func() { api.mu.Lock(); api.missing = true; api.mu.Unlock() }, ExpectNonEmptyPlan: true},
+		}})
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		if len(api.patches) == 0 || bodyString(api.patches[0], "label") != "after-import" {
+			t.Fatalf("post-import key patch: %#v", api.patches)
+		}
+	})
+
+	t.Run("sync target", func(t *testing.T) {
+		server, api := newPostImportServer(t, "target")
+		defer server.Close()
+		config := func(url string) string {
+			return fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_sync_target" "test" {
+  project_id = "p1"
+  url = %q
+}`, server.URL+"/v1", url)
+		}
+		resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+			{ResourceName: "kixel_sync_target.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/t1", Config: config("https://relay.example.com/token")},
+			{Config: config("https://relay.example.com/changed")},
+			{Config: config("https://relay.example.com/changed"), PlanOnly: true, PreConfig: func() { api.mu.Lock(); api.origin = "https://other.example.com"; api.mu.Unlock() }, ExpectNonEmptyPlan: true},
+		}})
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		found := false
+		for _, patch := range api.patches {
+			if bodyString(patch, "url") == "https://relay.example.com/changed" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("post-import target URL patch: %#v", api.patches)
+		}
+	})
+
+	t.Run("webhook", func(t *testing.T) {
+		server, api := newPostImportServer(t, "webhook")
+		defer server.Close()
+		config := func(url string) string {
+			return fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_webhook" "test" {
+  project_id = "p1"
+  url = %q
+  events = ["recording.ready"]
+}`, server.URL+"/v1", url)
+		}
+		resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+			{ResourceName: "kixel_webhook.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/h1", Config: config("https://hooks.example.com/path")},
+			{Config: config("https://hooks.example.com/changed")},
+			{Config: config("https://hooks.example.com/changed"), PlanOnly: true, PreConfig: func() { api.mu.Lock(); api.origin = "https://other.example.com"; api.mu.Unlock() }, ExpectNonEmptyPlan: true},
+		}})
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		found := false
+		for _, patch := range api.patches {
+			if bodyString(patch, "url") == "https://hooks.example.com/changed" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("post-import webhook URL patch: %#v", api.patches)
+		}
+	})
+}
