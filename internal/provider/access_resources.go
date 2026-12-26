@@ -450,7 +450,6 @@ func (r *authEndpointResource) Update(ctx context.Context, req resource.UpdateRe
 	}
 	endpointPath := projectPath(plan.ProjectID.ValueString(), "auth", "endpoint")
 	plan.Origin = prior.Origin
-	rotationPrior := prior.secretRotation
 	if !plan.URL.Equal(prior.URL) || !plan.TimeoutMs.Equal(prior.TimeoutMs) {
 		var endpoint client.AuthEndpoint
 		err := r.client.Do(ctx, client.Request{
@@ -462,20 +461,24 @@ func (r *authEndpointResource) Update(ctx context.Context, req resource.UpdateRe
 			return
 		}
 		authEndpointState(&plan, &endpoint)
-		partial := plan
-		partial.secretRotation = rotationPrior
+		// A PUT after an out-of-band deletion recreates the singleton.
+		// Keep its one-time secret even if the following rotation fails.
 		if endpoint.Secret != "" {
-			rotationPrior.Secret = types.StringValue(endpoint.Secret)
-			rotationPrior.PreviousSecretExpiresAt = optionalString(endpoint.PreviousSecretExpiresAt)
-			partial.Secret = rotationPrior.Secret
-			partial.PreviousSecretExpiresAt = rotationPrior.PreviousSecretExpiresAt
+			prior.Secret = plan.Secret
+			prior.PreviousSecretExpiresAt = plan.PreviousSecretExpiresAt
 		}
+		partial := plan
+		partial.secretRotation = prior.secretRotation
 		resp.Diagnostics.Append(resp.State.Set(ctx, &partial)...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
+		if endpoint.Secret != "" && !rotationRequested(plan.SecretRotationVersion, prior.SecretRotationVersion) {
+			resp.Diagnostics.AddError("Auth endpoint was recreated", "The endpoint disappeared after planning. Terraform saved its new signing secret. Run apply again to update dependent resources and deploy the new secret to your receiver.")
+			return
+		}
 	}
-	if err := plan.applyRotation(ctx, r.client, endpointPath, rotationPrior); err != nil {
+	if err := plan.applyRotation(ctx, r.client, endpointPath, prior.secretRotation); err != nil {
 		resp.Diagnostics.AddError("Rotating auth endpoint secret", err.Error())
 		return
 	}

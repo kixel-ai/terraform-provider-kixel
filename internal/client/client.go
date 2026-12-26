@@ -1,5 +1,5 @@
 // Package client is a minimal MoQ Pro /v1 client: bearer auth, an
-// Idempotency-Key on every create, and the fleet's retry policy.
+// Idempotency-Key on every create or rotation, and the fleet's retry policy.
 package client
 
 import (
@@ -132,8 +132,8 @@ func HasCode(err error, code string) bool {
 	return errors.As(err, &e) && e.Code == code
 }
 
-// NewIdempotencyKey returns a fresh key for one logical create or rotation. Reuse it, with
-// identical bytes, for every attempt of that operation.
+// NewIdempotencyKey returns a fresh key for one logical create or rotation.
+// Reuse it with identical bytes for every attempt of that operation.
 func NewIdempotencyKey() string {
 	b := make([]byte, 16)
 	_, _ = crand.Read(b)

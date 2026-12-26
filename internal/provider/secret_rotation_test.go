@@ -231,3 +231,56 @@ resource %q "test" {
 		})
 	}
 }
+
+// The singleton can disappear after a plan. A PUT then returns a new one-time
+// secret even though Terraform planned to keep the old one.
+func TestAuthEndpointRecreatedDuringUpdate(t *testing.T) {
+	var mu sync.Mutex
+	var timeout *int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		var secret *string
+		switch r.Method {
+		case http.MethodPut:
+			var input struct {
+				TimeoutMs *int64 `json:"timeoutMs"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+				t.Error(err)
+			}
+			timeout = input.TimeoutMs
+			secret = pointer("initial")
+			if timeout != nil {
+				secret = pointer("recreated")
+			}
+		case http.MethodGet:
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"origin": "https://auth.example.com", "timeoutMs": timeout, "secret": secret})
+	}))
+	defer server.Close()
+	config := func(settings string) string {
+		return fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_auth_endpoint" "test" {
+  project_id = "p1"
+  url = "https://auth.example.com"
+  %s
+}`, server.URL+"/v1", settings)
+	}
+	const addr = "kixel_auth_endpoint.test"
+	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: config(""), Check: resource.TestCheckResourceAttr(addr, "secret", "initial")},
+		{Config: config("timeout_ms = 1000"), ExpectError: regexp.MustCompile("Auth endpoint was recreated")},
+		{Config: config("timeout_ms = 1000"), Check: resource.TestCheckResourceAttr(addr, "secret", "recreated")},
+	}})
+}
