@@ -35,16 +35,29 @@ Implementation:
   - CRUD + `ImportState` (`project_id/id`) against
     `/v1/projects/{pid}/buckets` (`POST`, `GET /{id}`, `PATCH /{id}`,
     `DELETE /{id}`, `PUT /{id}/credentials` with `Safe: true`).
-  - Attributes: `project_id` (`RequiresReplace`), `id`, `endpoint` (HTTPS
-    public-host URL without path/userinfo, max 2000), `bucket` (3–63
-    `^[a-z0-9.-]+$`), `region` (optional/computed `""`, max 64
+  - Attributes: `project_id` (`RequiresReplace`), `id`, `endpoint`
+    (`RequiresReplace`, HTTPS public-host URL without path/query/userinfo, max
+    2000; canonical origin handling or validator matching the API's
+    `url.origin().ascii_serialization()` normalization so trailing `/`, `:443`,
+    or uppercase host never causes inconsistent-apply or spurious replacement
+    diffs), `bucket` (`RequiresReplace`, 3–63 `^[a-z0-9.-]+$`), `region`
+    (optional/computed default `""`, `RequiresReplace`, max 64
     `^[A-Za-z0-9_-]*$`), `prefix` (optional/computed `""`, canonical trailing
     `/` handling or validator preventing slash-normalization diffs), `readable`
     (bool, default `false`), `access_key_id` & `secret_access_key` (required,
     sensitive, 1–256 visible ASCII, updated in place via `PUT .../credentials`),
-    `credentials_updated_at`, `created_at`, `updated_at`.
-  - On partial failure in `Update` (e.g., `PATCH` succeeds and `PUT
-    .../credentials` fails), persist the refreshed bucket state before
+    `credentials_updated_at`, `created_at`, `updated_at`. Note in docs that
+    replacing a bucket referenced by a `kixel_recording_rule` requires moving
+    the rule first or `lifecycle { create_before_destroy = true }` so `DELETE`
+    does not conflict.
+  - `Update` sends only changed `prefix` and/or `readable` in
+    `PATCH /v1/projects/{pid}/buckets/{id}` (per
+    [moq-dev/moq.pro#7650](https://github.com/moq-dev/moq.pro/pull/7650),
+    `BucketPatch` rejects `endpoint`, `bucket`, and `region` with `400`),
+    skipping `PATCH` when only credentials changed, and continues calling
+    `PUT /v1/projects/{pid}/buckets/{id}/credentials` (`Safe: true`) for
+    in-place credential rotation. On partial failure (e.g., `PATCH` succeeds
+    and `PUT .../credentials` fails), persist the refreshed bucket state before
     returning the error so state stays accurate.
 - **`internal/provider/recording_rule_resource.go` & `internal/client/types.go`:**
   - Update schema to `project_id` (`RequiresReplace`), `id`, `prefix`
@@ -78,12 +91,19 @@ Implementation:
     (`start`, `project`, `meter`, `tier`, `quantity` string, `cost_micros`
     `Int64`).
 - **Tests, examples, docs:**
-  - Add offline `httptest` provider tests for `kixel_bucket` (including in-place
-    credential rotation and partial-update state safety), `kixel_recording_rule`
-    (managed `archive` vs BYOB `hls` validation, `retention_days` nullability,
-    `force_destroy`, `409` delete refusal), `data.kixel_recordings`, and
-    `data.kixel_usage` (RFC 3339 & `from < to` validation).
+  - Add offline `httptest` provider tests for `kixel_bucket` (including
+    `RequiresReplace` on `endpoint`, `bucket`, and `region`, `PATCH` sending
+    only `prefix`/`readable` and skipping `PATCH` on credential-only updates,
+    in-place credential rotation, and partial-update state safety),
+    `kixel_recording_rule` (managed `archive` vs BYOB `hls` validation,
+    `retention_days` nullability, `force_destroy`, `409` delete refusal),
+    `data.kixel_recordings`, and `data.kixel_usage` (RFC 3339 & `from < to`
+    validation).
   - Update `TestAccRecordingRule`, affected `examples/`, and regenerate `docs/`.
 
 Verification: `just ci` passes with offline mock tests covering `kixel_bucket`,
 `kixel_recording_rule`, `data.kixel_recordings`, and `data.kixel_usage`.
+
+## Closes
+
+- [#23](https://github.com/moq-dev/terraform-provider-moq/issues/23)
