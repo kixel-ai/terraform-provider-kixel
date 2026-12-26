@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
@@ -17,21 +20,36 @@ import (
 // mockV1 is intentionally small and stateful. It exercises the same provider
 // protocol as the real API without requiring credentials or a network service.
 type mockV1 struct {
-	mu      sync.Mutex
-	project client.Project
-	public  client.PublicAccess
-	limits  client.SessionLimits
-	auth    client.AuthEndpoint
-	deleted bool
+	mu       sync.Mutex
+	project  client.Project
+	public   client.PublicAccess
+	limits   client.SessionLimits
+	auth     client.AuthEndpoint
+	deleted  bool
+	failures map[string][]mockFailure
+}
+
+type mockFailure struct {
+	status  int
+	code    string
+	message string
 }
 
 func newMockV1() (*mockV1, *httptest.Server) {
 	m := &mockV1{
-		project: client.Project{ID: "demo-project", Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: "2026-01-01T00:00:00Z"},
-		public:  client.PublicAccess{Publish: []string{}, Subscribe: []string{}},
-		limits:  client.SessionLimits{},
+		project:  client.Project{ID: "demo-project", Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: "2026-01-01T00:00:00Z"},
+		public:   client.PublicAccess{Publish: []string{}, Subscribe: []string{}},
+		limits:   client.SessionLimits{},
+		failures: make(map[string][]mockFailure),
 	}
 	return m, httptest.NewServer(m)
+}
+
+func (m *mockV1) failNext(method, path string, status int, code, message string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := method + " " + path
+	m.failures[key] = append(m.failures[key], mockFailure{status: status, code: code, message: message})
 }
 
 func (m *mockV1) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +57,13 @@ func (m *mockV1) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer m.mu.Unlock()
 	if !strings.HasPrefix(r.URL.Path, "/v1/") {
 		m.error(w, http.StatusNotFound, "not_found", "unknown path")
+		return
+	}
+	key := r.Method + " " + r.URL.Path
+	if failures := m.failures[key]; len(failures) > 0 {
+		failure := failures[0]
+		m.failures[key] = failures[1:]
+		m.error(w, failure.status, failure.code, failure.message)
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/v1/")
@@ -236,10 +261,12 @@ resource "kixel_auth_endpoint" "test" {
 				),
 			},
 			{
-				Config: strings.ReplaceAll(strings.ReplaceAll(config, `publish    = ["live"]`, `publish    = []`), `timeout_ms = 1000`, `timeout_ms = 2000`),
+				Config: strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(config, `publish    = ["live"]`, `publish    = []`), "  token      = 10\n", ""), "  remote     = 100\n", ""), `timeout_ms = 1000`, `timeout_ms = 2000`),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_public_access.test", "publish.#", "0"),
 					resource.TestCheckTypeSetElemAttr("kixel_public_access.test", "subscribe.*", "demo"),
+					resource.TestCheckNoResourceAttr("kixel_session_limits.test", "token"),
+					resource.TestCheckNoResourceAttr("kixel_session_limits.test", "remote"),
 					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "timeout_ms", "2000"),
 					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "secret", "auth-secret"),
 				),
@@ -262,7 +289,6 @@ resource "kixel_auth_endpoint" "test" {
 				ImportStateId:                        "demo-project",
 				ImportStateVerify:                    true,
 				ImportStateVerifyIdentifierAttribute: "project_id",
-				ImportStateVerifyIgnore:              []string{"token", "remote"},
 			},
 			{
 				ResourceName:                         "kixel_auth_endpoint.test",
@@ -286,5 +312,44 @@ func TestContractValidators(t *testing.T) {
 		if err := validateAuthEndpointURL(raw); err != nil {
 			t.Errorf("validateAuthEndpointURL(%q) rejected a valid URL: %v", raw, err)
 		}
+	}
+	for _, tc := range []struct {
+		name  string
+		check validator.String
+		value string
+	}{
+		{"generated project ID", projectIDValidator{}, "p123456789abc"},
+		{"reserved project ID", projectIDValidator{}, "projects"},
+		{"blank project name", projectNameValidator{}, "   "},
+		{"wildcard prefix", publicPrefixValidator{}, "live/**"},
+		{"leading slash prefix", publicPrefixValidator{}, "/live"},
+	} {
+		var response validator.StringResponse
+		tc.check.ValidateString(context.Background(), validator.StringRequest{ConfigValue: types.StringValue(tc.value)}, &response)
+		if !response.Diagnostics.HasError() {
+			t.Errorf("%s accepted %q", tc.name, tc.value)
+		}
+	}
+}
+
+func TestMockV1FailureResponses(t *testing.T) {
+	mock, server := newMockV1()
+	defer server.Close()
+	c, err := client.New(server.URL+"/v1", "kixel_test", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock.failNext(http.MethodGet, "/v1/projects/demo-project", http.StatusNotFound, "not_found", "gone")
+	var project client.Project
+	if err := c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: "/projects/demo-project", Out: &project}); !client.IsNotFound(err) {
+		t.Fatalf("GET 404 error = %v", err)
+	}
+	mock.failNext(http.MethodDelete, "/v1/projects/demo-project", http.StatusConflict, "invalid_state", "banned")
+	if err := c.Do(t.Context(), client.Request{Method: http.MethodDelete, Path: "/projects/demo-project"}); !client.HasCode(err, "invalid_state") {
+		t.Fatalf("DELETE 409 error = %v", err)
+	}
+	mock.failNext(http.MethodGet, "/v1/projects/demo-project", http.StatusServiceUnavailable, "unavailable", "retry")
+	if err := c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: "/projects/demo-project", Out: &project}); err != nil {
+		t.Fatalf("GET 503 retry error = %v", err)
 	}
 }

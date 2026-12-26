@@ -103,22 +103,9 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 	state := projectState(&project)
-	// Keep the successful create in state before the best-effort refresh. This
-	// prevents a transient post-write read failure from losing the project ID.
-	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	readDiags := r.read(ctx, &state)
-	if readDiags.HasError() {
-		resp.Diagnostics.Append(readDiags...)
-		return
-	}
-	// A just-created project cannot safely be replaced by an empty ID if a
-	// replica answered 404 during the refresh. Retain the create response.
-	if state.ID.IsNull() || state.ID.IsUnknown() {
-		return
-	}
+	// The create response is the authoritative post-write state. Avoid a
+	// follow-up read that could fail after the project was committed and taint a
+	// healthy resource.
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 

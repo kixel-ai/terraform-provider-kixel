@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -153,6 +154,13 @@ func validateAuthEndpointURL(raw string) error {
 		return fmt.Errorf("%s", invalid)
 	}
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	port := u.Port()
+	if port != "" {
+		parsed, portErr := strconv.ParseUint(port, 10, 16)
+		if portErr != nil || parsed == 0 {
+			return fmt.Errorf("%s", invalid)
+		}
+	}
 	if host == "" || net.ParseIP(host) != nil || !strings.Contains(host, ".") || host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".lan") || strings.HasSuffix(host, ".home.arpa") {
 		return fmt.Errorf("%s", invalid)
 	}

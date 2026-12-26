@@ -200,7 +200,7 @@ func (r *sessionLimitsResource) Metadata(_ context.Context, req resource.Metadat
 
 func (r *sessionLimitsResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	limit := func(description string) schema.Int64Attribute {
-		return schema.Int64Attribute{MarkdownDescription: description, Optional: true, Computed: true, Validators: []validator.Int64{int64validator.Between(1, 1_000_000)}}
+		return schema.Int64Attribute{MarkdownDescription: description, Optional: true, Validators: []validator.Int64{int64validator.Between(1, 1_000_000)}}
 	}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Per-project limits on live sessions held by one token or one remote address. Null is unlimited. This is a per-project singleton.",
@@ -275,7 +275,7 @@ func (r *sessionLimitsResource) Delete(ctx context.Context, req resource.DeleteR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: projectPath(state.ProjectID.ValueString(), "limits"), Body: map[string]any{"token": nil, "remote": nil}})
+	err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: projectPath(state.ProjectID.ValueString(), "limits"), Body: map[string]any{"token": nil, "remote": nil}, Safe: true})
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Resetting session limits", err.Error())
 	}
@@ -293,10 +293,14 @@ func (r *sessionLimitsResource) write(ctx context.Context, plan, prior *sessionL
 	body := map[string]any{}
 	add := func(name string, value types.Int64, old types.Int64) {
 		if prior == nil {
-			if value.IsNull() || value.IsUnknown() {
+			if value.IsUnknown() {
 				return
 			}
-			body[name] = value.ValueInt64()
+			if value.IsNull() {
+				body[name] = nil
+			} else {
+				body[name] = value.ValueInt64()
+			}
 			return
 		}
 		if value.Equal(old) || value.IsUnknown() {
@@ -380,7 +384,6 @@ func (r *authEndpointResource) Schema(_ context.Context, _ resource.SchemaReques
 			"timeout_ms": schema.Int64Attribute{
 				MarkdownDescription: "How long an edge waits for the endpoint, in milliseconds. Null uses the edge default.",
 				Optional:            true,
-				Computed:            true,
 				Validators:          []validator.Int64{int64validator.Between(100, 10_000)},
 			},
 			"origin":                     schema.StringAttribute{MarkdownDescription: "The normalized URL origin.", Computed: true},
