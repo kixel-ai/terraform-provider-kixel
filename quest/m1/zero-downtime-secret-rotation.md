@@ -110,10 +110,6 @@ and `rs/api/src/v1/access.rs` (`rotate_endpoint`):
 Verification: `just ci` passes with offline mock tests covering zero-downtime
 rotation on both resources.
 
-## Required
-
-- [Sync projects and add public access, limits, and auth endpoint](/quest/m0/v2-contract-sync/projects-access-limits.md) - adds `kixel_auth_endpoint`
-
 ## Related
 
 - [Ship cold-start LLM docs, generated llms.txt, and validated examples](/quest/m1/llm-docs-and-examples.md) - documents zero-downtime secret rotation in `llms.txt` and provider docs

@@ -1,52 +1,33 @@
 package client
 
-import (
-	"encoding/json"
-	"strings"
-)
+import "encoding/json"
 
 // The /v1 shapes this provider reads, from https://doc.moq.pro/api.json.
 // Unknown response fields are ignored, so additive API changes are safe.
 
-type Public struct {
-	V         int      `json:"v"`
-	Publish   []string `json:"publish,omitempty"`
-	Subscribe []string `json:"subscribe,omitempty"`
-}
-
-// V1 returns the patterns in version 1 form. A legacy prefix `foo` is the
-// subtree `foo/**` and an empty prefix is `**`, the API's own migration.
-func (p *Public) V1() *Public {
-	if p == nil || p.V == 1 {
-		return p
-	}
-	migrate := func(prefixes []string) []string {
-		var out []string
-		for _, prefix := range prefixes {
-			prefix = strings.TrimRight(prefix, "/")
-			if prefix == "" {
-				out = append(out, "**")
-			} else {
-				out = append(out, prefix+"/**")
-			}
-		}
-		return out
-	}
-	return &Public{V: 1, Publish: migrate(p.Publish), Subscribe: migrate(p.Subscribe)}
-}
-
 type Project struct {
-	ID         string  `json:"id"`
-	Name       *string `json:"name"`
-	Domain     *string `json:"domain"`
-	DomainRole string  `json:"domainRole"`
-	CreatedAt  string  `json:"createdAt"`
-	Role       string  `json:"role"`
-	Public     *Public `json:"public"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Org       string `json:"org"`
+	Role      string `json:"role"`
+	CreatedAt string `json:"createdAt"`
 }
 
-type SpendCap struct {
-	SpendCapMicros *int64 `json:"spendCapMicros"`
+type PublicAccess struct {
+	Publish   []string `json:"publish"`
+	Subscribe []string `json:"subscribe"`
+}
+
+type SessionLimits struct {
+	Token  *int64 `json:"token"`
+	Remote *int64 `json:"remote"`
+}
+
+type AuthEndpoint struct {
+	Origin                  *string `json:"origin"`
+	TimeoutMs               *int64  `json:"timeoutMs"`
+	PreviousSecretExpiresAt *string `json:"previousSecretExpiresAt"`
+	Secret                  string  `json:"secret"`
 }
 
 type Key struct {

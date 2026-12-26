@@ -1,12 +1,12 @@
 ---
 page_title: "MoQ Pro Provider"
 description: |-
-  Manage MoQ Pro CDN projects, signing keys, buckets, recording rules, sync targets, and webhooks.
+  Manage MoQ Pro CDN projects, public access, session limits, auth endpoints, signing keys, buckets, recording rules, sync targets, and webhooks.
 ---
 
 # MoQ Pro Provider
 
-Manage [MoQ Pro](https://moq.pro) CDN resources through its `/v1` [management API](https://doc.moq.pro/api): projects, the signing keys that mint media tokens, customer buckets, recording rules, sync targets, and webhooks, with usage and recordings as data sources. Works with Terraform and OpenTofu.
+Manage [MoQ Pro](https://moq.pro) CDN resources through its `/v1` [management API](https://doc.moq.pro/api): projects, public access, session limits, auth endpoints, signing keys, customer buckets, recording rules, sync targets, and webhooks, with usage and recordings as data sources. Works with Terraform and OpenTofu.
 
 Create a **write** account token with access to all projects in [account settings](https://moq.pro/settings/tokens) and export it as `KIXEL_TOKEN`. Point `KIXEL_ENDPOINT` at another `/v1` base, such as staging, to manage that environment instead.
 

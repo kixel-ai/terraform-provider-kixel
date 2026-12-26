@@ -109,10 +109,6 @@ Implementation:
 Verification: `just ci` passes with offline mock tests covering all simplified
 schemas and `go test -race ./...` green after dead-code removal.
 
-## Required
-
-- [Sync projects and add public access, limits, and auth endpoint](/quest/m0/v2-contract-sync/projects-access-limits.md) - settles `kixel_project`, `kixel_public_access`, and `kixel_auth_endpoint`
-
 ## Related
 
 - [Switch provider defaults and acceptance CI to kixel.ai / kixel.wtf](/quest/m0/v2-contract-sync/kixel-cutover.md) - runs staging acceptance across the simplified `m0` schemas
