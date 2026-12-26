@@ -1,6 +1,8 @@
 # The archive, checksum, manifest, and signature layout both the Terraform and
 # OpenTofu registries require. https://developer.hashicorp.com/terraform/registry/providers/publishing
 version: 2
+# The registries require archives named terraform-provider-<type>, whatever the remote is called.
+project_name: terraform-provider-kixel
 builds:
   - env:
       - CGO_ENABLED=0

@@ -7,7 +7,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 
-	"github.com/moq-dev/terraform-provider-moq/internal/provider"
+	"github.com/kixel-ai/terraform-provider-kixel/internal/provider"
 )
 
 // Set by goreleaser.
@@ -19,7 +19,7 @@ func main() {
 	flag.Parse()
 
 	err := providerserver.Serve(context.Background(), provider.New(version), providerserver.ServeOpts{
-		Address: "registry.terraform.io/moq-dev/moq",
+		Address: "registry.terraform.io/kixel-ai/kixel",
 		Debug:   debug,
 	})
 	if err != nil {

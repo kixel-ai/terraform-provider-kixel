@@ -1,5 +1,5 @@
-resource "moq_sync_target" "cloudflare" {
-  project_id       = moq_project.example.id
+resource "kixel_sync_target" "cloudflare" {
+  project_id       = kixel_project.example.id
   kind             = "cloudflare"
   label            = "Cloudflare relay"
   publish_prefixes = ["live"]

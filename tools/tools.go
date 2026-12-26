@@ -9,4 +9,4 @@ import (
 // Format the examples the docs embed, then generate docs/ from the schema,
 // templates/, and examples/.
 //go:generate terraform fmt -recursive ../examples/
-//go:generate go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs generate --provider-dir .. --provider-name moq
+//go:generate go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs generate --provider-dir .. --provider-name kixel

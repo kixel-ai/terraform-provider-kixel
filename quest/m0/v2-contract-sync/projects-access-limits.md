@@ -9,7 +9,7 @@ and merge-patch bugs, and add an offline `httptest` provider test suite.
 
 ## Plan
 
-Advances [#8](https://github.com/moq-dev/terraform-provider-moq/issues/8)
+Advances [#8](https://github.com/kixel-ai/terraform-provider-kixel/issues/8)
 (closed by [kixel-cutover.md](/quest/m0/v2-contract-sync/kixel-cutover.md)).
 Decided 2026-12-25 (`quest-plan`, maintainer delegated decisions):
 
