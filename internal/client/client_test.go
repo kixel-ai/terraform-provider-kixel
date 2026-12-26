@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 )
 
 // server answers each request with the next status, recording what it saw.
@@ -142,6 +144,112 @@ func TestErrorWithoutEnvelope(t *testing.T) {
 	err = c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
 	if err == nil || !strings.Contains(err.Error(), "403 unknown: blocked by proxy\nCheck the token") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRedirectsAreRefused(t *testing.T) {
+	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusPermanentRedirect} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			var targetCalls atomic.Int32
+			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				targetCalls.Add(1)
+				if r.Method != http.MethodPost {
+					t.Errorf("redirect target method = %s, want POST", r.Method)
+				}
+				if got := r.Header.Get("Authorization"); got != "" {
+					t.Errorf("redirect target Authorization = %q, want empty", got)
+				}
+			}))
+			t.Cleanup(target.Close)
+
+			var originMethod, originAuthorization string
+			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				originMethod = r.Method
+				originAuthorization = r.Header.Get("Authorization")
+				location, err := url.Parse(target.URL + "/landing?token=kixel_secret#fragment")
+				if err != nil {
+					t.Fatal(err)
+				}
+				location.User = url.UserPassword("redirect-user", "redirect-password")
+				w.Header().Set("Location", location.String())
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(origin.Close)
+
+			c, err := New(origin.URL+"/v1", "kixel_secret", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = c.Do(t.Context(), Request{Method: http.MethodPost, Path: "/projects", Body: map[string]string{"name": "test"}})
+			if err == nil || !strings.Contains(err.Error(), "fix the endpoint") {
+				t.Fatalf("err = %v, want a redirect refusal", err)
+			}
+			if originMethod != http.MethodPost || originAuthorization != "Bearer kixel_secret" {
+				t.Fatalf("origin saw method %q and Authorization %q", originMethod, originAuthorization)
+			}
+			if targetCalls.Load() != 0 {
+				t.Fatalf("redirect target received %d requests", targetCalls.Load())
+			}
+			for _, leaked := range []string{"redirect-user:redirect-password", "?token=", "#fragment", "kixel_secret"} {
+				if strings.Contains(err.Error(), leaked) {
+					t.Errorf("redirect error leaks %q: %v", leaked, err)
+				}
+			}
+			if !strings.Contains(err.Error(), target.URL+"/landing") {
+				t.Errorf("redirect error = %v, want redacted Location", err)
+			}
+		})
+	}
+}
+
+func TestEmptySuccessBodyRequiresOutput(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusNoContent} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+			}))
+			var out map[string]string
+			err := c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects", Out: &out})
+			if err == nil || !strings.Contains(err.Error(), "unexpected empty response body") {
+				t.Fatalf("err = %v, want empty response body error", err)
+			}
+			if err := c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"}); err != nil {
+				t.Fatalf("request without output failed: %v", err)
+			}
+		})
+	}
+}
+
+func TestErrorDiagnosticsScrubAndTruncateToken(t *testing.T) {
+	const token = "kixel_secret"
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "raw body", body: strings.Repeat("A", 508) + token + strings.Repeat("B", 100), want: ""},
+		{name: "json without code", body: `{"message":"echo kixel_secret"}`, want: `[REDACTED]`},
+		{name: "json envelope", body: `{"code":"internal_error","message":"echo kixel_secret"}`, want: `[REDACTED]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			c.token = token
+			c.attempts = 1
+			err := c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
+			var apiErr *Error
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("err = %v, want API error", err)
+			}
+			if strings.Contains(apiErr.Message, token) || (tc.want != "" && !strings.Contains(apiErr.Message, tc.want)) {
+				t.Fatalf("diagnostic = %q, want scrubbed token", apiErr.Message)
+			}
+			if tc.name == "raw body" && (len(apiErr.Message) > 512 || !strings.HasSuffix(apiErr.Message, "…") || !utf8.ValidString(apiErr.Message)) {
+				t.Fatalf("raw diagnostic length/encoding = %d/%t, want <=512 UTF-8 bytes with ellipsis", len(apiErr.Message), utf8.ValidString(apiErr.Message))
+			}
+		})
 	}
 }
 

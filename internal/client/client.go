@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // DefaultEndpoint is production; staging is https://api.moq.wtf/v1.
@@ -54,10 +55,15 @@ func New(endpoint, token, userAgent string) (*Client, error) {
 		endpoint:  strings.TrimRight(endpoint, "/"),
 		token:     token,
 		userAgent: userAgent,
-		http:      &http.Client{Timeout: 60 * time.Second},
-		attempts:  6,
-		baseWait:  200 * time.Millisecond,
-		maxWait:   30 * time.Second,
+		http: &http.Client{
+			Timeout: 60 * time.Second,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+		attempts: 6,
+		baseWait: 200 * time.Millisecond,
+		maxWait:  30 * time.Second,
 	}, nil
 }
 
@@ -187,9 +193,14 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 			if ctx.Err() != nil || !safe || last || floor > c.maxWait {
 				return err
 			}
+		case res.StatusCode >= 300 && res.StatusCode < 400:
+			return redirectError(res)
 		case res.StatusCode < 300:
-			if r.Out == nil || len(data) == 0 {
+			if r.Out == nil {
 				return nil
+			}
+			if len(data) == 0 {
+				return fmt.Errorf("%s %s: unexpected empty response body", r.Method, r.Path)
 			}
 			if err := json.Unmarshal(data, r.Out); err != nil {
 				return fmt.Errorf("%s %s: decoding response: %w", r.Method, r.Path, err)
@@ -199,7 +210,9 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 			apiErr := &Error{Status: res.StatusCode, RetryAfter: floor}
 			if json.Unmarshal(data, apiErr) != nil || apiErr.Code == "" {
 				apiErr.Code = "unknown"
-				apiErr.Message = strings.TrimSpace(string(data))
+				apiErr.Message = truncateDiagnostic(scrubToken(strings.TrimSpace(string(data)), c.token), 512)
+			} else {
+				apiErr.Message = scrubToken(apiErr.Message, c.token)
 			}
 			if last || floor > c.maxWait || !retryable(r.Method, apiErr.Status, apiErr.Code, safe) {
 				apiErr.hint = apiErr.remediation(c.token)
@@ -210,6 +223,42 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 			return err
 		}
 	}
+}
+
+func redirectError(res *http.Response) error {
+	location := "(missing Location)"
+	if raw := res.Header.Get("Location"); raw != "" {
+		if u, err := res.Location(); err == nil {
+			u.User = nil
+			u.RawQuery = ""
+			u.Fragment = ""
+			location = u.String()
+		}
+	}
+	return &Error{
+		Status:  res.StatusCode,
+		Code:    "redirect",
+		Message: fmt.Sprintf("redirect to %s refused; fix the endpoint", location),
+	}
+}
+
+func scrubToken(message, token string) string {
+	if token == "" {
+		return message
+	}
+	return strings.ReplaceAll(message, token, "[REDACTED]")
+}
+
+func truncateDiagnostic(message string, limit int) string {
+	if len(message) <= limit {
+		return message
+	}
+	const suffix = "…"
+	cut := limit - len(suffix)
+	for cut > 0 && !utf8.RuneStart(message[cut]) {
+		cut--
+	}
+	return message[:cut] + suffix
 }
 
 func (c *Client) send(ctx context.Context, r Request, target string, body []byte) (*http.Response, error) {
