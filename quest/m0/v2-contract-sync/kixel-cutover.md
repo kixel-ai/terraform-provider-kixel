@@ -49,7 +49,7 @@ Implementation:
 
 ## Waiting
 
-- moq-dev/moq.pro: production `https://kixel.ai` must serve the dashboard and `https://doc.kixel.ai` the docs before the provider links to them, which happens in Step 2 of its `quest/m2/v2/live-cutover.md`. On 2026-12-25 `https://kixel.ai/settings/tokens` returned 404 (staging `https://kixel.wtf/settings/tokens` returned 200) and `doc.kixel.ai` did not resolve, while `https://api.kixel.ai/v1` already answered. Cleared once `curl -s -o /dev/null -w '%{http_code}\n'` prints 200 for both `https://kixel.ai/settings/tokens` and `https://doc.kixel.ai/quickstart`.
+- moq-dev/moq.pro: production `https://kixel.ai` must serve the dashboard and `https://doc.kixel.ai` the docs before the provider links to them, which happens in Step 2 of its `quest/m2/v2/live-cutover.md`. On 2026-12-25 `https://kixel.ai/settings/tokens` returned 404 (staging `https://kixel.wtf/settings/tokens` returned 200) and `doc.kixel.ai` did not resolve, while `https://api.kixel.ai/v1` already answered. Cleared once `curl -s -o /dev/null -w '%{http_code}\n'` prints 200 for `https://kixel.ai/project`, `https://kixel.ai/settings/tokens`, and `https://doc.kixel.ai/quickstart`.
 
 ## Required
 

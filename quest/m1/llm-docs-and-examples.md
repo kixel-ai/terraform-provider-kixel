@@ -34,14 +34,17 @@ Implementation:
     `import.sh` for every resource.
   - Author concise Registry guide sources in `templates/guides/` (rendered into
     `docs/guides/` by `just docs`, since `tfplugindocs` wipes `docs/guides/` on
-    every run): least-privilege Organization vs Project token permissions
-    matrix (including the `Write` vs `Owner` split on `kixel_project` destroy
-    and `write:recording` + `write:recordings` for `force_destroy`),
-    zero-downtime rotation (signing keys + stream keys + project tokens via
-    `create_before_destroy`, bucket credentials via in-place `PUT`, and
-    webhooks / auth endpoints via dual-signed `POST .../rotate`), and BYOB
-    bucket + recording setup with `prevent_destroy` and encoder ingest
-    (RTMPS/SRT stream keys and WHIP/MoQ media tokens).
+    every run), covering the resources currently registered in `provider.go`
+    (the `m0` resources plus any `m1` quests already landed; `m1` quests that
+    land later extend these guides in their own PRs): least-privilege
+    Organization vs Project token permissions matrix (including the `Write` vs
+    `Owner` split on `kixel_project` destroy and `write:recording` +
+    `write:recordings` for `force_destroy`), zero-downtime rotation (signing
+    keys via two overlapping `kixel_signing_key` resources — add the new key,
+    move signers, wait for outstanding tokens to expire, remove the old key in
+    a second apply — and bucket credentials via in-place `PUT`), and BYOB
+    bucket + recording setup with `prevent_destroy` and media-token ingest
+    (WHIP/MoQ).
   - Document `just install` before `dev_overrides` and the local plugin-dir
     build flow in `README.md`.
 - **Example schema validation test (`internal/provider/examples_test.go`):**

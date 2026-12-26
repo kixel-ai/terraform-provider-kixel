@@ -79,8 +79,12 @@ Implementation:
     bounds per format (fixing the default-7 inconsistent-apply crash), and add
     `ModifyPlan` so omitted `retention_days` plans as `7` when `format ==
     "archive"` and `null` when `format == "hls"` (preventing inconsistent-apply
-    crashes when transitioning between managed `archive` and BYOB `hls`). In
-    `Update`, explicitly send `"retentionDays": null` and/or `"bucketId": null`
+    crashes when transitioning between managed `archive` and BYOB `hls`).
+    Whenever `ModifyPlan` changes `retention_days` (including when a user
+    removes `retention_days` on an `archive` rule to reset it to `7` or on
+    dashboard drift), it must also mark `updated_at` unknown so the `PATCH`
+    response's new `updatedAt` never triggers "inconsistent result after apply".
+    In `Update`, explicitly send `"retentionDays": null` and/or `"bucketId": null`
     in the merge patch when cleared. Surface actionable diagnostics on `409
     invalid_state` when `transcribe = true` lacks a payment method or targets a
     non-`readable` HLS bucket, and on `501 not_implemented` when transcription
@@ -91,11 +95,16 @@ Implementation:
     (`PATCH /v1/projects/{pid}/recording/rules/{id}` `{"enabled": false}`,
     ignoring `404`) so live broadcasts cannot spawn new recordings mid-delete,
     then loop `DELETE /v1/projects/{pid}/recordings?rule={id}` while
-    `resp.More == true` (the API deletes at most `DELETE_BATCH = 200` per call;
-    guard against zero-progress loops if `pending == 0 && more == true`); then
-    call `DELETE /v1/projects/{pid}/recording/rules/{id}` (no disable PATCH
-    when `force_destroy = false`), turning `409 invalid_state` into an
-    actionable error naming `force_destroy`.
+    `resp.More == true` (the API marks rows `status = 'deleted'` synchronously
+    in batches of `DELETE_BATCH = 200` and sets `pending` to the batch count
+    queued for async object cleanup, so `pending > 0` with `more == false`
+    requires no wait; guard against zero-progress loops if `pending == 0 &&
+    more == true`); then call `DELETE /v1/projects/{pid}/recording/rules/{id}`
+    (no disable PATCH when `force_destroy = false`), surfacing distinct `409
+    invalid_state` diagnostics when `force_destroy = false` (suggest removing
+    recordings or setting `force_destroy = true`) vs `force_destroy = true` (a
+    concurrent broadcast created a recording during destroy; re-run `terraform
+    destroy`).
 - **`internal/provider/data_sources.go` & `internal/client/types.go`:**
   - Sync `data.kixel_recordings` to `GET /v1/projects/{pid}/recordings` with
     optional `rule_id` filter mapped explicitly to query parameter `rule` (the
@@ -122,9 +131,12 @@ Implementation:
     only `prefix`/`readable` and skipping `PATCH` on credential-only updates,
     in-place credential rotation, and partial-update state safety),
     `kixel_recording_rule` (managed `archive` vs BYOB `hls` validation and
-    in-place transitions via `ModifyPlan`, `retention_days` nullability,
-    multi-batch `force_destroy` disabling first and looping `more: true` ->
-    `more: false`, `409` delete refusal), `data.kixel_recordings` (verifying
+    in-place transitions via `ModifyPlan`, removing only `retention_days` on an
+    `archive` rule to reset it to `7` without an `updated_at` inconsistent-apply
+    error, `retention_days` nullability, multi-batch `force_destroy` disabling
+    first and looping `more: true` -> `more: false`, and `409` delete refusal
+    diagnostics for both `force_destroy = false` and `force_destroy = true`),
+    `data.kixel_recordings` (verifying
     `?rule=` query parameter), and `data.kixel_usage` (RFC 3339, `from < to`,
     `meter`/`tier` validation, `limit=10000`, and `eligible_*` fields).
   - Update `TestAccRecordingRule`, affected `examples/`, and regenerate `docs/`.

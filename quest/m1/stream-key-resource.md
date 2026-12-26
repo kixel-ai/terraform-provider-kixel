@@ -4,8 +4,8 @@
 
 Let DevOps engineers declaratively provision and rotate stored RTMPS and SRT
 encoder stream keys (`POST`/`GET`/`DELETE /v1/projects/{pid}/stream-keys` and
-`POST .../reveal`) in Terraform and OpenTofu, with zero-downtime replacement
-via `create_before_destroy` and clean `terraform import` secret recovery.
+`POST .../reveal`) in Terraform and OpenTofu, with clean `terraform import`
+secret recovery and documented two-resource zero-downtime rotation.
 
 ## Plan
 
@@ -30,8 +30,12 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/stream_keys.rs` and
     - `label` (`Optional`, `Computed`, `Default: ""`, `RequiresReplace`,
       trimmed-string validator max 100 chars so server-side `trim()` never
       causes inconsistent-apply diffs).
-    - `expires_at` (`Optional`, `RequiresReplace`, RFC 3339 validator; API
-      rejects timestamps at or before `now` with `400`).
+    - `expires_at` (`Optional`, `RequiresReplace`, RFC 3339 validator with
+      instant-based semantic equality — e.g. `timetypes.RFC3339Type` — so
+      non-UTC offsets like `+02:00` keep the configured string in state even
+      though `/v1` returns UTC `Z`, preventing inconsistent-apply errors and
+      spurious credential replacement; API rejects timestamps at or before
+      `now` with `400`).
     - `signing_key_id` (`Computed`, `UseStateForUnknown` — always `null` for
       API-token-created keys; populated if importing a media-token-created key).
     - `created_at` (`Computed`, `UseStateForUnknown`).
@@ -58,19 +62,25 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/stream_keys.rs` and
     - `ImportState`: `project_id/id` via `importParts`, setting `secret` and
       `passphrase` to null so the subsequent `Read` reveals them cleanly.
   - Document that `DELETE` immediately disconnects active encoders on that key
-    and that a path holds up to 4 keys, so `lifecycle { create_before_destroy =
-    true }` rotates encoder credentials with zero downtime.
+    (so single-resource `create_before_destroy` replacement still drops active
+    encoders during the same apply) and that a path holds up to 4 keys, so
+    zero-downtime rotation uses two overlapping `kixel_stream_key` resources
+    (add the new key, switch encoders over, then remove the old key in a
+    subsequent apply).
 - **Tests, examples, docs:**
   - Add offline `httptest` provider tests covering create, read (asserting
     `/reveal` is NOT called on ordinary refresh), import (asserting `/reveal`
     IS called once to hydrate `secret`/`passphrase`), `404` removal on
     expiration/deletion, `RequiresReplace` on `path`/`label`/`expires_at`,
+    non-UTC RFC 3339 `expires_at` semantic equality against a UTC API response,
     canonical `path` and trimmed `label` validation, and `409 limit_reached`.
   - Add `TestAccStreamKey` to `internal/provider/resources_test.go`.
   - Add `examples/resources/kixel_stream_key/{resource.tf,import.sh}` showing
     RTMPS (`rtmps://cdn.kixel.ai:1935/live/${kixel_stream_key.encoder.secret}`)
     and SRT (`srt://cdn.kixel.ai:877?streamid=${kixel_stream_key.encoder.id}&passphrase=${kixel_stream_key.encoder.passphrase}`)
-    composition plus `create_before_destroy` rotation, and run `just docs`.
+    composition plus two-resource overlap rotation, update the ingest and
+    rotation Registry guides in `templates/guides/` if present, and run `just
+    docs`.
 
 Verification: `just ci` passes with offline mock tests and example schema
 checks covering `kixel_stream_key`.

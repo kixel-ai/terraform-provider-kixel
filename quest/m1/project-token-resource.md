@@ -10,13 +10,17 @@ credentials.
 
 ## Plan
 
+Decided 2026-12-26 (maintainer, `/quest-review`):
+
+- ✅ Keep scope to `kixel_project_token` only for now (rejected: adding
+  `kixel_org_token` or combining org and project tokens into one resource):
+  project tokens hang directly off `kixel_project.x.id` with project-relative
+  grants, solving the primary backend-credential handoff without needing org-ID
+  discovery.
+
 Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/tokens.rs`,
 `rs/api/src/v1/tokens.rs`, and `rs/api/src/auth/token.rs`:
 
-- Keep scope to `kixel_project_token` (leaving `kixel_org_token` out of scope
-  unless requested later): project tokens hang directly off `kixel_project.x.id`
-  with project-relative grants, solving the primary backend-credential handoff
-  without needing org-ID discovery.
 - **Client types (`internal/client/types.go`):**
   - Add `TokenPermissions` (`read`, `write` string slices, `omitempty` when
     empty), `ApiToken` (`id`, `org`, `name`, `kind`, `project`, `permissions`,
@@ -36,8 +40,12 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/tokens.rs`,
     - `write` (`Optional`, `Computed`, `Default: []`, `Set of String`,
       `RequiresReplace` — project-relative path patterns such as
       `keys/*/token`, `webhooks`, or `*`).
-    - `expires_at` (`Optional`, `RequiresReplace`, RFC 3339 validator; must not
-      be in the past or later than the calling API token's own expiry).
+    - `expires_at` (`Optional`, `RequiresReplace`, RFC 3339 validator with
+      instant-based semantic equality — e.g. `timetypes.RFC3339Type` — so
+      non-UTC offsets like `+02:00` keep the configured string in state even
+      though `/v1` returns UTC `Z`, preventing inconsistent-apply errors and
+      spurious credential replacement; must not be in the past or later than
+      the calling API token's own expiry).
     - `secret` (`Computed`, `Sensitive`, `UseStateForUnknown` — `kixel_...`
       token returned only at creation; null after `terraform import`).
     - `created_at` (`Computed`, `UseStateForUnknown`), `created_by` (`Computed`,
@@ -55,26 +63,36 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/tokens.rs`,
       plus `write:orgs/*/tokens` on an Organization token, or `write:projects`
       plus `write:security/tokens` on an Owner Account token; project tokens
       cannot mint tokens, and `expires_at` cannot exceed the parent token's
-      expiry). Note that replaying an `Idempotency-Key` after the token was
-      revoked or expired returns `404`.
+      expiry). Surface an actionable `400` diagnostic when `expires_at` is in
+      the past (telling the user to advance or remove `expires_at` before
+      re-minting an expired token). Note that replaying an `Idempotency-Key`
+      after the token was revoked or expired returns `404`.
     - `Read`: `GET /v1/projects/{pid}/tokens/{id}`; remove from state on `404`
-      (which the API returns once a token is revoked or expired, allowing the
-      next apply to mint a replacement). Preserve `state.Secret`.
+      (which the API returns once a token is revoked or expired; note that if
+      `expires_at` is now in the past, the user must advance or remove
+      `expires_at` before the next apply can mint a replacement). Preserve
+      `state.Secret`.
     - `Update`: unreachable because every configurable attribute is
       `RequiresReplace` (no `PATCH` endpoint exists).
     - `Delete`: `DELETE /v1/projects/{pid}/tokens/{id}` (ignore `404`).
     - `ImportState`: `project_id/id` via `importParts`, setting `secret` to
       null.
-  - Document zero-downtime backend token rotation using `lifecycle {
-    create_before_destroy = true }` when rotating `name` or `expires_at`.
+  - Document zero-downtime backend token rotation using two overlapping
+    `kixel_project_token` resources (add the new token, roll application
+    backends over to it, then remove the old token in a subsequent apply —
+    single-resource `create_before_destroy` revokes the old token in the same
+    apply before consumers finish rolling).
 - **Tests, examples, docs:**
   - Add offline `httptest` provider tests covering create, read (preserving
     `secret` and removing on `404` expiry/revocation), import (`secret = null`),
-    `RequiresReplace`, `ValidateConfig` (empty grants, invalid segment/leading
-    slash), and `403` delegation guidance.
+    `RequiresReplace`, non-UTC RFC 3339 `expires_at` semantic equality against
+    a UTC API response, `ValidateConfig` (empty grants, invalid segment/leading
+    slash), past-`expires_at` `400` diagnostic, and `403` delegation guidance.
   - Add `examples/resources/kixel_project_token/{resource.tf,import.sh}`
     showing a least-privilege media-token minter (`write = ["keys/*/token"]`)
-    with `create_before_destroy` rotation, and run `just docs`.
+    plus two-resource overlap rotation, update the least-privilege token and
+    rotation Registry guides in `templates/guides/` if present, and run `just
+    docs`.
 
 Verification: `just ci` passes with offline mock tests and example schema
 checks covering `kixel_project_token`.

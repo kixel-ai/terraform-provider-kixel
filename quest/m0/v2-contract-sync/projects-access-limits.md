@@ -25,6 +25,14 @@ Decided 2026-12-25 (`quest-plan`, maintainer delegated decisions):
   from `PublicAccess.{Publish,Subscribe}` so empty sets serialize as `[]`
   rather than omitting the key.
 
+Decided 2026-12-26 (maintainer, `/quest-review`):
+
+- ✅ Make `kixel_project.org` `Computed` (read-only) with `UseStateForUnknown`
+  because `/v1` API tokens are pinned to one org and `POST /v1/projects`
+  rejects any other org ID or org slug with `403`; multi-org stacks use
+  provider aliases (rejected: keeping `org` `Optional` + `RequiresReplace` and
+  surfacing `403` on mismatch).
+
 Implementation:
 
 - **`internal/client/types.go`:**
@@ -37,15 +45,17 @@ Implementation:
   - Update `kixel_project` to `id` (`Optional`, `Computed`, `RequiresReplace`,
     4–32 lowercase alphanumeric/inner-hyphen, validator rejecting generated-pid
     shape `p[0-9a-hjkmnp-tv-z]{12}` and reserved slugs), `name` (`Optional`,
-    `Computed`, `Default: "Project"`, 1–100 trimmed non-blank chars validator so
-    server-side `trim()` and blank-to-`"Project"` fallback never trigger
-    inconsistent-apply crashes; mutable via `PATCH /v1/projects/{pid}` with
-    `{name}`, never sending `{"name": null}` which `/v1` rejects with `400`),
-    `org` (`Computed`, `UseStateForUnknown` — read-only because API tokens are
-    pinned to one org and `POST /v1/projects` rejects any other org or an org
-    slug with `403`; multi-org stacks use separate provider aliases), `role`
-    (`Computed`), and `created_at` (`Computed`). Drop `public`,
-    `domain_access`, `domain_role`, `domain`, and `spend_cap_micros`.
+    `Computed`, `UseStateForUnknown`, no schema default so importing a named
+    project and omitting `name` never plans a rename to `"Project"`; 1–100
+    trimmed non-blank chars validator so server-side `trim()` and
+    blank-to-`"Project"` fallback never trigger inconsistent-apply crashes;
+    mutable via `PATCH /v1/projects/{pid}` with `{name}`, never sending
+    `{"name": null}` which `/v1` rejects with `400`), `org` (`Computed`,
+    `UseStateForUnknown` — read-only because API tokens are pinned to one org
+    and `POST /v1/projects` rejects any other org or an org slug with `403`;
+    multi-org stacks use separate provider aliases), `role` (`Computed`), and
+    `created_at` (`Computed`). Drop `public`, `domain_access`, `domain_role`,
+    `domain`, and `spend_cap_micros`.
   - Remove the retired v1 `limit_reached` / `hello@kixel.us` project-cap
     diagnostic (`rs/api/src/v1/projects.rs` enforces no project cap). In
     `Delete`, turn `403 forbidden` ("this needs the owner role") into an
