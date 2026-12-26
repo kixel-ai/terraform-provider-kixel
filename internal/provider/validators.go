@@ -7,7 +7,11 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -182,3 +186,131 @@ func deepEqualJSON(a, b any) bool {
 
 var _ validator.String = publicJWKValidator{}
 var _ planmodifier.String = jsonEquivalentPlanModifier{}
+
+var (
+	generatedProjectIDPattern                  = regexp.MustCompile(`^p[0-9a-hjkmnp-tv-z]{12}$`)
+	_                         validator.String = customProjectIDValidator{}
+	_                         validator.String = projectNameValidator{}
+	_                         validator.String = publicPrefixValidator{}
+	_                         validator.String = authEndpointURLValidator{}
+)
+
+type customProjectIDValidator struct{}
+
+func (customProjectIDValidator) Description(context.Context) string {
+	return "must be 4 to 32 lowercase letters, digits, and inner hyphens, excluding generated IDs"
+}
+
+func (v customProjectIDValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (customProjectIDValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	id := req.ConfigValue.ValueString()
+	if len(id) < 4 || len(id) > 32 || id[0] == '-' || id[len(id)-1] == '-' {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid project ID", "Use 4 to 32 lowercase letters, digits, and hyphens with a letter or digit at both ends.")
+		return
+	}
+	for _, r := range id {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			resp.Diagnostics.AddAttributeError(req.Path, "Invalid project ID", "Use 4 to 32 lowercase letters, digits, and hyphens with a letter or digit at both ends.")
+			return
+		}
+	}
+	if generatedProjectIDPattern.MatchString(id) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid project ID", "A project ID cannot have the shape of a generated project ID.")
+		return
+	}
+}
+
+type projectNameValidator struct{}
+
+func (projectNameValidator) Description(context.Context) string {
+	return "must contain 1 to 100 non-whitespace characters without leading or trailing whitespace"
+}
+
+func (v projectNameValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (projectNameValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	name := req.ConfigValue.ValueString()
+	if strings.TrimSpace(name) != name || strings.TrimSpace(name) == "" || utf8.RuneCountInString(name) > 100 {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid project name", "The name must contain 1 to 100 characters and must not be blank or have leading or trailing whitespace.")
+	}
+}
+
+type publicPrefixValidator struct{}
+
+func (publicPrefixValidator) Description(context.Context) string {
+	return "must be a valid public path prefix without leading or trailing slashes or legacy wildcards"
+}
+
+func (v publicPrefixValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (publicPrefixValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	prefix := req.ConfigValue.ValueString()
+	if len(prefix) > 256 || strings.Contains(prefix, "*") || strings.HasPrefix(prefix, "/") || strings.HasSuffix(prefix, "/") || strings.Contains(prefix, "//") {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid public access prefix", "Use a prefix of at most 256 bytes without a leading or trailing slash, empty path segments, or wildcards.")
+		return
+	}
+	for _, r := range prefix {
+		if unicode.IsControl(r) {
+			resp.Diagnostics.AddAttributeError(req.Path, "Invalid public access prefix", "A public access prefix cannot contain control characters.")
+			return
+		}
+	}
+}
+
+type authEndpointURLValidator struct{}
+
+func (authEndpointURLValidator) Description(context.Context) string {
+	return "must be an HTTPS URL on a public host name without credentials, an IP address, or a fragment"
+}
+
+func (v authEndpointURLValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (authEndpointURLValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if err := validateAuthEndpointURL(req.ConfigValue.ValueString()); err != nil {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid auth endpoint URL", err.Error())
+	}
+}
+
+func validateAuthEndpointURL(raw string) error {
+	invalid := "use an HTTPS URL up to 2000 characters on a public host name without credentials, an IP address, or a fragment"
+	if raw == "" || len(raw) > 2000 || strings.TrimSpace(raw) != raw {
+		return fmt.Errorf("%s", invalid)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
+		return fmt.Errorf("%s", invalid)
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	port := u.Port()
+	if port != "" {
+		parsed, portErr := strconv.ParseUint(port, 10, 16)
+		if portErr != nil || parsed == 0 {
+			return fmt.Errorf("%s", invalid)
+		}
+	}
+	if !publicHostname(host) {
+		return fmt.Errorf("%s", invalid)
+	}
+	return nil
+}

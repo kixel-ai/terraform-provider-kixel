@@ -53,7 +53,6 @@ Implementation:
 
 ## Required
 
-- [Sync projects and add public access, limits, and auth endpoint](/quest/m0/v2-contract-sync/projects-access-limits.md) - project, public access, session limits, and auth endpoint synced to `/v1`
 - [Add standalone buckets and sync recording rules, recordings, and usage](/quest/m0/v2-contract-sync/buckets-recordings-usage.md) - bucket, recording rule, recordings, and usage surfaces synced to `/v1`
 
 ## Closes

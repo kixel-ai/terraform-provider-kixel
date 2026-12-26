@@ -21,15 +21,11 @@ type projectDataSource struct {
 }
 
 type projectDataModel struct {
-	ID             types.String `tfsdk:"id"`
-	Name           types.String `tfsdk:"name"`
-	Public         types.Object `tfsdk:"public"`
-	DomainAccess   types.Bool   `tfsdk:"domain_access"`
-	DomainRole     types.String `tfsdk:"domain_role"`
-	Domain         types.String `tfsdk:"domain"`
-	SpendCapMicros types.Int64  `tfsdk:"spend_cap_micros"`
-	CreatedAt      types.String `tfsdk:"created_at"`
-	Role           types.String `tfsdk:"role"`
+	ID        types.String `tfsdk:"id"`
+	Name      types.String `tfsdk:"name"`
+	Org       types.String `tfsdk:"org"`
+	Role      types.String `tfsdk:"role"`
+	CreatedAt types.String `tfsdk:"created_at"`
 }
 
 func newProjectDataSource() datasource.DataSource {
@@ -41,28 +37,14 @@ func (d *projectDataSource) Metadata(_ context.Context, req datasource.MetadataR
 }
 
 func (d *projectDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
-	patterns := func(description string) schema.SetAttribute {
-		return schema.SetAttribute{MarkdownDescription: description, ElementType: types.StringType, Computed: true}
-	}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Reads a project the token can reach.",
 		Attributes: map[string]schema.Attribute{
-			"id":   schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true},
-			"name": schema.StringAttribute{MarkdownDescription: "Vanity name, or null.", Computed: true},
-			"public": schema.SingleNestedAttribute{
-				MarkdownDescription: "Anonymous access patterns, or null for none.",
-				Computed:            true,
-				Attributes: map[string]schema.Attribute{
-					"publish":   patterns("Patterns anyone may publish to."),
-					"subscribe": patterns("Patterns anyone may subscribe to."),
-				},
-			},
-			"domain_access":    schema.BoolAttribute{MarkdownDescription: "Whether a verified email domain is admitted.", Computed: true},
-			"domain_role":      schema.StringAttribute{MarkdownDescription: "Role granted to domain members.", Computed: true},
-			"domain":           schema.StringAttribute{MarkdownDescription: "The admitted email domain, or null.", Computed: true},
-			"spend_cap_micros": schema.Int64Attribute{MarkdownDescription: "Monthly spending cap in micro-USD, or null for none.", Computed: true},
-			"created_at":       schema.StringAttribute{MarkdownDescription: "Creation time, RFC 3339.", Computed: true},
-			"role":             schema.StringAttribute{MarkdownDescription: "The token owner's role on the project.", Computed: true},
+			"id":         schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true, Validators: []validator.String{projectIDValidator{}}},
+			"name":       schema.StringAttribute{MarkdownDescription: "Display name.", Computed: true},
+			"org":        schema.StringAttribute{MarkdownDescription: "The organization that owns the project.", Computed: true},
+			"role":       schema.StringAttribute{MarkdownDescription: "The token owner's role on the project.", Computed: true},
+			"created_at": schema.StringAttribute{MarkdownDescription: "Creation time, RFC 3339.", Computed: true},
 		},
 	}
 }
@@ -83,22 +65,10 @@ func (d *projectDataSource) Read(ctx context.Context, req datasource.ReadRequest
 		resp.Diagnostics.AddError("Reading project", err.Error())
 		return
 	}
-	var spend client.SpendCap
-	if err := d.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(pid, "spend-cap"), Out: &spend}); err != nil {
-		resp.Diagnostics.AddError("Reading spend cap", err.Error())
-		return
-	}
-	m.Name = optionalString(project.Name)
-	m.Public = publicValue(project.Public)
-	m.DomainAccess = types.BoolValue(project.Domain != nil)
-	m.DomainRole = types.StringValue(project.DomainRole)
-	m.Domain = optionalString(project.Domain)
+	m.Name = types.StringValue(project.Name)
+	m.Org = types.StringValue(project.Org)
 	m.CreatedAt = types.StringValue(project.CreatedAt)
 	m.Role = types.StringValue(project.Role)
-	m.SpendCapMicros = types.Int64Null()
-	if spend.SpendCapMicros != nil {
-		m.SpendCapMicros = types.Int64Value(*spend.SpendCapMicros)
-	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 

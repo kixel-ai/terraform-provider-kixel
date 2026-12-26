@@ -1,7 +1,7 @@
 ---
 page_title: "MoQ Pro Provider"
 description: |-
-  Manage MoQ Pro CDN projects, signing keys, recording rules, sync targets, and webhooks.
+  Manage MoQ Pro CDN projects, public access, session limits, auth endpoints, signing keys, recording rules, sync targets, and webhooks.
 ---
 
 # MoQ Pro Provider
