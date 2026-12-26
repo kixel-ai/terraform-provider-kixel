@@ -8,7 +8,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
@@ -26,8 +25,6 @@ func clientFrom(data any, diags *diag.Diagnostics) *client.Client {
 	}
 	return c
 }
-
-var objectAsOptions = basetypes.ObjectAsOptions{}
 
 func stringSet(values []string) types.Set {
 	elems := make([]attr.Value, len(values))
