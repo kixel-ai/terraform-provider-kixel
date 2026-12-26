@@ -54,7 +54,6 @@ Implementation:
 ## Required
 
 - [Sync projects and add public access, limits, and auth endpoint](/quest/m0/v2-contract-sync/projects-access-limits.md) - project, public access, session limits, and auth endpoint synced to `/v1`
-- [Sync signing keys, sync targets, and webhooks to v2](/quest/m0/v2-contract-sync/keys-sync-webhooks.md) - signing key, sync target, and webhook resources synced to `/v1`
 
 ## Closes
 

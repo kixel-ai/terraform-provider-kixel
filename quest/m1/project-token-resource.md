@@ -10,13 +10,25 @@ credentials.
 
 ## Plan
 
-Decided 2026-12-26 (maintainer, `/quest-review`):
+Decided 2026-12-26 (maintainer, `/quest-review` and W8-P7 prune):
 
 - ✅ Keep scope to `kixel_project_token` only for now (rejected: adding
   `kixel_org_token` or combining org and project tokens into one resource):
   project tokens hang directly off `kixel_project.x.id` with project-relative
   grants, solving the primary backend-credential handoff without needing org-ID
   discovery.
+- ✅ Validate `expires_at` as canonical UTC RFC 3339 ending in `Z`
+  (`time.Parse(time.RFC3339Nano, s)` with `t.UTC().Format(time.RFC3339Nano) == s`,
+  matching `/v1`'s UTC response format for both whole-second and fractional
+  timestamps) instead of adding `terraform-plugin-framework-timetypes` or
+  custom `basetypes.StringType` boilerplate (rejected: extra external
+  dependency or custom type ceremony for non-UTC offsets). Examples must use a
+  fixed UTC literal or stable `time_rotating`/`time_offset` output (never
+  `timestamp()`, which plans unknown and replaces the token on every apply).
+- ✅ Keep client-side `ValidateConfig` on `read`/`write` to basic sanity checks
+  (at least one grant, max 64 patterns, non-empty without leading/trailing `/`)
+  and let `/v1` enforce detailed segment syntax (rejected: duplicating
+  `rs/model/src/auth.rs`'s full pattern parser client-side).
 
 Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/tokens.rs`,
 `rs/api/src/v1/tokens.rs`, and `rs/api/src/auth/token.rs`:
@@ -40,22 +52,24 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/tokens.rs`,
     - `write` (`Optional`, `Computed`, `Default: []`, `Set of String`,
       `RequiresReplace` — project-relative path patterns such as
       `keys/*/token`, `webhooks`, or `*`).
-    - `expires_at` (`Optional`, `RequiresReplace`, RFC 3339 validator with
-      instant-based semantic equality — e.g. `timetypes.RFC3339Type` — so
-      non-UTC offsets like `+02:00` keep the configured string in state even
-      though `/v1` returns UTC `Z`, preventing inconsistent-apply errors and
-      spurious credential replacement; must not be in the past or later than
-      the calling API token's own expiry).
+    - `expires_at` (`Optional`, `RequiresReplace`, canonical UTC RFC 3339
+      validator — `time.Parse(time.RFC3339Nano, s)` with
+      `t.UTC().Format(time.RFC3339Nano) == s` — so configured values match
+      `/v1`'s UTC response byte-for-byte for both whole-second and canonical
+      fractional timestamps without inconsistent-apply diffs or an external
+      `timetypes` dependency; must not be in the past or later than the calling
+      API token's own expiry).
     - `secret` (`Computed`, `Sensitive`, `UseStateForUnknown` — `kixel_...`
       token returned only at creation; null after `terraform import`).
     - `created_at` (`Computed`, `UseStateForUnknown`), `created_by` (`Computed`,
-      `UseStateForUnknown`), `last_used_at` (`Computed`).
-  - `ValidateConfig`:
+      `UseStateForUnknown`). Omit `last_used_at` from the resource schema
+      because live backend traffic mutates it on every request, causing
+      perpetual refresh drift in CI plans.
+  - `ValidateConfig` (guarding `IsUnknown()` on `read`, `write`, and their
+    elements so unknown variables/expressions never fail `validate` or `plan`):
     - Require at least one pattern across `read` and `write`.
-    - Validate each pattern against `ProjectPermissions` (`rs/model/src/auth.rs`:
-      max 64 patterns per list, max 16 segments, segment length 1–128, URL
-      unreserved characters or standalone `*`, no empty/`. `/`..` segments, no
-      leading/trailing `/`).
+    - Enforce max 64 patterns per list and non-empty patterns without
+      leading/trailing `/` (leave fine-grained segment grammar to `/v1`).
   - CRUD & Import:
     - `Create`: `POST /v1/projects/{pid}/tokens` with `IdempotencyKey:
       client.NewIdempotencyKey()`. Surface an actionable diagnostic on `403
@@ -85,14 +99,12 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/tokens.rs`,
 - **Tests, examples, docs:**
   - Add offline `httptest` provider tests covering create, read (preserving
     `secret` and removing on `404` expiry/revocation), import (`secret = null`),
-    `RequiresReplace`, non-UTC RFC 3339 `expires_at` semantic equality against
-    a UTC API response, `ValidateConfig` (empty grants, invalid segment/leading
-    slash), past-`expires_at` `400` diagnostic, and `403` delegation guidance.
+    `RequiresReplace`, UTC RFC 3339 `expires_at` validation, `ValidateConfig`
+    (empty grants, leading/trailing slash, unknown expressions),
+    past-`expires_at` `400` diagnostic, and `403` delegation guidance.
   - Add `examples/resources/kixel_project_token/{resource.tf,import.sh}`
     showing a least-privilege media-token minter (`write = ["keys/*/token"]`)
-    plus two-resource overlap rotation, update the least-privilege token and
-    rotation Registry guides in `templates/guides/` if present, and run `just
-    docs`.
+    plus two-resource overlap rotation, and run `just docs`.
 
 Verification: `just ci` passes with offline mock tests and example schema
 checks covering `kixel_project_token`.
@@ -103,4 +115,4 @@ checks covering `kixel_project_token`.
 
 ## Related
 
-- [Ship cold-start LLM docs, generated llms.txt, and validated examples](/quest/m1/llm-docs-and-examples.md) - includes `kixel_project_token` in `llms.txt` and least-privilege token guides
+- [Ship cold-start LLM docs, generated llms.txt, and validated examples](/quest/m1/llm-docs-and-examples.md) - includes `kixel_project_token` in `llms.txt` and validated examples

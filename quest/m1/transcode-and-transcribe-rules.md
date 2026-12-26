@@ -6,10 +6,18 @@ Expose Kixel's live compute pipeline rules in Terraform and OpenTofu —
 `kixel_transcode_rule` (`/v1/projects/{pid}/transcode/rules`) and
 `kixel_transcribe_rule` (`/v1/projects/{pid}/transcribe/rules`) — including
 `PATCH /transcode/rules/{id}`'s mandatory `original` reviewed-state snapshot,
-strict client-side validation, and clear diagnostics for closed pipelines
+basic client-side validation, and clear diagnostics for closed pipelines
 (`501`) and missing payment methods (`409`).
 
 ## Plan
+
+Decided 2026-12-26 (W8-P7 prune):
+
+- ✅ Keep client-side `kixel_transcribe_rule` validation to trimmed non-empty
+  `language`/`keyterms` plus the English-language requirement for
+  `redact`/`detect_entities`, letting `/v1` enforce BCP 47 tag regexes and
+  keyterm byte/separator budgets authoritatively (rejected: duplicating
+  server-side parser rules in the provider).
 
 Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/rules.rs` and
 `rs/api/src/v1/rules.rs`:
@@ -51,22 +59,25 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/rules.rs` and
     - `id` (`Computed`, `UseStateForUnknown`).
     - `prefix` (`Optional`, `Computed`, `Default: ""` — mutable in place,
       canonical prefix validator).
-    - `language` (`Optional` — BCP 47 tag `^[A-Za-z0-9]{1,8}(-[A-Za-z0-9]{1,8})*$`,
-      length 1–35; omit/null to auto-detect, send `"language": null` on `PATCH`
-      when cleared).
+    - `language` (`Optional` — trimmed non-empty BCP 47 tag, omit/null to
+      auto-detect, send `"language": null` on `PATCH` when cleared; let `/v1`
+      enforce exact BCP 47 tag syntax).
     - `diarize` (`Optional`, `Computed`, `Default: false`).
     - `redact` (`Optional`, `Computed`, `Default: false`).
     - `detect_entities` (`Optional`, `Computed`, `Default: false`).
     - `keyterms` (`Optional`, `Computed`, `Default: []`, `List of String` —
-      trimmed non-empty phrases without `,`, `;`, `:`, or control chars, total
-      UTF-8 bytes including separators ≤ 500).
+      trimmed non-empty phrases; let `/v1` enforce separator and total-byte
+      limits).
     - `enabled` (`Optional`, `Computed`, `Default: true`).
     - `created_at` (`Computed`, `UseStateForUnknown`), `updated_at` (`Computed`).
     - Omit `targets` until live caption translation launches (`rules.rs` refuses
       non-empty `targets` with `400`).
-  - `ValidateConfig`: enforce that `redact = true` or `detect_entities = true`
-    requires an explicit English `language` (`en` or `en-*`), matching
-    `doc/recording.md` and `model::transcript::Options::validate()`.
+  - `ValidateConfig` (guarding `IsUnknown()` on `language`, `redact`,
+    `detect_entities`, and `keyterms` so unknown variables/expressions never
+    fail `validate` or `plan`): enforce that `redact = true` or
+    `detect_entities = true` requires an explicit English `language` (`en` or
+    `en-*`), matching `doc/recording.md` and
+    `model::transcript::Options::validate()`.
   - CRUD & Import against `/v1/projects/{pid}/transcribe/rules` (`POST` with
     `Idempotency-Key`, `GET /{id}`, `PATCH /{id}`, `DELETE /{id}`, import
     `project_id/id`).
