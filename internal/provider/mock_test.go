@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -209,7 +210,7 @@ func jsonInt64(value any) *int64 {
 }
 
 func TestMockV1Resources(t *testing.T) {
-	_, server := newMockV1()
+	mock, server := newMockV1()
 	defer server.Close()
 	config := fmt.Sprintf(`
 provider "kixel" {
@@ -261,15 +262,22 @@ resource "kixel_auth_endpoint" "test" {
 				),
 			},
 			{
-				Config: strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(config, `publish    = ["live"]`, `publish    = []`), "  token      = 10\n", ""), "  remote     = 100\n", ""), `timeout_ms = 1000`, `timeout_ms = 2000`),
+				Config: strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(config, `publish    = ["live"]`, `publish    = []`), "  token      = 10\n", ""), "  remote     = 100\n", ""), "  timeout_ms = 1000\n", ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_public_access.test", "publish.#", "0"),
 					resource.TestCheckTypeSetElemAttr("kixel_public_access.test", "subscribe.*", "demo"),
 					resource.TestCheckNoResourceAttr("kixel_session_limits.test", "token"),
 					resource.TestCheckNoResourceAttr("kixel_session_limits.test", "remote"),
-					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "timeout_ms", "2000"),
+					resource.TestCheckNoResourceAttr("kixel_auth_endpoint.test", "timeout_ms"),
 					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "secret", "auth-secret"),
 				),
+			},
+			{
+				PreConfig: func() {
+					mock.failNext(http.MethodGet, "/v1/projects/demo-project", http.StatusForbidden, "forbidden", "refresh refused")
+				},
+				Config:      strings.ReplaceAll(config, `name = "Demo"`, `name = "Renamed"`),
+				ExpectError: regexp.MustCompile("Reading project"),
 			},
 			{
 				ResourceName:      "kixel_project.test",
@@ -329,6 +337,89 @@ func TestContractValidators(t *testing.T) {
 		if !response.Diagnostics.HasError() {
 			t.Errorf("%s accepted %q", tc.name, tc.value)
 		}
+	}
+}
+
+func TestMockV1RefreshFailures(t *testing.T) {
+	mock, server := newMockV1()
+	defer server.Close()
+	config := fmt.Sprintf(`
+provider "kixel" {
+  token    = "kixel_test"
+  endpoint = %q
+}
+
+resource "kixel_project" "test" {
+  id   = "demo-project"
+  name = "Demo"
+}
+`, server.URL+"/v1")
+	resource.Test(t, resource.TestCase{
+		IsUnitTest:               true,
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: config, Check: resource.TestCheckResourceAttr("kixel_project.test", "id", "demo-project")},
+			{
+				ResourceName: "kixel_project.test",
+				PreConfig: func() {
+					mock.failNext(http.MethodGet, "/v1/projects/demo-project", http.StatusNotFound, "not_found", "gone")
+				},
+				RefreshState:       true,
+				ExpectNonEmptyPlan: true,
+			},
+			{Config: config, Check: resource.TestCheckResourceAttr("kixel_project.test", "id", "demo-project")},
+			{
+				ResourceName: "kixel_project.test",
+				PreConfig: func() {
+					mock.failNext(http.MethodGet, "/v1/projects/demo-project", http.StatusServiceUnavailable, "unavailable", "retry")
+				},
+				RefreshState: true,
+			},
+		},
+	})
+}
+
+func TestMockV1DeleteDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		code    string
+		message string
+		want    string
+	}{
+		{"forbidden owner role", http.StatusForbidden, "forbidden", "owner required", "requires the Owner role"},
+		{"banned project", http.StatusConflict, "invalid_state", "banned", "project is banned"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock, server := newMockV1()
+			defer server.Close()
+			config := fmt.Sprintf(`
+provider "kixel" {
+  token    = "kixel_test"
+  endpoint = %q
+}
+
+resource "kixel_project" "test" {
+  id   = "demo-project"
+  name = "Demo"
+}
+`, server.URL+"/v1")
+			resource.Test(t, resource.TestCase{
+				IsUnitTest:               true,
+				ProtoV6ProviderFactories: factories,
+				Steps: []resource.TestStep{
+					{Config: config, Check: resource.TestCheckResourceAttr("kixel_project.test", "id", "demo-project")},
+					{
+						Config:  config,
+						Destroy: true,
+						PreConfig: func() {
+							mock.failNext(http.MethodDelete, "/v1/projects/demo-project", tc.status, tc.code, tc.message)
+						},
+						ExpectError: regexp.MustCompile(tc.want),
+					},
+				},
+			})
+		})
 	}
 }
 
