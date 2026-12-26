@@ -3,9 +3,11 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	frameworkdatasource "github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -128,6 +130,38 @@ func TestProviderValidatesManagedRecordingRuleWithoutFormat(t *testing.T) {
 	}
 }
 
+func TestProviderPlansRecordingRuleCreateWithoutPriorState(t *testing.T) {
+	server, err := factories["kixel"]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemaResp, err := server.GetProviderSchema(context.Background(), &tfprotov6.GetProviderSchemaRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ruleSchema := schemaResp.ResourceSchemas["kixel_recording_rule"]
+	values := map[string]tftypes.Value{}
+	for _, attribute := range ruleSchema.Block.Attributes {
+		values[attribute.Name] = tftypes.NewValue(attribute.ValueType(), nil)
+	}
+	values["project_id"] = tftypes.NewValue(tftypes.String, "p")
+	values["prefix"] = tftypes.NewValue(tftypes.String, "live")
+	configValue := tftypes.NewValue(ruleSchema.ValueType(), values)
+	dynamic, err := tfprotov6.NewDynamicValue(ruleSchema.ValueType(), configValue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := server.PlanResourceChange(context.Background(), &tfprotov6.PlanResourceChangeRequest{TypeName: "kixel_recording_rule", Config: &dynamic, ProposedNewState: &dynamic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, diagnostic := range resp.Diagnostics {
+		if diagnostic.Severity == tfprotov6.DiagnosticSeverityError {
+			t.Fatalf("unexpected plan error: %s: %s", diagnostic.Summary, diagnostic.Detail)
+		}
+	}
+}
+
 func nullResourcePlan(t *testing.T, s resourceschema.Schema) tfsdk.Plan {
 	t.Helper()
 	values := make(map[string]tftypes.Value, len(s.Attributes))
@@ -203,7 +237,7 @@ func TestOfflineBucketPartialRotationState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := newBucketResource().(*bucketResource)
+	r := &bucketResource{}
 	r.client = c
 	s := resourceSchema(t, r)
 	state := nullResourceState(t, s)
@@ -268,7 +302,7 @@ func TestOfflineRecordingRuleForceDestroyBatchesAndDisablesFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := newRecordingRuleResource().(*recordingRuleResource)
+	r := &recordingRuleResource{}
 	r.client = c
 	s := resourceSchema(t, r)
 	state := nullResourceState(t, s)
@@ -299,7 +333,7 @@ func TestOfflineRecordingsDataSourceSendsRuleQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := newRecordingsDataSource().(*recordingsDataSource)
+	d := &recordingsDataSource{}
 	d.client = c
 	s := dataSourceSchema(t, d)
 	config := nullDataConfig(t, s)
@@ -313,5 +347,118 @@ func TestOfflineRecordingsDataSourceSendsRuleQuery(t *testing.T) {
 	d.Read(context.Background(), frameworkdatasource.ReadRequest{Config: config}, response)
 	if response.Diagnostics.HasError() {
 		t.Fatalf("read diagnostics: %v", response.Diagnostics)
+	}
+}
+
+func TestOfflineUsageDataSourceReadSendsFiltersAndLimit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		for key, want := range map[string]string{"limit": "10000", "granularity": "month", "meter": "storage", "tier": "byob", "from": "2026-01-01T00:00:00Z", "to": "2026-02-01T00:00:00Z"} {
+			if q.Get(key) != want {
+				t.Errorf("%s = %q, want %q", key, q.Get(key), want)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"granularity":"month","from":"2026-01-01T00:00:00Z","to":"2026-02-01T00:00:00Z","items":[{"start":"2026-01-01T00:00:00Z","project":"p","meter":"storage","tier":"byob","quantity":"123.45","costMicros":99,"eligibleQuantity":"12.3","eligibleCostMicros":7}],"nextCursor":null}`))
+	}))
+	defer server.Close()
+	c, err := client.New(server.URL+"/v1", "token", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &usageDataSource{}
+	d.client = c
+	s := dataSourceSchema(t, d)
+	config := nullDataConfig(t, s)
+	model := usageDataModel{ProjectID: types.StringValue("p"), Granularity: types.StringValue("month"), From: types.StringValue("2026-01-01T00:00:00Z"), To: types.StringValue("2026-02-01T00:00:00Z"), Meter: types.StringValue("storage"), Tier: types.StringValue("byob")}
+	plan := tfsdk.Plan{Schema: s, Raw: config.Raw}
+	if diags := plan.Set(context.Background(), &model); diags.HasError() {
+		t.Fatalf("config: %v", diags)
+	}
+	config.Raw = plan.Raw
+	response := &frameworkdatasource.ReadResponse{State: nullDataState(t, s)}
+	d.Read(context.Background(), frameworkdatasource.ReadRequest{Config: config}, response)
+	if response.Diagnostics.HasError() {
+		t.Fatalf("read diagnostics: %v", response.Diagnostics)
+	}
+	var got usageDataModel
+	if diags := response.State.Get(context.Background(), &got); diags.HasError() {
+		t.Fatalf("state: %v", diags)
+	}
+	if len(got.Items) != 1 || got.Items[0].EligibleQuantity.ValueString() != "12.3" {
+		t.Fatalf("items = %#v", got.Items)
+	}
+}
+
+func TestOfflineCredentialOnlyRotationSkipsPatch(t *testing.T) {
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"code":"invalid","message":"bad credentials"}`))
+	}))
+	defer server.Close()
+	c, err := client.New(server.URL+"/v1", "token", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &bucketResource{}
+	r.client = c
+	s := resourceSchema(t, r)
+	state := nullResourceState(t, s)
+	old := bucketResourceModel{ProjectID: types.StringValue("p"), ID: types.StringValue("b"), Endpoint: types.StringValue("https://s3.example.com"), Bucket: types.StringValue("recordings"), Region: types.StringValue("us"), Prefix: types.StringValue("old/"), Readable: types.BoolValue(false), AccessKeyID: types.StringValue("old-key"), SecretAccessKey: types.StringValue("old-secret"), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("old"), CredentialsUpdatedAt: types.StringValue("old")}
+	if diags := state.Set(context.Background(), &old); diags.HasError() {
+		t.Fatalf("state: %v", diags)
+	}
+	plan := nullResourcePlan(t, s)
+	changed := old
+	changed.SecretAccessKey = types.StringValue("new-secret")
+	if diags := plan.Set(context.Background(), &changed); diags.HasError() {
+		t.Fatalf("plan: %v", diags)
+	}
+	response := &frameworkresource.UpdateResponse{State: state}
+	r.Update(context.Background(), frameworkresource.UpdateRequest{Plan: plan, State: state}, response)
+	if !response.Diagnostics.HasError() || len(calls) != 1 || calls[0] != "PUT /v1/projects/p/buckets/b/credentials" {
+		t.Fatalf("diagnostics=%v calls=%v", response.Diagnostics, calls)
+	}
+}
+
+func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force_%t", force), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodPatch {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"code":"invalid_state","message":"the rule holds recordings"}`))
+			}))
+			defer server.Close()
+			c, err := client.New(server.URL+"/v1", "token", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := &recordingRuleResource{}
+			r.client = c
+			s := resourceSchema(t, r)
+			state := nullResourceState(t, s)
+			model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), Prefix: types.StringValue("live"), Format: types.StringValue("archive"), RetentionDays: types.Int64Value(7), Enabled: types.BoolValue(true), ForceDestroy: types.BoolValue(force), Refusal: types.ObjectNull(refusalTypes), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("updated")}
+			if diags := state.Set(context.Background(), &model); diags.HasError() {
+				t.Fatalf("state: %v", diags)
+			}
+			response := &frameworkresource.DeleteResponse{}
+			r.Delete(context.Background(), frameworkresource.DeleteRequest{State: state}, response)
+			if !response.Diagnostics.HasError() {
+				t.Fatal("expected refusal diagnostic")
+			}
+			if force && !strings.Contains(response.Diagnostics[0].Detail(), "concurrent") {
+				t.Fatalf("detail = %s", response.Diagnostics[0].Detail())
+			}
+			if !force && !strings.Contains(response.Diagnostics[0].Detail(), "force_destroy") {
+				t.Fatalf("detail = %s", response.Diagnostics[0].Detail())
+			}
+		})
 	}
 }

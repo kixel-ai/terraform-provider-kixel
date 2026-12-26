@@ -19,6 +19,5 @@ resource "kixel_bucket" "recordings" {
 resource "kixel_recording_rule" "hls" {
   project_id = kixel_project.example.id
   prefix     = "events"
-  format     = "hls"
   bucket_id  = kixel_bucket.recordings.id
 }

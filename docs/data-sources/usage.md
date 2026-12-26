@@ -34,11 +34,11 @@ output "cost_micros" {
 
 ### Optional
 
-- `from` (String) Inclusive RFC 3339 bound. The API resolves it when omitted.
-- `granularity` (String) Bucket width: `hour`, `day`, or `month`.
+- `from` (String) Inclusive RFC 3339 bound.
+- `granularity` (String) Bucket width. The API defaults this to `day`.
 - `meter` (String) Optional billed meter filter.
-- `tier` (String) Optional customer-visible protocol tier filter.
-- `to` (String) Exclusive RFC 3339 bound. The API resolves it when omitted.
+- `tier` (String) Optional protocol tier filter.
+- `to` (String) Exclusive RFC 3339 bound.
 
 ### Read-Only
 
@@ -53,7 +53,6 @@ Read-Only:
 - `eligible_cost_micros` (Number) Eligible list-price cost in micro-USD, or null.
 - `eligible_quantity` (String) Eligible always-on quantity, or null.
 - `meter` (String) Billed meter.
-- `project` (String) Project ID, or null for a project no longer in the organization.
 - `quantity` (String) Meter quantity as decimal text.
 - `start` (String) Bucket start, RFC 3339.
 - `tier` (String) Protocol tier, or null when the meter has no tier.

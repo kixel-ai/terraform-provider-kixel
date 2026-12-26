@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -120,7 +119,6 @@ type usageDataModel struct {
 
 type usageItem struct {
 	Start              types.String `tfsdk:"start"`
-	Project            types.String `tfsdk:"project"`
 	Meter              types.String `tfsdk:"meter"`
 	Tier               types.String `tfsdk:"tier"`
 	Quantity           types.String `tfsdk:"quantity"`
@@ -143,14 +141,13 @@ func (d *usageDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, 
 		MarkdownDescription: "Reads a project's usage rows from the `/v1` usage endpoint.",
 		Attributes: map[string]schema.Attribute{
 			"project_id":  schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true},
-			"granularity": schema.StringAttribute{MarkdownDescription: "Bucket width: `hour`, `day`, or `month`.", Optional: true, Computed: true, Validators: []validator.String{stringvalidator.OneOf("hour", "day", "month")}},
-			"from":        schema.StringAttribute{MarkdownDescription: "Inclusive RFC 3339 bound. The API resolves it when omitted.", Optional: true, Computed: true, Validators: []validator.String{rfc3339}},
-			"to":          schema.StringAttribute{MarkdownDescription: "Exclusive RFC 3339 bound. The API resolves it when omitted.", Optional: true, Computed: true, Validators: []validator.String{rfc3339}},
-			"meter":       schema.StringAttribute{MarkdownDescription: "Optional billed meter filter.", Optional: true, Validators: []validator.String{stringvalidator.OneOf("delivery", "recording_delivery", "recording", "storage", "transcode", "transcribe", "transcribe_recording", "transcribe_addon")}},
-			"tier":        schema.StringAttribute{MarkdownDescription: "Optional customer-visible protocol tier filter.", Optional: true, Validators: []validator.String{stringvalidator.OneOf("moq", "webtransport", "websocket", "rtmp", "srt", "webrtc", "sync", "hls", "fetch", "byob", "record")}},
+			"granularity": schema.StringAttribute{MarkdownDescription: "Bucket width. The API defaults this to `day`.", Optional: true},
+			"from":        schema.StringAttribute{MarkdownDescription: "Inclusive RFC 3339 bound.", Optional: true, Validators: []validator.String{rfc3339}},
+			"to":          schema.StringAttribute{MarkdownDescription: "Exclusive RFC 3339 bound.", Optional: true, Validators: []validator.String{rfc3339}},
+			"meter":       schema.StringAttribute{MarkdownDescription: "Optional billed meter filter.", Optional: true},
+			"tier":        schema.StringAttribute{MarkdownDescription: "Optional protocol tier filter.", Optional: true},
 			"items": schema.ListNestedAttribute{MarkdownDescription: "Long-format usage rows.", Computed: true, NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 				"start":                schema.StringAttribute{MarkdownDescription: "Bucket start, RFC 3339.", Computed: true},
-				"project":              schema.StringAttribute{MarkdownDescription: "Project ID, or null for a project no longer in the organization.", Computed: true},
 				"meter":                schema.StringAttribute{MarkdownDescription: "Billed meter.", Computed: true},
 				"tier":                 schema.StringAttribute{MarkdownDescription: "Protocol tier, or null when the meter has no tier.", Computed: true},
 				"quantity":             schema.StringAttribute{MarkdownDescription: "Meter quantity as decimal text.", Computed: true},
@@ -221,12 +218,9 @@ func (d *usageDataSource) Read(ctx context.Context, req datasource.ReadRequest, 
 		usage.Items = append(usage.Items, next.Items...)
 		usage.NextCursor = next.NextCursor
 	}
-	m.Granularity = types.StringValue(usage.Granularity)
-	m.From = types.StringValue(usage.From)
-	m.To = types.StringValue(usage.To)
 	m.Items = make([]usageItem, len(usage.Items))
 	for i, u := range usage.Items {
-		m.Items[i] = usageItem{Start: types.StringValue(u.Start), Project: optionalString(u.Project), Meter: types.StringValue(u.Meter), Tier: optionalString(u.Tier), Quantity: types.StringValue(u.Quantity), CostMicros: types.Int64Value(u.CostMicros), EligibleQuantity: optionalString(u.EligibleQuantity), EligibleCostMicros: optionalInt64(u.EligibleCostMicros)}
+		m.Items[i] = usageItem{Start: types.StringValue(u.Start), Meter: types.StringValue(u.Meter), Tier: optionalString(u.Tier), Quantity: types.StringValue(u.Quantity), CostMicros: types.Int64Value(u.CostMicros), EligibleQuantity: optionalString(u.EligibleQuantity), EligibleCostMicros: optionalInt64(u.EligibleCostMicros)}
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }

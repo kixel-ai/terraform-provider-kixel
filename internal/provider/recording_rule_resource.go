@@ -63,7 +63,7 @@ func (r *recordingRuleResource) Schema(_ context.Context, _ resource.SchemaReque
 			"project_id":     schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true, PlanModifiers: replace},
 			"id":             schema.StringAttribute{MarkdownDescription: "Rule ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"prefix":         schema.StringAttribute{MarkdownDescription: "Broadcast path prefix relative to the project. Empty matches every path. Changing the prefix replaces the rule and deletes its recordings when `force_destroy = true`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace, Validators: []validator.String{stringvalidator.LengthAtMost(200), stringvalidator.RegexMatches(regexp.MustCompile(`^(|[^/](?:.*[^/])?)$`), "must be empty or must not begin or end with `/")}},
-			"format":         schema.StringAttribute{MarkdownDescription: "`archive` for managed storage, or `hls` with a customer bucket.", Optional: true, Computed: true, Default: stringdefault.StaticString("archive"), Validators: []validator.String{stringvalidator.OneOf("archive", "hls")}},
+			"format":         schema.StringAttribute{MarkdownDescription: "The API-selected format: `archive` without a bucket, or `hls` with a bucket.", Computed: true},
 			"bucket_id":      schema.StringAttribute{MarkdownDescription: "A `kixel_bucket` ID for HLS recordings, or null for managed archive storage.", Optional: true},
 			"retention_days": schema.Int64Attribute{MarkdownDescription: "Managed archive retention is 1, 7, 30, 90, 180, or 365 days. HLS accepts 1 to 3650 days or null to keep recordings until deleted.", Optional: true, Computed: true, Validators: []validator.Int64{int64validator.Between(1, 3650)}},
 			"transcribe":     schema.BoolAttribute{MarkdownDescription: "Batch-transcribe completed recordings.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
@@ -90,25 +90,15 @@ func (r *recordingRuleResource) ValidateConfig(ctx context.Context, req resource
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if config.Format.IsNull() {
-		config.Format = types.StringValue("archive")
-	}
-	if config.Format.IsUnknown() || config.BucketID.IsUnknown() {
+	if config.BucketID.IsUnknown() {
 		return
 	}
-	format := config.Format.ValueString()
 	hasBucket := !config.BucketID.IsNull()
-	if hasBucket && format != "hls" {
-		resp.Diagnostics.AddAttributeError(path.Root("bucket_id"), "Bucket requires HLS format", "Set format = \"hls\" when bucket_id is configured.")
-	}
-	if !hasBucket && format != "archive" {
-		resp.Diagnostics.AddAttributeError(path.Root("format"), "HLS requires a bucket", "Set bucket_id when format = \"hls\".")
-	}
 	if config.RetentionDays.IsUnknown() || config.RetentionDays.IsNull() {
 		return
 	}
 	days := config.RetentionDays.ValueInt64()
-	if format == "archive" {
+	if !hasBucket {
 		switch days {
 		case 1, 7, 30, 90, 180, 365:
 		default:
@@ -125,7 +115,7 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 	}
 	var plan recordingRuleModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() || plan.Format.IsUnknown() {
+	if resp.Diagnostics.HasError() {
 		return
 	}
 	var config recordingRuleModel
@@ -133,8 +123,17 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if config.BucketID.IsUnknown() || plan.BucketID.IsUnknown() {
+		return
+	}
+	hasBucket := !plan.BucketID.IsNull()
+	if hasBucket {
+		plan.Format = types.StringValue("hls")
+	} else {
+		plan.Format = types.StringValue("archive")
+	}
 	effective := types.Int64Null()
-	if plan.Format.ValueString() == "archive" {
+	if !hasBucket {
 		effective = types.Int64Value(7)
 	}
 	if !config.RetentionDays.IsNull() && !config.RetentionDays.IsUnknown() {
@@ -266,7 +265,10 @@ func (r *recordingRuleResource) Delete(ctx context.Context, req resource.DeleteR
 	rulePath := projectPath(state.ProjectID.ValueString(), "recording", "rules", state.ID.ValueString())
 	if state.ForceDestroy.ValueBool() {
 		err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: rulePath, Body: map[string]any{"enabled": false}, Safe: true})
-		if err != nil && !client.IsNotFound(err) {
+		if client.IsNotFound(err) {
+			return
+		}
+		if err != nil {
 			addRuleAPIError(&resp.Diagnostics, "Disabling recording rule before force destroy", err, false)
 			return
 		}
