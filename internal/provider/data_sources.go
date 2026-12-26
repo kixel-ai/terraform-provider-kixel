@@ -194,6 +194,7 @@ func (d *usageDataSource) Read(ctx context.Context, req datasource.ReadRequest, 
 			query.Set(name, v.ValueString())
 		}
 	}
+	query.Set("limit", "10000")
 	usage, err := client.List[client.Usage](ctx, d.client, projectPath(m.ProjectID.ValueString(), "usage"), query)
 	if err != nil {
 		resp.Diagnostics.AddError("Reading usage", err.Error())
