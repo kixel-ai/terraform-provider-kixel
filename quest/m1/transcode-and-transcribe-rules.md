@@ -64,12 +64,9 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/rules.rs` and
     - `created_at` (`Computed`, `UseStateForUnknown`), `updated_at` (`Computed`).
     - Omit `targets` until live caption translation launches (`rules.rs` refuses
       non-empty `targets` with `400`).
-  - `ValidateConfig` (guarding `IsUnknown()` on `language`, `redact`,
-    `detect_entities`, and `keyterms` so unknown variables/expressions never
-    fail `validate` or `plan`): enforce that `redact = true` or
-    `detect_entities = true` requires an explicit English `language` (`en` or
-    `en-*`), matching `doc/recording.md` and
-    `model::transcript::Options::validate()`.
+  - `ValidateConfig`: enforce that `redact = true` or `detect_entities = true`
+    requires an explicit English `language` (`en` or `en-*`), matching
+    `doc/recording.md` and `model::transcript::Options::validate()`.
   - CRUD & Import against `/v1/projects/{pid}/transcribe/rules` (`POST` with
     `Idempotency-Key`, `GET /{id}`, `PATCH /{id}`, `DELETE /{id}`, import
     `project_id/id`).

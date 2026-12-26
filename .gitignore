@@ -1,7 +1,7 @@
 *.dll
 *.exe
 .DS_Store
-/terraform-provider-moq
+/terraform-provider-kixel
 /dist/
 .terraform/
 *.tfstate*

@@ -15,8 +15,8 @@ Decided 2026-12-25 (`quest-plan`, maintainer delegated decisions):
   `https://kixel.ai` / `https://doc.kixel.ai`.
 - ✅ Publish as `kixel-ai/kixel` with the `kixel_*` prefix and `KIXEL_TOKEN` /
   `KIXEL_ENDPOINT`, without `moq` aliases (rejected: keep `moq-dev/moq` /
-  `moq_*`). The rename quest this epic requires does that work; this quest only
-  flips endpoints, links, and the staging token.
+  `moq_*`). The rename has landed; this quest only flips endpoints, links, and
+  the staging token.
 
 Implementation:
 
@@ -53,16 +53,11 @@ Implementation:
 
 ## Required
 
-- [Harden HTTP transport, redirect safety, empty-body guards, and concurrent 429 pacing](/quest/m0/client-transport-and-concurrency.md) - tunes HTTP transport, disables redirects, gates parallel probes, and scrubs error secrets
 - [Sync projects and add public access, limits, and auth endpoint](/quest/m0/v2-contract-sync/projects-access-limits.md) - project, public access, session limits, and auth endpoint synced to `/v1`
 - [Sync signing keys, sync targets, and webhooks to v2](/quest/m0/v2-contract-sync/keys-sync-webhooks.md) - signing key, sync target, and webhook resources synced to `/v1`
 - [Add standalone buckets and sync recording rules, recordings, and usage](/quest/m0/v2-contract-sync/buckets-recordings-usage.md) - bucket, recording rule, recordings, and usage surfaces synced to `/v1`
 
 ## Closes
 
-- [#8](https://github.com/moq-dev/terraform-provider-moq/issues/8)
-- [#10](https://github.com/moq-dev/terraform-provider-moq/issues/10)
-
-## Related
-
-- [Add zero-destruction moq_* to kixel_* MoveState and v0-to-v1 UpgradeState](/quest/m0/v2-contract-sync/state-migration-safety.md) - zero-destruction state migration for existing `moq_*` and pre-sync `kixel_*` states
+- [#8](https://github.com/kixel-ai/terraform-provider-kixel/issues/8)
+- [#10](https://github.com/kixel-ai/terraform-provider-kixel/issues/10)

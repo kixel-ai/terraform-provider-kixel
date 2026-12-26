@@ -5,18 +5,18 @@ Manage [MoQ Pro](https://moq.pro) CDN resources with Terraform or OpenTofu: proj
 ```hcl
 terraform {
   required_providers {
-    moq = {
-      source = "moq-dev/moq"
+    kixel = {
+      source = "kixel-ai/kixel"
     }
   }
 }
 
-provider "moq" {} # MOQ_TOKEN, and MOQ_ENDPOINT for anything but production
+provider "kixel" {} # KIXEL_TOKEN, and KIXEL_ENDPOINT for anything but production
 
-resource "moq_project" "app" {}
+resource "kixel_project" "app" {}
 
-resource "moq_signing_key" "publish" {
-  project_id = moq_project.app.id
+resource "kixel_signing_key" "publish" {
+  project_id = kixel_project.app.id
   algorithm  = "HS256"
 }
 ```
@@ -25,23 +25,23 @@ Not yet published to the registries: the first release waits for the `/v1` contr
 
 ## Development
 
-Requires Go and [just](https://just.systems). `just ci`, which runs what CI runs and which the pre-push hook calls, also needs Terraform; without Go and Terraform on `PATH`, it fetches both with [Nix](https://nixos.org).
+Requires Go and [just](https://just.systems). `just ci`, which runs what CI runs and which the pre-push hook calls, also needs Terraform. Without Go and Terraform on `PATH`, it enters the pinned [Nix](https://nixos.org) development shell.
 
 ```sh
 just check   # build, vet, unit tests, lint
 just ci      # check, then fail if regenerated docs/ or examples/ differ from what is committed
 just docs    # regenerate docs/ from the schema, templates/, and examples/
-just acc     # acceptance tests: real projects on MOQ_ENDPOINT
+just acc     # acceptance tests: real projects on KIXEL_ENDPOINT
 ```
 
-Acceptance tests create and destroy real projects. Run them with `MOQ_TOKEN` set to a write token for an account that exists only for testing, and `MOQ_ENDPOINT` set to a non-production `/v1` base such as `https://api.moq.wtf/v1` or a local `just dev` API. Test projects are named `tfacc-*`; `just sweep` deletes any a failed run left behind. CI runs them against staging with Terraform and OpenTofu only on a manual run on `main`, until the provider matches the settled `/v1` contract, using `MOQ_WTF_TOKEN` from the `acceptance` environment.
+Acceptance tests create and destroy real projects. Run them with `KIXEL_TOKEN` set to a write token for an account that exists only for testing, and `KIXEL_ENDPOINT` set to a non-production `/v1` base such as `https://api.moq.wtf/v1` or a local `just dev` API. Test projects are named `tfacc-*`; `just sweep` deletes any a failed run left behind. CI runs them against staging with Terraform and OpenTofu only on a manual run on `main`, until the provider matches the settled `/v1` contract, using `MOQ_WTF_TOKEN` from the `acceptance` environment.
 
 To try a local build, point a CLI config's `dev_overrides` at it:
 
 ```hcl
 provider_installation {
   dev_overrides {
-    "moq-dev/moq" = "/path/to/go/bin"
+    "kixel-ai/kixel" = "/path/to/go/bin"
   }
   direct {}
 }

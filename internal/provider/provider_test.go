@@ -13,15 +13,15 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 
-	"github.com/moq-dev/terraform-provider-moq/internal/client"
+	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
 // Acceptance tests create and destroy real projects. Run them with TF_ACC=1,
-// MOQ_TOKEN set to a write token for an account that exists for testing, and
-// MOQ_ENDPOINT for anything but production, such as https://api.moq.wtf/v1.
+// KIXEL_TOKEN set to a write token for an account that exists for testing, and
+// KIXEL_ENDPOINT for anything but production, such as https://api.moq.wtf/v1.
 
 var factories = map[string]func() (tfprotov6.ProviderServer, error){
-	"moq": providerserver.NewProtocol6WithError(New("test")()),
+	"kixel": providerserver.NewProtocol6WithError(New("test")()),
 }
 
 // Every project an acceptance test creates is named with this prefix, so the
@@ -30,8 +30,8 @@ const testPrefix = "tfacc-"
 
 func preCheck(t *testing.T) {
 	t.Helper()
-	if os.Getenv("MOQ_TOKEN") == "" {
-		t.Fatal("MOQ_TOKEN must be a write token for a test account")
+	if os.Getenv("KIXEL_TOKEN") == "" {
+		t.Fatal("KIXEL_TOKEN must be a write token for a test account")
 	}
 }
 
@@ -44,14 +44,14 @@ func TestMain(m *testing.M) {
 }
 
 func init() {
-	resource.AddTestSweepers("moq_project", &resource.Sweeper{
-		Name: "moq_project",
+	resource.AddTestSweepers("kixel_project", &resource.Sweeper{
+		Name: "kixel_project",
 		F: func(_ string) error {
-			endpoint := os.Getenv("MOQ_ENDPOINT")
+			endpoint := os.Getenv("KIXEL_ENDPOINT")
 			if endpoint == "" {
 				endpoint = client.DefaultEndpoint
 			}
-			c, err := client.New(endpoint, os.Getenv("MOQ_TOKEN"), "terraform-provider-moq/sweeper")
+			c, err := client.New(endpoint, os.Getenv("KIXEL_TOKEN"), "terraform-provider-kixel/sweeper")
 			if err != nil {
 				return err
 			}
@@ -61,7 +61,7 @@ func init() {
 				return err
 			}
 			for _, p := range projects {
-				if p.Name == nil || !strings.HasPrefix(*p.Name, testPrefix) {
+				if !strings.HasPrefix(p.ID, testPrefix) && (p.Name == nil || !strings.HasPrefix(*p.Name, testPrefix)) {
 					continue
 				}
 				if err := c.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(p.ID)}); err != nil && !client.IsNotFound(err) {

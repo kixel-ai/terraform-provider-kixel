@@ -33,7 +33,7 @@ func TestAccProject(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config: fmt.Sprintf(`
-resource "moq_project" "test" {
+resource "kixel_project" "test" {
   name             = %q
   spend_cap_micros = 25000000
   public = {
@@ -41,37 +41,37 @@ resource "moq_project" "test" {
   }
 }
 
-data "moq_project" "test" {
-  id = moq_project.test.id
+data "kixel_project" "test" {
+  id = kixel_project.test.id
 }
 `, name),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("moq_project.test", "name", name),
-					resource.TestCheckResourceAttr("moq_project.test", "spend_cap_micros", "25000000"),
-					resource.TestCheckTypeSetElemAttr("moq_project.test", "public.subscribe.*", "demo/**"),
-					resource.TestCheckResourceAttr("moq_project.test", "public.publish.#", "0"),
-					resource.TestCheckResourceAttr("moq_project.test", "domain_access", "false"),
-					resource.TestCheckResourceAttrSet("moq_project.test", "created_at"),
-					resource.TestCheckResourceAttrPair("data.moq_project.test", "name", "moq_project.test", "name"),
-					resource.TestCheckResourceAttr("data.moq_project.test", "spend_cap_micros", "25000000"),
-					resource.TestCheckResourceAttr("data.moq_project.test", "role", "owner"),
+					resource.TestCheckResourceAttr("kixel_project.test", "name", name),
+					resource.TestCheckResourceAttr("kixel_project.test", "spend_cap_micros", "25000000"),
+					resource.TestCheckTypeSetElemAttr("kixel_project.test", "public.subscribe.*", "demo/**"),
+					resource.TestCheckResourceAttr("kixel_project.test", "public.publish.#", "0"),
+					resource.TestCheckResourceAttr("kixel_project.test", "domain_access", "false"),
+					resource.TestCheckResourceAttrSet("kixel_project.test", "created_at"),
+					resource.TestCheckResourceAttrPair("data.kixel_project.test", "name", "kixel_project.test", "name"),
+					resource.TestCheckResourceAttr("data.kixel_project.test", "spend_cap_micros", "25000000"),
+					resource.TestCheckResourceAttr("data.kixel_project.test", "role", "owner"),
 				),
 			},
 			{
-				ResourceName:      "moq_project.test",
+				ResourceName:      "kixel_project.test",
 				ImportState:       true,
 				ImportStateVerify: true,
 			},
 			{
 				Config: fmt.Sprintf(`
-resource "moq_project" "test" {
+resource "kixel_project" "test" {
   name = %q
 }
 `, renamed),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("moq_project.test", "name", renamed),
-					resource.TestCheckNoResourceAttr("moq_project.test", "spend_cap_micros"),
-					resource.TestCheckNoResourceAttr("moq_project.test", "public"),
+					resource.TestCheckResourceAttr("kixel_project.test", "name", renamed),
+					resource.TestCheckNoResourceAttr("kixel_project.test", "spend_cap_micros"),
+					resource.TestCheckNoResourceAttr("kixel_project.test", "public"),
 				),
 			},
 		},
@@ -104,12 +104,12 @@ func TestAccSigningKey(t *testing.T) {
 	project, jwk := testProjectName(), publicJWK(t)
 	config := func(enabled bool) string {
 		return fmt.Sprintf(`
-resource "moq_project" "test" {
+resource "kixel_project" "test" {
   name = %q
 }
 
-resource "moq_signing_key" "hmac" {
-  project_id = moq_project.test.id
+resource "kixel_signing_key" "hmac" {
+  project_id = kixel_project.test.id
   algorithm  = "HS256"
   label      = "acceptance"
   publish    = ["live/**"]
@@ -117,13 +117,13 @@ resource "moq_signing_key" "hmac" {
   enabled    = %t
 }
 
-resource "moq_signing_key" "pair" {
-  project_id = moq_project.test.id
+resource "kixel_signing_key" "pair" {
+  project_id = kixel_project.test.id
   algorithm  = "ES256"
 }
 
-resource "moq_signing_key" "imported" {
-  project_id = moq_project.test.id
+resource "kixel_signing_key" "imported" {
+  project_id = kixel_project.test.id
   public_key = %q
 }
 `, project, enabled, jwk)
@@ -135,42 +135,42 @@ resource "moq_signing_key" "imported" {
 			{
 				Config: config(true),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("moq_signing_key.hmac", "key_type", "symmetric"),
-					resource.TestCheckResourceAttr("moq_signing_key.hmac", "enabled", "true"),
-					resource.TestCheckTypeSetElemAttr("moq_signing_key.hmac", "publish.*", "live/**"),
-					resource.TestCheckResourceAttrSet("moq_signing_key.hmac", "private_key"),
-					resource.TestCheckResourceAttr("moq_signing_key.pair", "key_type", "asymmetric"),
-					resource.TestCheckResourceAttrSet("moq_signing_key.pair", "private_key"),
-					resource.TestCheckNoResourceAttr("moq_signing_key.pair", "publish"),
-					resource.TestCheckResourceAttr("moq_signing_key.imported", "algorithm", "ES256"),
-					resource.TestCheckNoResourceAttr("moq_signing_key.imported", "private_key"),
+					resource.TestCheckResourceAttr("kixel_signing_key.hmac", "key_type", "symmetric"),
+					resource.TestCheckResourceAttr("kixel_signing_key.hmac", "enabled", "true"),
+					resource.TestCheckTypeSetElemAttr("kixel_signing_key.hmac", "publish.*", "live/**"),
+					resource.TestCheckResourceAttrSet("kixel_signing_key.hmac", "private_key"),
+					resource.TestCheckResourceAttr("kixel_signing_key.pair", "key_type", "asymmetric"),
+					resource.TestCheckResourceAttrSet("kixel_signing_key.pair", "private_key"),
+					resource.TestCheckNoResourceAttr("kixel_signing_key.pair", "publish"),
+					resource.TestCheckResourceAttr("kixel_signing_key.imported", "algorithm", "ES256"),
+					resource.TestCheckNoResourceAttr("kixel_signing_key.imported", "private_key"),
 				),
 			},
 			{
 				// A symmetric key's secret reads back on import.
-				ResourceName:      "moq_signing_key.hmac",
+				ResourceName:      "kixel_signing_key.hmac",
 				ImportState:       true,
-				ImportStateIdFunc: importID("moq_signing_key.hmac"),
+				ImportStateIdFunc: importID("kixel_signing_key.hmac"),
 				ImportStateVerify: true,
 			},
 			{
 				// An asymmetric private key is returned only at creation.
-				ResourceName:            "moq_signing_key.pair",
+				ResourceName:            "kixel_signing_key.pair",
 				ImportState:             true,
-				ImportStateIdFunc:       importID("moq_signing_key.pair"),
+				ImportStateIdFunc:       importID("kixel_signing_key.pair"),
 				ImportStateVerify:       true,
 				ImportStateVerifyIgnore: []string{"private_key"},
 			},
 			{
-				ResourceName:            "moq_signing_key.imported",
+				ResourceName:            "kixel_signing_key.imported",
 				ImportState:             true,
-				ImportStateIdFunc:       importID("moq_signing_key.imported"),
+				ImportStateIdFunc:       importID("kixel_signing_key.imported"),
 				ImportStateVerify:       true,
 				ImportStateVerifyIgnore: []string{"public_key"},
 			},
 			{
 				Config: config(false),
-				Check:  resource.TestCheckResourceAttr("moq_signing_key.hmac", "enabled", "false"),
+				Check:  resource.TestCheckResourceAttr("kixel_signing_key.hmac", "enabled", "false"),
 			},
 		},
 	})
@@ -180,24 +180,24 @@ func TestAccRecordingRule(t *testing.T) {
 	project := testProjectName()
 	config := func(vod bool, retention int) string {
 		return fmt.Sprintf(`
-resource "moq_project" "test" {
+resource "kixel_project" "test" {
   name = %q
 }
 
-resource "moq_recording_rule" "test" {
-  project_id     = moq_project.test.id
+resource "kixel_recording_rule" "test" {
+  project_id     = kixel_project.test.id
   label          = "acceptance"
   patterns       = ["live/**/*.hang", "hello.hang"]
   vod_enabled    = %t
   retention_days = %d
 }
 
-data "moq_recordings" "test" {
-  project_id = moq_recording_rule.test.project_id
+data "kixel_recordings" "test" {
+  project_id = kixel_recording_rule.test.project_id
 }
 
-data "moq_usage" "test" {
-  project_id = moq_project.test.id
+data "kixel_usage" "test" {
+  project_id = kixel_project.test.id
   period     = "month"
 }
 `, project, vod, retention)
@@ -209,25 +209,25 @@ data "moq_usage" "test" {
 			{
 				Config: config(true, 7),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckTypeSetElemAttr("moq_recording_rule.test", "patterns.*", "live/**/*.hang"),
-					resource.TestCheckResourceAttr("moq_recording_rule.test", "retention_days", "7"),
-					resource.TestCheckNoResourceAttr("moq_recording_rule.test", "bucket"),
-					resource.TestCheckNoResourceAttr("moq_recording_rule.test", "bucket_id"),
-					resource.TestCheckResourceAttr("data.moq_recordings.test", "recordings.#", "0"),
-					resource.TestCheckResourceAttrSet("data.moq_usage.test", "items.#"),
+					resource.TestCheckTypeSetElemAttr("kixel_recording_rule.test", "patterns.*", "live/**/*.hang"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "retention_days", "7"),
+					resource.TestCheckNoResourceAttr("kixel_recording_rule.test", "bucket"),
+					resource.TestCheckNoResourceAttr("kixel_recording_rule.test", "bucket_id"),
+					resource.TestCheckResourceAttr("data.kixel_recordings.test", "recordings.#", "0"),
+					resource.TestCheckResourceAttrSet("data.kixel_usage.test", "items.#"),
 				),
 			},
 			{
-				ResourceName:      "moq_recording_rule.test",
+				ResourceName:      "kixel_recording_rule.test",
 				ImportState:       true,
-				ImportStateIdFunc: importID("moq_recording_rule.test"),
+				ImportStateIdFunc: importID("kixel_recording_rule.test"),
 				ImportStateVerify: true,
 			},
 			{
 				Config: config(false, 1),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("moq_recording_rule.test", "vod_enabled", "false"),
-					resource.TestCheckResourceAttr("moq_recording_rule.test", "retention_days", "1"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "vod_enabled", "false"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "retention_days", "1"),
 				),
 			},
 		},
@@ -238,12 +238,12 @@ func TestAccSyncTarget(t *testing.T) {
 	project := testProjectName()
 	config := func(label, prefix string) string {
 		return fmt.Sprintf(`
-resource "moq_project" "test" {
+resource "kixel_project" "test" {
   name = %q
 }
 
-resource "moq_sync_target" "test" {
-  project_id       = moq_project.test.id
+resource "kixel_sync_target" "test" {
+  project_id       = kixel_project.test.id
   kind             = "custom"
   label            = %q
   publish_prefixes = [%q]
@@ -258,23 +258,23 @@ resource "moq_sync_target" "test" {
 			{
 				Config: config("first", "live"),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("moq_sync_target.test", "publish_configured", "true"),
-					resource.TestCheckResourceAttr("moq_sync_target.test", "publish_origin", "https://relay.example.com"),
-					resource.TestCheckTypeSetElemAttr("moq_sync_target.test", "publish_prefixes.*", "live"),
+					resource.TestCheckResourceAttr("kixel_sync_target.test", "publish_configured", "true"),
+					resource.TestCheckResourceAttr("kixel_sync_target.test", "publish_origin", "https://relay.example.com"),
+					resource.TestCheckTypeSetElemAttr("kixel_sync_target.test", "publish_prefixes.*", "live"),
 				),
 			},
 			{
-				ResourceName:            "moq_sync_target.test",
+				ResourceName:            "kixel_sync_target.test",
 				ImportState:             true,
-				ImportStateIdFunc:       importID("moq_sync_target.test"),
+				ImportStateIdFunc:       importID("kixel_sync_target.test"),
 				ImportStateVerify:       true,
 				ImportStateVerifyIgnore: []string{"publish_url"},
 			},
 			{
 				Config: config("second", "events"),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("moq_sync_target.test", "label", "second"),
-					resource.TestCheckTypeSetElemAttr("moq_sync_target.test", "publish_prefixes.*", "events"),
+					resource.TestCheckResourceAttr("kixel_sync_target.test", "label", "second"),
+					resource.TestCheckTypeSetElemAttr("kixel_sync_target.test", "publish_prefixes.*", "events"),
 				),
 			},
 		},
@@ -285,12 +285,12 @@ func TestAccWebhook(t *testing.T) {
 	project := testProjectName()
 	config := func(prefix string, enabled bool, events string) string {
 		return fmt.Sprintf(`
-resource "moq_project" "test" {
+resource "kixel_project" "test" {
   name = %q
 }
 
-resource "moq_webhook" "test" {
-  project_id = moq_project.test.id
+resource "kixel_webhook" "test" {
+  project_id = kixel_project.test.id
   url        = "https://hooks.example.com/acceptance?token=secret"
   events     = [%s]
   prefix     = %q
@@ -306,11 +306,11 @@ resource "moq_webhook" "test" {
 				// Created disabled: the create enables it, and the provider pauses it.
 				Config: config("live", false, `"broadcast.started", "recording.ready"`),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("moq_webhook.test", "format", "json"),
-					resource.TestCheckResourceAttr("moq_webhook.test", "prefix", "live"),
-					resource.TestCheckResourceAttr("moq_webhook.test", "enabled", "false"),
-					resource.TestCheckResourceAttr("moq_webhook.test", "events.#", "2"),
-					resource.TestCheckResourceAttrWith("moq_webhook.test", "secret", func(v string) error {
+					resource.TestCheckResourceAttr("kixel_webhook.test", "format", "json"),
+					resource.TestCheckResourceAttr("kixel_webhook.test", "prefix", "live"),
+					resource.TestCheckResourceAttr("kixel_webhook.test", "enabled", "false"),
+					resource.TestCheckResourceAttr("kixel_webhook.test", "events.#", "2"),
+					resource.TestCheckResourceAttrWith("kixel_webhook.test", "secret", func(v string) error {
 						if !strings.HasPrefix(v, "whsec_") {
 							return fmt.Errorf("secret %q lacks the whsec_ prefix", v)
 						}
@@ -320,20 +320,20 @@ resource "moq_webhook" "test" {
 			},
 			{
 				// The single-item GET reads everything back but the secret.
-				ResourceName:            "moq_webhook.test",
+				ResourceName:            "kixel_webhook.test",
 				ImportState:             true,
-				ImportStateIdFunc:       importID("moq_webhook.test"),
+				ImportStateIdFunc:       importID("kixel_webhook.test"),
 				ImportStateVerify:       true,
 				ImportStateVerifyIgnore: []string{"secret"},
 			},
 			{
 				Config: config("", true, `"recording.failed"`),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("moq_webhook.test", "prefix", ""),
-					resource.TestCheckResourceAttr("moq_webhook.test", "enabled", "true"),
-					resource.TestCheckTypeSetElemAttr("moq_webhook.test", "events.*", "recording.failed"),
-					resource.TestCheckResourceAttr("moq_webhook.test", "events.#", "1"),
-					resource.TestCheckResourceAttrSet("moq_webhook.test", "secret"),
+					resource.TestCheckResourceAttr("kixel_webhook.test", "prefix", ""),
+					resource.TestCheckResourceAttr("kixel_webhook.test", "enabled", "true"),
+					resource.TestCheckTypeSetElemAttr("kixel_webhook.test", "events.*", "recording.failed"),
+					resource.TestCheckResourceAttr("kixel_webhook.test", "events.#", "1"),
+					resource.TestCheckResourceAttrSet("kixel_webhook.test", "secret"),
 				),
 			},
 		},
@@ -341,15 +341,15 @@ resource "moq_webhook" "test" {
 }
 
 func TestWebhookURL(t *testing.T) {
-	known := types.StringValue("https://hooks.example.com/moq?token=secret")
+	known := types.StringValue("https://hooks.example.com/kixel?token=secret")
 	for _, tc := range []struct {
 		name  string
 		known types.String
 		read  string
 		want  string
 	}{
-		{"full read", known, "https://hooks.example.com/moq?token=secret", "https://hooks.example.com/moq?token=secret"},
-		{"withheld to its origin", known, "https://hooks.example.com", "https://hooks.example.com/moq?token=secret"},
+		{"full read", known, "https://hooks.example.com/kixel?token=secret", "https://hooks.example.com/kixel?token=secret"},
+		{"withheld to its origin", known, "https://hooks.example.com", "https://hooks.example.com/kixel?token=secret"},
 		{"another origin is drift", known, "https://other.example.com", "https://other.example.com"},
 		{"another path is drift", known, "https://hooks.example.com/other", "https://hooks.example.com/other"},
 		{"imported", types.StringNull(), "https://hooks.example.com", "https://hooks.example.com"},
