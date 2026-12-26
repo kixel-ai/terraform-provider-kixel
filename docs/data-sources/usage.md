@@ -3,12 +3,12 @@
 page_title: "kixel_usage Data Source - kixel"
 subcategory: ""
 description: |-
-  Reads a project's usage rows from the /v1 usage endpoint.
+  Reads a project's usage by meter and tier. The API accepts up to 31 days for hourly rows, 366 days for daily rows, or 3660 days for monthly rows. It retains hourly rows for 35 days.
 ---
 
 # kixel_usage (Data Source)
 
-Reads a project's usage rows from the `/v1` usage endpoint.
+Reads a project's usage by meter and tier. The API accepts up to 31 days for hourly rows, 366 days for daily rows, or 3660 days for monthly rows. It retains hourly rows for 35 days.
 
 ## Example Usage
 
@@ -35,7 +35,7 @@ output "cost_micros" {
 ### Optional
 
 - `from` (String) Inclusive RFC 3339 bound.
-- `granularity` (String) Bucket width. The API defaults this to `day`.
+- `granularity` (String) Bucket width in `hour`, `day`, or `month`. The API defaults to `day`.
 - `meter` (String) Optional billed meter filter.
 - `tier` (String) Optional protocol tier filter.
 - `to` (String) Exclusive RFC 3339 bound.

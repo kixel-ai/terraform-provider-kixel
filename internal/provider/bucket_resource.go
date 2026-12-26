@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -52,12 +53,12 @@ func (r *bucketResource) Metadata(_ context.Context, req resource.MetadataReques
 func (r *bucketResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manage a customer's S3-compatible recording bucket. Credentials rotate in place. A bucket referenced by a `kixel_recording_rule` must be moved before replacement, or the rule must use `lifecycle { create_before_destroy = true }`.",
+		MarkdownDescription: "Manage a customer's S3-compatible recording bucket. Changing `endpoint`, `bucket`, or `region` replaces the bucket. Move any recording rules to another bucket first or set `lifecycle { create_before_destroy = true }` on this bucket.\n\nCredentials rotate in place. The API never returns them. If a rotation loses its response, apply the new pair again before revoking the old pair. To roll back, restore the old pair in configuration and apply again after the new pair has been confirmed.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true, PlanModifiers: replace},
 			"id":         schema.StringAttribute{MarkdownDescription: "Bucket ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"endpoint": schema.StringAttribute{
-				MarkdownDescription: "HTTPS S3 API endpoint on a public host, without a path or query. The endpoint is stored as its canonical origin.",
+				MarkdownDescription: "Canonical HTTPS S3 origin on a lowercase public host, without credentials, a path, a trailing slash, a query, a fragment, or the default port `:443`.",
 				Required:            true, PlanModifiers: replace,
 				Validators: []validator.String{canonicalEndpointValidator{}},
 			},
@@ -143,7 +144,6 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 	}
 	path := projectPath(plan.ProjectID.ValueString(), "buckets", plan.ID.ValueString())
 	patch := map[string]any{}
-	patched := false
 	if !plan.Prefix.Equal(state.Prefix) {
 		patch["prefix"] = plan.Prefix.ValueString()
 	}
@@ -158,10 +158,13 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 			addBucketUpdateError(&resp.Diagnostics, "Updating bucket", err, !plan.Readable.ValueBool() && state.Readable.ValueBool())
 			return
 		}
-		setBucketState(&plan, &out)
-		patched = true
-		// Keep state accurate even if credential rotation below fails.
-		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+		// The PATCH does not rotate credentials. Preserve the last confirmed
+		// pair even if a subsequent PUT fails.
+		setBucketState(&state, &out)
+		resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 	}
 
 	if !plan.AccessKeyID.Equal(state.AccessKeyID) || !plan.SecretAccessKey.Equal(state.SecretAccessKey) {
@@ -170,19 +173,12 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 			"accessKeyId": plan.AccessKeyID.ValueString(), "secretAccessKey": plan.SecretAccessKey.ValueString(),
 		}, Safe: true, Out: &out})
 		if err != nil {
-			// The patch, if any, was already persisted above. Preserve the
-			// refreshed state while reporting the credential failure.
-			if patched {
-				plan.AccessKeyID = state.AccessKeyID
-				plan.SecretAccessKey = state.SecretAccessKey
-				resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-			}
 			resp.Diagnostics.AddError("Rotating bucket credentials", err.Error())
 			return
 		}
 		setBucketState(&plan, &out)
+		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
 func (r *bucketResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -274,12 +270,14 @@ func canonicalBucketEndpoint(raw string) (string, error) {
 	if net.ParseIP(host) != nil || !strings.Contains(host, ".") || host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".lan") || strings.HasSuffix(host, ".home.arpa") {
 		return "", fmt.Errorf("must use a public host name")
 	}
-	port := u.Port()
-	if port == "443" {
-		port = ""
-	}
-	if port != "" {
-		return "https://" + host + ":" + port, nil
+	if port := u.Port(); port != "" {
+		number, err := strconv.ParseUint(port, 10, 16)
+		if err != nil {
+			return "", fmt.Errorf("must use a valid port")
+		}
+		if number != 443 {
+			return fmt.Sprintf("https://%s:%d", host, number), nil
+		}
 	}
 	return "https://" + host, nil
 }

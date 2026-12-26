@@ -115,17 +115,8 @@ type Recording struct {
 	ExpiresAt        *string `json:"expiresAt"`
 }
 
-type Usage struct {
-	Granularity string      `json:"granularity"`
-	From        string      `json:"from"`
-	To          string      `json:"to"`
-	Items       []UsageItem `json:"items"`
-	NextCursor  *string     `json:"nextCursor"`
-}
-
 type UsageItem struct {
 	Start              string  `json:"start"`
-	Project            *string `json:"project"`
 	Meter              string  `json:"meter"`
 	Tier               *string `json:"tier"`
 	Quantity           string  `json:"quantity"`

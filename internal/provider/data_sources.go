@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -108,10 +109,10 @@ func (d *usageDataSource) Configure(_ context.Context, req datasource.ConfigureR
 func (d *usageDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	rfc3339 := rfc3339Validator{}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Reads a project's usage rows from the `/v1` usage endpoint.",
+		MarkdownDescription: "Reads a project's usage by meter and tier. The API accepts up to 31 days for hourly rows, 366 days for daily rows, or 3660 days for monthly rows. It retains hourly rows for 35 days.",
 		Attributes: map[string]schema.Attribute{
 			"project_id":  schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true},
-			"granularity": schema.StringAttribute{MarkdownDescription: "Bucket width. The API defaults this to `day`.", Optional: true},
+			"granularity": schema.StringAttribute{MarkdownDescription: "Bucket width in `hour`, `day`, or `month`. The API defaults to `day`.", Optional: true, Validators: []validator.String{stringvalidator.OneOf("hour", "day", "month")}},
 			"from":        schema.StringAttribute{MarkdownDescription: "Inclusive RFC 3339 bound.", Optional: true, Validators: []validator.String{rfc3339}},
 			"to":          schema.StringAttribute{MarkdownDescription: "Exclusive RFC 3339 bound.", Optional: true, Validators: []validator.String{rfc3339}},
 			"meter":       schema.StringAttribute{MarkdownDescription: "Optional billed meter filter.", Optional: true},
@@ -158,38 +159,13 @@ func (d *usageDataSource) Read(ctx context.Context, req datasource.ReadRequest, 
 		}
 	}
 	query.Set("limit", "10000")
-	var usage client.Usage
-	if err := d.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(m.ProjectID.ValueString(), "usage"), Query: query, Out: &usage}); err != nil {
+	items, err := client.List[client.UsageItem](ctx, d.client, projectPath(m.ProjectID.ValueString(), "usage"), query)
+	if err != nil {
 		resp.Diagnostics.AddError("Reading usage", err.Error())
 		return
 	}
-	seen := map[string]struct{}{}
-	for usage.NextCursor != nil {
-		cursor := *usage.NextCursor
-		if cursor == "" {
-			resp.Diagnostics.AddError("Reading usage", "The API returned an empty usage cursor.")
-			return
-		}
-		if _, ok := seen[cursor]; ok {
-			resp.Diagnostics.AddError("Reading usage", "The API repeated a usage cursor.")
-			return
-		}
-		seen[cursor] = struct{}{}
-		nextQuery := url.Values{}
-		for key, values := range query {
-			nextQuery[key] = append([]string(nil), values...)
-		}
-		nextQuery.Set("cursor", cursor)
-		var next client.Usage
-		if err := d.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(m.ProjectID.ValueString(), "usage"), Query: nextQuery, Out: &next}); err != nil {
-			resp.Diagnostics.AddError("Reading usage", err.Error())
-			return
-		}
-		usage.Items = append(usage.Items, next.Items...)
-		usage.NextCursor = next.NextCursor
-	}
-	m.Items = make([]usageItem, len(usage.Items))
-	for i, u := range usage.Items {
+	m.Items = make([]usageItem, len(items))
+	for i, u := range items {
 		m.Items[i] = usageItem{Start: types.StringValue(u.Start), Meter: types.StringValue(u.Meter), Tier: optionalString(u.Tier), Quantity: types.StringValue(u.Quantity), CostMicros: types.Int64Value(u.CostMicros), EligibleQuantity: optionalString(u.EligibleQuantity), EligibleCostMicros: optionalInt64(u.EligibleCostMicros)}
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)

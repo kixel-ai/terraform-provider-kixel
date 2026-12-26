@@ -38,7 +38,7 @@ func (p *kixelProvider) Metadata(_ context.Context, _ provider.MetadataRequest, 
 
 func (p *kixelProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manage [MoQ Pro](https://moq.pro) CDN projects, public access, session limits, auth endpoints, signing keys, recording rules, sync targets, and webhooks through the `/v1` management API.",
+		MarkdownDescription: "Manage [MoQ Pro](https://moq.pro) CDN projects, public access, session limits, auth endpoints, signing keys, buckets, recording rules, sync targets, and webhooks through the `/v1` management API.",
 		Attributes: map[string]schema.Attribute{
 			"token": schema.StringAttribute{
 				MarkdownDescription: "Account API token (`moqpro_...`) from [account settings](https://moq.pro/settings/tokens). Managing resources needs a `write` token; creating projects needs one with access to all projects. Defaults to the `KIXEL_TOKEN` environment variable.",

@@ -173,10 +173,10 @@ resource "kixel_project" "test" {
 }
 
 resource "kixel_recording_rule" "test" {
-	project_id     = kixel_project.test.id
-	prefix         = "live"
-	enabled        = %t
-	retention_days = %d
+  project_id     = kixel_project.test.id
+  prefix         = "live"
+  enabled        = %t
+  retention_days = %d
 }
 
 data "kixel_recordings" "test" {
@@ -184,8 +184,8 @@ data "kixel_recordings" "test" {
 }
 
 data "kixel_usage" "test" {
-  project_id = kixel_project.test.id
-	granularity = "month"
+  project_id  = kixel_project.test.id
+  granularity = "month"
 }
 `, project, enabled, retention)
 	}

@@ -3,12 +3,15 @@
 page_title: "kixel_bucket Resource - kixel"
 subcategory: ""
 description: |-
-  Manage a customer's S3-compatible recording bucket. Credentials rotate in place. A bucket referenced by a kixel_recording_rule must be moved before replacement, or the rule must use lifecycle { create_before_destroy = true }.
+  Manage a customer's S3-compatible recording bucket. Changing endpoint, bucket, or region replaces the bucket. Move any recording rules to another bucket first or set lifecycle { create_before_destroy = true } on this bucket.
+  Credentials rotate in place. The API never returns them. If a rotation loses its response, apply the new pair again before revoking the old pair. To roll back, restore the old pair in configuration and apply again after the new pair has been confirmed.
 ---
 
 # kixel_bucket (Resource)
 
-Manage a customer's S3-compatible recording bucket. Credentials rotate in place. A bucket referenced by a `kixel_recording_rule` must be moved before replacement, or the rule must use `lifecycle { create_before_destroy = true }`.
+Manage a customer's S3-compatible recording bucket. Changing `endpoint`, `bucket`, or `region` replaces the bucket. Move any recording rules to another bucket first or set `lifecycle { create_before_destroy = true }` on this bucket.
+
+Credentials rotate in place. The API never returns them. If a rotation loses its response, apply the new pair again before revoking the old pair. To roll back, restore the old pair in configuration and apply again after the new pair has been confirmed.
 
 ## Example Usage
 
@@ -32,7 +35,7 @@ resource "kixel_bucket" "recordings" {
 
 - `access_key_id` (String, Sensitive) Visible-ASCII access key ID.
 - `bucket` (String) Bucket name.
-- `endpoint` (String) HTTPS S3 API endpoint on a public host, without a path or query. The endpoint is stored as its canonical origin.
+- `endpoint` (String) Canonical HTTPS S3 origin on a lowercase public host, without credentials, a path, a trailing slash, a query, a fragment, or the default port `:443`.
 - `project_id` (String) The project's immutable ID.
 - `secret_access_key` (String, Sensitive) Visible-ASCII secret access key.
 
