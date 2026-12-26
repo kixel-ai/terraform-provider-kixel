@@ -38,9 +38,14 @@ high-leverage schema cuts and dead-code deletion):
   repeating `project_id` on every row of a potentially 10,000-row list.)
 - ✅ Delete dead `client.Find`, collapse `each` directly into `client.List[T]`,
   and delete `Client.WithMaxPages`, the unused `maxPages` field, and
-  `objectAsOptions` rather than keeping dead pre-v2 pagination search code and
-  a value-receiver copy method (`copylocks` hazard once `Client` carries mutex
-  state).
+  `objectAsOptions` rather than carrying unused pre-v2 pagination search and
+  copy helpers.
+- ✅ Drop hardcoded client-side server-policy lists (`reservedProjectIDs` from
+  `projects-access-limits.md` and exhaustive `meter`/`tier` `OneOf` tables from
+  `buckets-recordings-usage.md`, if those PRs still carry them when they land)
+  during `validators.go` consolidation so `/v1` stays the single source of truth
+  without drifting when slugs, meters, or tiers change (deliberate reversal of
+  those two sync-quest clauses without editing the claimed files mid-flight).
 
 Implementation:
 
@@ -65,6 +70,9 @@ Implementation:
     default constant in `moq-dev/moq.pro` `rs/api/src/v1/access.rs` (preventing
     `inconsistent result after apply` when omitted and allowing clean reset
     when removed from HCL).
+  - **`kixel_session_limits.{token,remote}`:** Ensure both are purely
+    `Optional: true` (not `Computed`) so removing a limit from HCL resets it to
+    `null` (unlimited) instead of planning `Unknown` and skipping `PATCH`.
   - **`kixel_public_access.{publish,subscribe}`:** Ensure both sets are
     `Optional: true, Computed: true, Default: []` so omitting one set never
     triggers `null` vs `[]` inconsistency and removing the attribute from HCL
@@ -76,8 +84,10 @@ Implementation:
   code (`internal/client/`, `internal/provider/`):**
   - Consolidate only the helpers duplicated across the parallel
     `v2-contract-sync` PRs (`#31`/`#32`/`#33`): shared validators in
-    `internal/provider/validators.go`, one `normalizeOrigin`/withheld-URL
-    helper (`kixel_webhook`, `kixel_sync_target`, `kixel_auth_endpoint`,
+    `internal/provider/validators.go` (dropping any hardcoded server-policy
+    lists such as `reservedProjectIDs` or exhaustive `meter`/`tier` `OneOf`
+    tables if still present), one `normalizeOrigin`/withheld-URL helper
+    (`kixel_webhook`, `kixel_sync_target`, `kixel_auth_endpoint`,
     `kixel_bucket`), shared `importParts`/single-ID import in `common.go`, and
     one `resolveConfig` helper in `internal/provider/provider.go` (no CRUD
     framework or generic wrappers).

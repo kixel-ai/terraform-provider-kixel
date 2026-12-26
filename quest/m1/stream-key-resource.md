@@ -9,6 +9,17 @@ secret recovery and documented two-resource zero-downtime rotation.
 
 ## Plan
 
+Decided 2026-12-26 (W8-P7 prune):
+
+- ✅ Validate `expires_at` as canonical UTC RFC 3339 ending in `Z`
+  (`time.Parse(time.RFC3339Nano, s)` with `t.UTC().Format(time.RFC3339Nano) == s`,
+  matching `/v1`'s UTC response format for both whole-second and fractional
+  timestamps) instead of adding `terraform-plugin-framework-timetypes` or
+  custom `basetypes.StringType` boilerplate (rejected: extra external
+  dependency or custom type ceremony). Examples must use a fixed UTC literal or
+  stable `time_rotating`/`time_offset` output (never `timestamp()`, which plans
+  unknown and replaces the stream key on every apply).
+
 Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/stream_keys.rs` and
 `rs/api/src/v1/stream_keys.rs`:
 
@@ -30,12 +41,13 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/stream_keys.rs` and
     - `label` (`Optional`, `Computed`, `Default: ""`, `RequiresReplace`,
       trimmed-string validator max 100 chars so server-side `trim()` never
       causes inconsistent-apply diffs).
-    - `expires_at` (`Optional`, `RequiresReplace`, RFC 3339 validator with
-      instant-based semantic equality — e.g. `timetypes.RFC3339Type` — so
-      non-UTC offsets like `+02:00` keep the configured string in state even
-      though `/v1` returns UTC `Z`, preventing inconsistent-apply errors and
-      spurious credential replacement; API rejects timestamps at or before
-      `now` with `400`).
+    - `expires_at` (`Optional`, `RequiresReplace`, canonical UTC RFC 3339
+      validator — `time.Parse(time.RFC3339Nano, s)` with
+      `t.UTC().Format(time.RFC3339Nano) == s` — so configured values match
+      `/v1`'s UTC response byte-for-byte for both whole-second and canonical
+      fractional timestamps without inconsistent-apply diffs or an external
+      `timetypes` dependency; API rejects timestamps at or before `now` with
+      `400`).
     - `signing_key_id` (`Computed`, `UseStateForUnknown` — always `null` for
       API-token-created keys; populated if importing a media-token-created key).
     - `created_at` (`Computed`, `UseStateForUnknown`).
@@ -72,15 +84,13 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/stream_keys.rs` and
     `/reveal` is NOT called on ordinary refresh), import (asserting `/reveal`
     IS called once to hydrate `secret`/`passphrase`), `404` removal on
     expiration/deletion, `RequiresReplace` on `path`/`label`/`expires_at`,
-    non-UTC RFC 3339 `expires_at` semantic equality against a UTC API response,
-    canonical `path` and trimmed `label` validation, and `409 limit_reached`.
+    UTC RFC 3339 `expires_at` validation, canonical `path` and trimmed `label`
+    validation, and `409 limit_reached`.
   - Add `TestAccStreamKey` to `internal/provider/resources_test.go`.
   - Add `examples/resources/kixel_stream_key/{resource.tf,import.sh}` showing
     RTMPS (`rtmps://cdn.kixel.ai:1935/live/${kixel_stream_key.encoder.secret}`)
     and SRT (`srt://cdn.kixel.ai:877?streamid=${kixel_stream_key.encoder.id}&passphrase=${kixel_stream_key.encoder.passphrase}`)
-    composition plus two-resource overlap rotation, update the ingest and
-    rotation Registry guides in `templates/guides/` if present, and run `just
-    docs`.
+    composition plus two-resource overlap rotation, and run `just docs`.
 
 Verification: `just ci` passes with offline mock tests and example schema
 checks covering `kixel_stream_key`.
@@ -91,4 +101,4 @@ checks covering `kixel_stream_key`.
 
 ## Related
 
-- [Ship cold-start LLM docs, generated llms.txt, and validated examples](/quest/m1/llm-docs-and-examples.md) - includes `kixel_stream_key` in `llms.txt` and validated Registry guides
+- [Ship cold-start LLM docs, generated llms.txt, and validated examples](/quest/m1/llm-docs-and-examples.md) - includes `kixel_stream_key` in `llms.txt` and validated examples
