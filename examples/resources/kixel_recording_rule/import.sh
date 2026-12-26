@@ -1,3 +1,2 @@
-# Import by project ID and rule ID. Bucket credentials are write-only: the
-# next apply records them from configuration without replacing the rule.
+# Import by project ID and rule ID.
 terraform import kixel_recording_rule.live p123example/r123example

@@ -3,39 +3,39 @@
 page_title: "kixel_recording_rule Resource - kixel"
 subcategory: ""
 description: |-
-  Records broadcasts whose paths match its patterns, into managed storage or your own S3-compatible bucket.
-  ~> Destroying or replacing a rule deletes its recordings. Changing patterns, label, or the bucket's endpoint, credentials, or destination replaces the rule.
+  Record broadcasts matching a path prefix into managed archive storage or a first-class kixel_bucket. A force destroy disables the rule and removes its recordings before deleting it.
 ---
 
 # kixel_recording_rule (Resource)
 
-Records broadcasts whose paths match its patterns, into managed storage or your own S3-compatible bucket.
-
-~> Destroying or replacing a rule deletes its recordings. Changing `patterns`, `label`, or the bucket's endpoint, credentials, or destination replaces the rule.
+Record broadcasts matching a path prefix into managed archive storage or a first-class `kixel_bucket`. A force destroy disables the rule and removes its recordings before deleting it.
 
 ## Example Usage
 
 ```terraform
-# Managed storage, kept for 30 days.
+# Managed archive storage, kept for 30 days.
 resource "kixel_recording_rule" "live" {
   project_id     = kixel_project.example.id
-  patterns       = ["live/*.hang"]
+  prefix         = "live"
   retention_days = 30
 }
 
-# Your own S3-compatible bucket, which owns retention.
-resource "kixel_recording_rule" "archive" {
-  project_id = kixel_project.example.id
-  patterns   = ["archive/**/*.hang"]
+# HLS recordings in a first-class customer bucket.
+resource "kixel_bucket" "recordings" {
+  project_id        = kixel_project.example.id
+  endpoint          = "https://s3.us-east-1.amazonaws.com"
+  region            = "us-east-1"
+  bucket            = "example-recordings"
+  access_key_id     = var.recording_access_key_id
+  secret_access_key = var.recording_secret_access_key
+  readable          = true
+}
 
-  bucket = {
-    endpoint          = "https://s3.us-east-1.amazonaws.com"
-    region            = "us-east-1"
-    bucket            = "example-recordings"
-    access_key_id     = var.recording_access_key_id
-    secret_access_key = var.recording_secret_access_key
-    delivery          = true
-  }
+resource "kixel_recording_rule" "hls" {
+  project_id = kixel_project.example.id
+  prefix     = "events"
+  format     = "hls"
+  bucket_id  = kixel_bucket.recordings.id
 }
 ```
 
@@ -44,38 +44,33 @@ resource "kixel_recording_rule" "archive" {
 
 ### Required
 
-- `patterns` (Set of String) Broadcast path patterns relative to the project, 1 to 32. Each must match only Hang broadcasts, whose paths end in `.hang`, such as `live/*.hang` or `live/**/*.hang`.
 - `project_id` (String) The project's immutable ID.
 
 ### Optional
 
-- `bucket` (Attributes) Record into your own S3-compatible bucket instead of managed storage. Adding or removing it replaces the rule. (see [below for nested schema](#nestedatt--bucket))
-- `label` (String) Display label, at most 80 characters.
-- `retention_days` (Number) Managed storage retention in days: 1, 7, 30, 90, 180, or 365. More than 7 needs a payment method. Your own bucket's lifecycle rules govern its retention.
-- `vod_enabled` (Boolean) Whether matching broadcasts are recorded. Re-enabling resumes a rule stopped by a bucket refusal.
+- `bucket_id` (String) A `kixel_bucket` ID for HLS recordings, or null for managed archive storage.
+- `enabled` (Boolean) Whether the rule records new broadcasts.
+- `force_destroy` (Boolean) Disable the rule and delete all recordings before deleting it. Defaults to false, which refuses while recordings remain.
+- `format` (String) `archive` for managed storage, or `hls` with a customer bucket.
+- `prefix` (String) Broadcast path prefix relative to the project. Empty matches every path. The API fixes this at creation.
+- `retention_days` (Number) Managed archive retention is 1, 7, 30, 90, 180, or 365 days. HLS accepts 1 to 3650 days or null to keep recordings until deleted.
+- `transcribe` (Boolean) Batch-transcribe completed recordings.
 
 ### Read-Only
 
-- `bucket_id` (String) The customer bucket's ID, or null for managed storage.
 - `created_at` (String) Creation time, RFC 3339.
 - `id` (String) Rule ID.
-- `upload_refusal` (String) Why the bucket refused an upload, which stopped recording until the rule is re-enabled; null while recording.
+- `refusal` (Attributes) The first refusal that stopped a recording, or null. (see [below for nested schema](#nestedatt--refusal))
+- `updated_at` (String) Last update time, RFC 3339.
 
-<a id="nestedatt--bucket"></a>
-### Nested Schema for `bucket`
+<a id="nestedatt--refusal"></a>
+### Nested Schema for `refusal`
 
-Required:
+Read-Only:
 
-- `access_key_id` (String, Sensitive) Access key ID with write access, and read access for `delivery`. Write-only: the API never returns it.
-- `bucket` (String) Bucket name.
-- `endpoint` (String) S3-compatible endpoint, an https URL on a public host.
-- `region` (String) Region used for signing.
-- `secret_access_key` (String, Sensitive) Secret access key. Write-only: the API encrypts it at rest and never returns it.
-
-Optional:
-
-- `delivery` (Boolean) Serve playback from the bucket, which needs read access too.
-- `destination` (String) Object prefix inside the bucket. Defaults to the bucket root.
+- `by` (String) `source` or `bucket`.
+- `reason` (String) Why recording was refused.
+- `since` (String) When the refusal began, RFC 3339.
 
 ## Import
 
@@ -84,7 +79,6 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Import by project ID and rule ID. Bucket credentials are write-only: the
-# next apply records them from configuration without replacing the rule.
+# Import by project ID and rule ID.
 terraform import kixel_recording_rule.live p123example/r123example
 ```

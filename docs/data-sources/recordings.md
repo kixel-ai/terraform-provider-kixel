@@ -3,22 +3,23 @@
 page_title: "kixel_recordings Data Source - kixel"
 subcategory: ""
 description: |-
-  Lists a project's recordings, excluding those being deleted.
+  Lists a project's recordings, optionally filtered by recording rule.
 ---
 
 # kixel_recordings (Data Source)
 
-Lists a project's recordings, excluding those being deleted.
+Lists a project's recordings, optionally filtered by recording rule.
 
 ## Example Usage
 
 ```terraform
 data "kixel_recordings" "example" {
   project_id = kixel_project.example.id
+  # rule_id = kixel_recording_rule.live.id
 }
 
-output "playlists" {
-  value = [for r in data.kixel_recordings.example.recordings : r.playlist_url if r.status == "ENDED"]
+output "recording_paths" {
+  value = [for r in data.kixel_recordings.example.recordings : r.path]
 }
 ```
 
@@ -29,20 +30,29 @@ output "playlists" {
 
 - `project_id` (String) The project's immutable ID.
 
+### Optional
+
+- `rule_id` (String) Only recordings made by this rule.
+
 ### Read-Only
 
-- `recordings` (Attributes List) The project's recordings, in the API's order. (see [below for nested schema](#nestedatt--recordings))
+- `recordings` (Attributes List) The project's recordings, newest first. (see [below for nested schema](#nestedatt--recordings))
 
 <a id="nestedatt--recordings"></a>
 ### Nested Schema for `recordings`
 
 Read-Only:
 
-- `broadcast_path` (String) Broadcast path relative to the project.
-- `bytes` (Number) Recorded media bytes.
-- `duration_ms` (Number) Recorded media duration in milliseconds.
-- `ended_at` (String) End time, RFC 3339, or null while live.
+- `bucket_id` (String) Bucket ID, or null.
+- `duration_ms` (Number) Duration in milliseconds, or null while unknown.
+- `ended_at` (String) End time, RFC 3339, or null.
+- `expires_at` (String) Expiry time, RFC 3339, or null.
+- `format` (String) `archive` or `hls`.
 - `id` (String) Recording ID.
-- `playlist_url` (String) Playback playlist URL, or null until media is ready.
+- `object_prefix` (String) BYOB object prefix, or null.
+- `path` (String) Broadcast path.
+- `rule_id` (String) Rule ID, or null.
 - `started_at` (String) Start time, RFC 3339.
-- `status` (String) `LIVE` while ingesting, then `ENDED`.
+- `status` (String) `live` or `ended`.
+- `storage_bytes` (Number) Bytes held in storage.
+- `transcript_status` (String) `pending`, `ready`, or `failed`, or null.

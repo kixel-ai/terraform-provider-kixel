@@ -127,6 +127,7 @@ func (p *kixelProvider) Resources(_ context.Context) []func() resource.Resource 
 		newProjectResource,
 		newSigningKeyResource,
 		newRecordingRuleResource,
+		newBucketResource,
 		newSyncTargetResource,
 		newWebhookResource,
 	}

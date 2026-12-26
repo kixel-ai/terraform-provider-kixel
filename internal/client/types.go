@@ -68,25 +68,34 @@ type PrivateKey struct {
 }
 
 type Bucket struct {
-	Endpoint    string `json:"endpoint"`
-	Region      string `json:"region"`
-	Bucket      string `json:"bucket"`
-	Destination string `json:"destination"`
-	Delivery    bool   `json:"delivery"`
+	ID                   string `json:"id"`
+	Endpoint             string `json:"endpoint"`
+	Bucket               string `json:"bucket"`
+	Region               string `json:"region"`
+	Prefix               string `json:"prefix"`
+	Readable             bool   `json:"readable"`
+	CredentialsUpdatedAt string `json:"credentialsUpdatedAt"`
+	CreatedAt            string `json:"createdAt"`
+	UpdatedAt            string `json:"updatedAt"`
 }
 
 type RecordingRule struct {
-	ID            string   `json:"id"`
-	Label         *string  `json:"label"`
-	Patterns      []string `json:"patterns"`
-	VodEnabled    bool     `json:"vodEnabled"`
-	RetentionDays int64    `json:"retentionDays"`
-	BucketID      *string  `json:"bucketId"`
-	Bucket        *Bucket  `json:"bucket"`
-	Deleting      bool     `json:"deleting"`
-	UploadRefusal *string  `json:"uploadRefusal"`
-	CreatedAt     string   `json:"createdAt"`
-	UpdatedAt     string   `json:"updatedAt"`
+	ID            string            `json:"id"`
+	Prefix        string            `json:"prefix"`
+	Format        string            `json:"format"`
+	BucketID      *string           `json:"bucketId"`
+	RetentionDays *int64            `json:"retentionDays"`
+	Transcribe    bool              `json:"transcribe"`
+	Enabled       bool              `json:"enabled"`
+	Refusal       *RecordingRefusal `json:"refusal"`
+	CreatedAt     string            `json:"createdAt"`
+	UpdatedAt     string            `json:"updatedAt"`
+}
+
+type RecordingRefusal struct {
+	Reason string `json:"reason"`
+	By     string `json:"by"`
+	Since  string `json:"since"`
 }
 
 type SyncTarget struct {
@@ -112,31 +121,42 @@ type Webhook struct {
 }
 
 type Recording struct {
-	ID            string  `json:"id"`
-	BroadcastPath string  `json:"broadcastPath"`
-	Status        string  `json:"status"`
-	StartedAt     string  `json:"startedAt"`
-	EndedAt       *string `json:"endedAt"`
-	PlaylistURL   *string `json:"playlistUrl"`
-	Bytes         float64 `json:"bytes"`
-	DurationMs    float64 `json:"durationMs"`
-	Deleting      bool    `json:"deleting"`
+	ID               string  `json:"id"`
+	Path             string  `json:"path"`
+	Format           string  `json:"format"`
+	Status           string  `json:"status"`
+	TranscriptStatus *string `json:"transcriptStatus"`
+	RuleID           *string `json:"ruleId"`
+	BucketID         *string `json:"bucketId"`
+	ObjectPrefix     *string `json:"objectPrefix"`
+	DurationMs       *int64  `json:"durationMs"`
+	StorageBytes     int64   `json:"storageBytes"`
+	StartedAt        string  `json:"startedAt"`
+	EndedAt          *string `json:"endedAt"`
+	ExpiresAt        *string `json:"expiresAt"`
 }
 
-// Usage holds the billable quantities of one period. Optional quantities are
-// zero when absent, as the API documents for older history.
 type Usage struct {
-	PeriodStart          string  `json:"periodStart"`
-	PeriodEnd            string  `json:"periodEnd"`
-	EgressExternalBytes  float64 `json:"egressExternalBytes"`
-	IngressBytes         float64 `json:"ingressBytes"`
-	StoredGbSeconds      float64 `json:"storedGbSeconds"`
-	VodRecordingBytes    float64 `json:"vodRecordingBytes"`
-	VodEgressBytes       float64 `json:"vodEgressBytes"`
-	Transcode480Seconds  float64 `json:"transcode480Seconds"`
-	Transcode720Seconds  float64 `json:"transcode720Seconds"`
-	Transcode1080Seconds float64 `json:"transcode1080Seconds"`
-	AgentSeconds         float64 `json:"agentSeconds"`
-	CostMicros           float64 `json:"costMicros"`
-	Partial              bool    `json:"partial"`
+	Granularity string      `json:"granularity"`
+	From        string      `json:"from"`
+	To          string      `json:"to"`
+	Items       []UsageItem `json:"items"`
+	NextCursor  *string     `json:"nextCursor"`
+}
+
+type UsageItem struct {
+	Start              string  `json:"start"`
+	Project            *string `json:"project"`
+	Meter              string  `json:"meter"`
+	Tier               *string `json:"tier"`
+	Quantity           string  `json:"quantity"`
+	CostMicros         int64   `json:"costMicros"`
+	EligibleQuantity   *string `json:"eligibleQuantity"`
+	EligibleCostMicros *int64  `json:"eligibleCostMicros"`
+}
+
+type DeletingRecordings struct {
+	Status  string `json:"status"`
+	Pending int64  `json:"pending"`
+	More    bool   `json:"more"`
 }
