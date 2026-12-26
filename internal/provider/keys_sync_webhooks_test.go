@@ -191,7 +191,11 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 		}
 		switch r.Method + " " + r.URL.Path {
 		case http.MethodPost + " /v1/projects/p1/keys":
-			state.key.Label = body["label"].(string)
+			if v, ok := body["label"].(string); ok {
+				state.key.Label = v
+			} else {
+				t.Errorf("key create label has type %T", body["label"])
+			}
 			writeJSON(state.key, http.StatusCreated)
 		case http.MethodGet + " /v1/projects/p1/keys/k1":
 			writeJSON(state.key, http.StatusOK)
@@ -207,7 +211,16 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 		case http.MethodDelete + " /v1/projects/p1/keys/k1":
 			w.WriteHeader(http.StatusNoContent)
 		case http.MethodPost + " /v1/projects/p1/sync/targets":
-			state.target.Label, state.target.Prefix = body["label"].(string), body["prefix"].(string)
+			if v, ok := body["label"].(string); ok {
+				state.target.Label = v
+			} else {
+				t.Errorf("target create label has type %T", body["label"])
+			}
+			if v, ok := body["prefix"].(string); ok {
+				state.target.Prefix = v
+			} else {
+				t.Errorf("target create prefix has type %T", body["prefix"])
+			}
 			writeJSON(state.target, http.StatusCreated)
 		case http.MethodGet + " /v1/projects/p1/sync/targets/t1":
 			writeJSON(state.target, http.StatusOK)
@@ -232,7 +245,11 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 			if v, ok := body["events"].([]any); ok {
 				state.hook.Events = make([]string, len(v))
 				for i := range v {
-					state.hook.Events[i] = v[i].(string)
+					if event, ok := v[i].(string); ok {
+						state.hook.Events[i] = event
+					} else {
+						t.Errorf("webhook event has type %T", v[i])
+					}
 				}
 			}
 			writeJSON(state.hook, http.StatusOK)
