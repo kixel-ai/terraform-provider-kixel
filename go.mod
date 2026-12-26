@@ -1,4 +1,4 @@
-module github.com/moq-dev/terraform-provider-moq
+module github.com/kixel-ai/terraform-provider-kixel
 
 go 1.26.9
 

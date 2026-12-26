@@ -26,13 +26,13 @@ _committed:
 docs:
 	cd tools && go generate ./...
 
-# Acceptance tests: create and destroy real projects on MOQ_ENDPOINT.
+# Acceptance tests: create and destroy real projects on KIXEL_ENDPOINT.
 acc *args:
 	TF_ACC=1 go test -v -timeout 15m ./internal/provider/ {{ args }}
 
 # Delete tfacc-* projects a failed acceptance run left behind.
 sweep:
-	go test -v ./internal/provider/ -sweep=all -sweep-run=moq_project
+	go test -v ./internal/provider/ -sweep=all -sweep-run=kixel_project
 
 # Install the provider into GOBIN for dev_overrides.
 install:
