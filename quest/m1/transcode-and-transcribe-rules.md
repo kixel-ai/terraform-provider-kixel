@@ -6,7 +6,7 @@ Expose Kixel's live compute pipeline rules in Terraform and OpenTofu —
 `kixel_transcode_rule` (`/v1/projects/{pid}/transcode/rules`) and
 `kixel_transcribe_rule` (`/v1/projects/{pid}/transcribe/rules`) — including
 `PATCH /transcode/rules/{id}`'s mandatory `original` reviewed-state snapshot,
-strict client-side validation, and clear diagnostics for closed pipelines
+basic client-side validation, and clear diagnostics for closed pipelines
 (`501`) and missing payment methods (`409`).
 
 ## Plan

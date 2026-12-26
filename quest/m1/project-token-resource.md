@@ -17,11 +17,14 @@ Decided 2026-12-26 (maintainer, `/quest-review` and W8-P7 prune):
   project tokens hang directly off `kixel_project.x.id` with project-relative
   grants, solving the primary backend-credential handoff without needing org-ID
   discovery.
-- ✅ Validate `expires_at` as UTC RFC 3339 ending in `Z` (matching `/v1`'s UTC
-  response format and Terraform's `timeadd(timestamp(), ...)`) instead of adding
-  `terraform-plugin-framework-timetypes` or custom `basetypes.StringType`
-  boilerplate (rejected: extra external dependency or custom type ceremony for
-  non-UTC offsets).
+- ✅ Validate `expires_at` as canonical UTC RFC 3339 ending in `Z`
+  (`time.Parse(time.RFC3339Nano, s)` with `t.UTC().Format(time.RFC3339Nano) == s`,
+  matching `/v1`'s UTC response format for both whole-second and fractional
+  timestamps) instead of adding `terraform-plugin-framework-timetypes` or
+  custom `basetypes.StringType` boilerplate (rejected: extra external
+  dependency or custom type ceremony for non-UTC offsets). Examples must use a
+  fixed UTC literal or stable `time_rotating`/`time_offset` output (never
+  `timestamp()`, which plans unknown and replaces the token on every apply).
 - ✅ Keep client-side `ValidateConfig` on `read`/`write` to basic sanity checks
   (at least one grant, max 64 patterns, non-empty without leading/trailing `/`)
   and let `/v1` enforce detailed segment syntax (rejected: duplicating
@@ -49,10 +52,11 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/tokens.rs`,
     - `write` (`Optional`, `Computed`, `Default: []`, `Set of String`,
       `RequiresReplace` — project-relative path patterns such as
       `keys/*/token`, `webhooks`, or `*`).
-    - `expires_at` (`Optional`, `RequiresReplace`, canonical whole-second UTC
-      RFC 3339 validator — `time.Parse(time.RFC3339, s)` with
-      `t.UTC().Format(time.RFC3339) == s` — so configured values match `/v1`'s
-      UTC response byte-for-byte without inconsistent-apply diffs or an external
+    - `expires_at` (`Optional`, `RequiresReplace`, canonical UTC RFC 3339
+      validator — `time.Parse(time.RFC3339Nano, s)` with
+      `t.UTC().Format(time.RFC3339Nano) == s` — so configured values match
+      `/v1`'s UTC response byte-for-byte for both whole-second and canonical
+      fractional timestamps without inconsistent-apply diffs or an external
       `timetypes` dependency; must not be in the past or later than the calling
       API token's own expiry).
     - `secret` (`Computed`, `Sensitive`, `UseStateForUnknown` — `kixel_...`

@@ -40,6 +40,12 @@ high-leverage schema cuts and dead-code deletion):
   and delete `Client.WithMaxPages`, the unused `maxPages` field, and
   `objectAsOptions` rather than carrying unused pre-v2 pagination search and
   copy helpers.
+- ✅ Drop hardcoded client-side server-policy lists (`reservedProjectIDs` from
+  `projects-access-limits.md` and exhaustive `meter`/`tier` `OneOf` tables from
+  `buckets-recordings-usage.md`, if those PRs still carry them when they land)
+  during `validators.go` consolidation so `/v1` stays the single source of truth
+  without drifting when slugs, meters, or tiers change (deliberate reversal of
+  those two sync-quest clauses without editing the claimed files mid-flight).
 
 Implementation:
 

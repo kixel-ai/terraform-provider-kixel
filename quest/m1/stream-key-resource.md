@@ -11,10 +11,14 @@ secret recovery and documented two-resource zero-downtime rotation.
 
 Decided 2026-12-26 (W8-P7 prune):
 
-- ✅ Validate `expires_at` as UTC RFC 3339 ending in `Z` (matching `/v1`'s UTC
-  response format and Terraform's `timeadd(timestamp(), ...)`) instead of adding
-  `terraform-plugin-framework-timetypes` or custom `basetypes.StringType`
-  boilerplate (rejected: extra external dependency or custom type ceremony).
+- ✅ Validate `expires_at` as canonical UTC RFC 3339 ending in `Z`
+  (`time.Parse(time.RFC3339Nano, s)` with `t.UTC().Format(time.RFC3339Nano) == s`,
+  matching `/v1`'s UTC response format for both whole-second and fractional
+  timestamps) instead of adding `terraform-plugin-framework-timetypes` or
+  custom `basetypes.StringType` boilerplate (rejected: extra external
+  dependency or custom type ceremony). Examples must use a fixed UTC literal or
+  stable `time_rotating`/`time_offset` output (never `timestamp()`, which plans
+  unknown and replaces the stream key on every apply).
 
 Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/stream_keys.rs` and
 `rs/api/src/v1/stream_keys.rs`:
@@ -37,10 +41,11 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/stream_keys.rs` and
     - `label` (`Optional`, `Computed`, `Default: ""`, `RequiresReplace`,
       trimmed-string validator max 100 chars so server-side `trim()` never
       causes inconsistent-apply diffs).
-    - `expires_at` (`Optional`, `RequiresReplace`, canonical whole-second UTC
-      RFC 3339 validator — `time.Parse(time.RFC3339, s)` with
-      `t.UTC().Format(time.RFC3339) == s` — so configured values match `/v1`'s
-      UTC response byte-for-byte without inconsistent-apply diffs or an external
+    - `expires_at` (`Optional`, `RequiresReplace`, canonical UTC RFC 3339
+      validator — `time.Parse(time.RFC3339Nano, s)` with
+      `t.UTC().Format(time.RFC3339Nano) == s` — so configured values match
+      `/v1`'s UTC response byte-for-byte for both whole-second and canonical
+      fractional timestamps without inconsistent-apply diffs or an external
       `timetypes` dependency; API rejects timestamps at or before `now` with
       `400`).
     - `signing_key_id` (`Computed`, `UseStateForUnknown` — always `null` for

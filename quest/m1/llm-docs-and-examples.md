@@ -40,14 +40,22 @@ Implementation:
   - Add concise sections in `templates/index.md.tmpl` covering Organization vs
     Project token permissions (including `Owner` role on `kixel_project`
     destroy and `write:recording` + `write:recordings` for `force_destroy`)
-    and zero-downtime key/credential rotation.
+    and zero-downtime rotation (signing keys via two overlapping
+    `kixel_signing_key` resources — add the new key, move signers, wait for
+    outstanding tokens to expire, then remove the old key in a second apply,
+    never single-resource `create_before_destroy` — and bucket credentials via
+    in-place `PUT`).
   - Document `just install` before `dev_overrides` and the local plugin-dir
     build flow in `README.md`.
 - **Example schema validation test (`internal/provider/examples_test.go`):**
-  - Parse every `examples/**/*.tf` file with `hcl/v2` and verify every
-    `resource` and `data` block targets a registered provider type and uses
-    only valid attribute names from the provider's live `Schema` (zero fake
-    stubs or `terraform` subprocesses) so drifted examples fail `just check`.
+  - Parse every `examples/**/*.tf` file with `hcl/v2` and verify against the
+    provider's live `Schema` (zero fake stubs or `terraform` subprocesses) that
+    every `resource` and `data` block targets a registered provider type,
+    sets every `Required` attribute, uses no unknown or `Computed`-only
+    (non-`Optional`) attributes, and that direct `kixel_<type>.<name>.<attr>`
+    and `data.kixel_<type>.<name>.<attr>` expression traversals reference real
+    schema attributes (`for`-loop item variables are out of scope) so drifted
+    examples fail `just check`.
 - **Generated `llms.txt` (`tools/` + `justfile` + `.github/workflows/test.yml`):**
   - Add a small generator invoked by `just docs` that inspects the provider's
     live schemas and emits root `llms.txt`: provider config/env vars, all

@@ -73,11 +73,12 @@ and `rs/api/src/v1/access.rs` (`rotate_endpoint`):
       of double-rotating and invalidating it.
     - Store `plan.SecretRotationVersion`, `plan.SecretRotationOverlapSeconds`,
       `RotatedSecret.Secret`, and `RotatedSecret.PreviousSecretExpiresAt` in
-      state (if `plan.SecretRotationVersion` is unchanged or removed / set to
-      null and no API call ran, store the planned rotation attributes without
-      calling `/rotate` and preserve all computed fields from `state` —
-      `origin`, `secret`, and `previous_secret_expires_at` — so no field is
-      left `Unknown`).
+      state. Whenever `/rotate` is not called (whether `secret_rotation_version`
+      is unchanged or removed / set to null, with or without an earlier
+      `PATCH`/`PUT`), store the planned rotation attributes and preserve
+      `state.Secret` and `state.PreviousSecretExpiresAt`, taking `origin` from
+      the `PATCH`/`PUT` response if one ran or from `state.Origin` otherwise so
+      no field is left `Unknown` or stale.
   - Document in `kixel_auth_endpoint` that the resource is a per-project
     singleton — never use `create_before_destroy` replacement on it; bump
     `secret_rotation_version` to rotate with dual-signed Standard Webhooks
@@ -88,8 +89,9 @@ and `rs/api/src/v1/access.rs` (`rotate_endpoint`):
     `kixel_auth_endpoint` covering: ordinary updates preserving `secret` with
     zero `/rotate` calls, `Unknown` `secret_rotation_version` (e.g.
     `time_rotating`) marking `secret` and `previous_secret_expires_at` unknown,
-    removing `secret_rotation_version` from config without calling `/rotate` or
-    erroring on unknown computed fields, bumping `secret_rotation_version`
+    removing `secret_rotation_version` from config (both alone and alongside a
+    non-rotation `events`/`url` update) without calling `/rotate` or erroring
+    on unknown or inconsistent attributes, bumping `secret_rotation_version`
     calling `POST .../rotate` with `Idempotency-Key` and `overlapSeconds` and
     updating `secret` + `previous_secret_expires_at` in place, mid-body retry
     replaying the rotated secret, `overlapSeconds = 0` returning
@@ -100,7 +102,10 @@ and `rs/api/src/v1/access.rs` (`rotate_endpoint`):
     `secret_rotation_version`) failing `validate`, and omitting
     `secret_rotation_overlap_seconds` leaving `overlapSeconds` off the wire so
     `/v1` applies its default.
-  - Update `examples/` and regenerate `docs/` via `just docs`.
+  - Update `kixel_webhook.secret`'s description and the rotation section in
+    `templates/index.md.tmpl` (if present) so docs steer users to in-place
+    rotation rather than endpoint replacement, update `examples/`, and
+    regenerate `docs/` via `just docs`.
 
 Verification: `just ci` passes with offline mock tests covering zero-downtime
 rotation on both resources.
