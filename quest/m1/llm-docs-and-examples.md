@@ -76,5 +76,4 @@ file, and `docs/` + `llms.txt` regenerate with zero diff.
 
 - [Add kixel_stream_key resource for RTMPS and SRT ingest](/quest/m1/stream-key-resource.md) - included in `llms.txt` and validated examples when landed
 - [Add kixel_project_token resource for least-privilege app backends](/quest/m1/project-token-resource.md) - included in `llms.txt` and validated examples when landed
-- [Add zero-downtime secret rotation for webhooks and auth endpoints](/quest/m1/zero-downtime-secret-rotation.md) - included in `llms.txt` and validated examples when landed
 - [Add kixel_transcode_rule and kixel_transcribe_rule resources](/quest/m1/transcode-and-transcribe-rules.md) - included in `llms.txt` and validated examples when landed

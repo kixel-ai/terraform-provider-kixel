@@ -17,6 +17,10 @@ resource "kixel_webhook" "recordings" {
   project_id = kixel_project.example.id
   url        = "https://hooks.example.com/kixel"
   events     = ["recording.ready", "recording.failed"]
+
+  # Change the version to rotate in place with one hour of dual signing.
+  secret_rotation_version         = "v1"
+  secret_rotation_overlap_seconds = 3600
 }
 
 output "webhook_secret" {
@@ -37,13 +41,15 @@ output "webhook_secret" {
 ### Optional
 
 - `enabled` (Boolean) Whether the endpoint receives deliveries. Repeated failures disable it, and the next apply re-enables it while this remains `true`.
+- `secret_rotation_overlap_seconds` (Number) How long to sign with both secrets on the next rotation (0 to 604800 seconds). Requires `secret_rotation_version`. Omit for the API default of 86400 seconds, or set to 0 for immediate cutover after a leak. Changing only the overlap does not rotate the secret.
+- `secret_rotation_version` (String) On creation this sets the initial version. On an existing endpoint, set or change this value to rotate the signing secret in place. Removing it does not rotate the secret.
 
 ### Read-Only
 
 - `id` (String) Webhook endpoint ID.
 - `origin` (String) The URL origin returned by the API.
-- `previous_secret_expires_at` (String) When a rotated previous secret stops signing.
-- `secret` (String, Sensitive) The signing secret, returned only at creation.
+- `previous_secret_expires_at` (String) When the previous secret stops signing, or null if there is no overlap.
+- `secret` (String, Sensitive) The signing secret returned on creation or in-place rotation. After import it remains null until you set `secret_rotation_version` to rotate it.
 
 ## Import
 
@@ -52,7 +58,7 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Import by project ID and webhook ID. The signing secret is returned only at
-# creation, so an imported webhook's secret stays null.
+# Import by project ID and webhook ID. The secret stays null until rotation.
+# Set secret_rotation_version after import to issue a new signing secret.
 terraform import kixel_webhook.recordings p123example/0193example
 ```

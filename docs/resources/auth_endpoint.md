@@ -3,12 +3,12 @@
 page_title: "kixel_auth_endpoint Resource - kixel"
 subcategory: ""
 description: |-
-  The per-project HTTPS endpoint that authorizes tokenless sessions. This is a singleton. Never use create_before_destroy for it.
+  The HTTPS endpoint that authorizes tokenless sessions. This is a per-project singleton. Never use create_before_destroy because replacement can delete the live endpoint. Change secret_rotation_version to rotate in place with dual Standard Webhooks signatures, or set secret_rotation_overlap_seconds = 0 when rotating after a leak.
 ---
 
 # kixel_auth_endpoint (Resource)
 
-The per-project HTTPS endpoint that authorizes tokenless sessions. This is a singleton. Never use `create_before_destroy` for it.
+The HTTPS endpoint that authorizes tokenless sessions. This is a per-project singleton. Never use `create_before_destroy` because replacement can delete the live endpoint. Change `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures, or set `secret_rotation_overlap_seconds = 0` when rotating after a leak.
 
 ## Example Usage
 
@@ -17,6 +17,14 @@ resource "kixel_auth_endpoint" "example" {
   project_id = "p123example"
   url        = "https://auth.example.com/kixel"
   timeout_ms = 1000
+
+  # Change the version to rotate this singleton in place. Never use create_before_destroy.
+  secret_rotation_version = "v1"
+}
+
+output "auth_endpoint_secret" {
+  value     = kixel_auth_endpoint.example.secret
+  sensitive = true
 }
 ```
 
@@ -30,13 +38,15 @@ resource "kixel_auth_endpoint" "example" {
 
 ### Optional
 
+- `secret_rotation_overlap_seconds` (Number) How long to sign with both secrets on the next rotation (0 to 604800 seconds). Requires `secret_rotation_version`. Omit for the API default of 86400 seconds, or set to 0 for immediate cutover after a leak. Changing only the overlap does not rotate the secret.
+- `secret_rotation_version` (String) On creation this sets the initial version. On an existing endpoint, set or change this value to rotate the signing secret in place. Removing it does not rotate the secret.
 - `timeout_ms` (Number) How long an edge waits for the endpoint, in milliseconds. Null uses the edge default.
 
 ### Read-Only
 
 - `origin` (String) The normalized URL origin.
-- `previous_secret_expires_at` (String) When a rotated previous secret expires, or null.
-- `secret` (String, Sensitive) The signing secret, returned once when the endpoint is created.
+- `previous_secret_expires_at` (String) When the previous secret stops signing, or null if there is no overlap.
+- `secret` (String, Sensitive) The signing secret returned on creation or in-place rotation. After import it remains null until you set `secret_rotation_version` to rotate it.
 
 ## Import
 
@@ -46,5 +56,6 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 
 ```shell
 # Import the per-project singleton by project ID.
+# Set secret_rotation_version after import to issue a new signing secret.
 terraform import kixel_auth_endpoint.example p123example
 ```

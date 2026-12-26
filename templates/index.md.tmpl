@@ -24,6 +24,16 @@ The quickstart continues from `project_id` and `key_id` to a live broadcast.
 
 - Every create sends an `Idempotency-Key`, so a create retried after a dropped connection makes one resource.
 - Transient failures (rate limits, timeouts, and 5xx responses on requests safe to repeat) retry with capped exponential backoff, honoring `Retry-After`. Everything else fails at once.
-- Write-only secrets (bucket credentials, sync target URLs) are never read back. After `terraform import`, the next apply records them from configuration. A webhook's signing `secret` is returned only at creation, so an imported webhook's stays null.
+- Write-only secrets (bucket credentials, sync target URLs) are never read back. After `terraform import`, the next apply records them from configuration.
+
+## Rotate a signing secret
+
+On an existing `kixel_webhook` or `kixel_auth_endpoint`, set or change `secret_rotation_version` and apply. The endpoint keeps its identity and Terraform updates its sensitive `secret` in place. A version set at creation establishes the initial value. After import, `secret` stays null until rotation.
+
+During the overlap, requests carry Standard Webhooks signatures from both secrets. Deploy the new secret to your receiver before `previous_secret_expires_at`. The API defaults to 24 hours. Set `secret_rotation_overlap_seconds` to choose a different window, or use `0` with a version change for immediate cutover after a leak. Removing the version or changing only the overlap leaves the current secret in place.
+
+The API retains one previous secret. Deploy the current secret before changing `secret_rotation_version` again, or the older overlap can end sooner than expected.
+
+Avoid replacing endpoints to rotate secrets. Replacement loses webhook delivery history and can interrupt authentication. Never use `create_before_destroy` on the per-project auth endpoint singleton because it can delete the live endpoint.
 
 {{ .SchemaMarkdown | trimspace }}
