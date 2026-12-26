@@ -450,6 +450,7 @@ func (r *authEndpointResource) Update(ctx context.Context, req resource.UpdateRe
 	}
 	endpointPath := projectPath(plan.ProjectID.ValueString(), "auth", "endpoint")
 	plan.Origin = prior.Origin
+	rotationPrior := prior.secretRotation
 	if !plan.URL.Equal(prior.URL) || !plan.TimeoutMs.Equal(prior.TimeoutMs) {
 		var endpoint client.AuthEndpoint
 		err := r.client.Do(ctx, client.Request{
@@ -462,13 +463,19 @@ func (r *authEndpointResource) Update(ctx context.Context, req resource.UpdateRe
 		}
 		authEndpointState(&plan, &endpoint)
 		partial := plan
-		partial.secretRotation = prior.secretRotation
+		partial.secretRotation = rotationPrior
+		if endpoint.Secret != "" {
+			rotationPrior.Secret = types.StringValue(endpoint.Secret)
+			rotationPrior.PreviousSecretExpiresAt = optionalString(endpoint.PreviousSecretExpiresAt)
+			partial.Secret = rotationPrior.Secret
+			partial.PreviousSecretExpiresAt = rotationPrior.PreviousSecretExpiresAt
+		}
 		resp.Diagnostics.Append(resp.State.Set(ctx, &partial)...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
 	}
-	if err := plan.applyRotation(ctx, r.client, endpointPath, prior.secretRotation); err != nil {
+	if err := plan.applyRotation(ctx, r.client, endpointPath, rotationPrior); err != nil {
 		resp.Diagnostics.AddError("Rotating auth endpoint secret", err.Error())
 		return
 	}

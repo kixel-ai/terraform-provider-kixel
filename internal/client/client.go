@@ -126,8 +126,8 @@ func HasCode(err error, code string) bool {
 	return errors.As(err, &e) && e.Code == code
 }
 
-// NewIdempotencyKey returns a fresh key for one logical create. Reuse it, with
-// identical bytes, for every attempt of that create.
+// NewIdempotencyKey returns a fresh key for one logical create or rotation. Reuse it, with
+// identical bytes, for every attempt of that operation.
 func NewIdempotencyKey() string {
 	b := make([]byte, 16)
 	_, _ = crand.Read(b)
