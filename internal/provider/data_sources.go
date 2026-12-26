@@ -11,10 +11,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/moq-dev/terraform-provider-moq/internal/client"
+	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
-// moq_project
+// kixel_project
 
 type projectDataSource struct {
 	client *client.Client
@@ -102,7 +102,7 @@ func (d *projectDataSource) Read(ctx context.Context, req datasource.ReadRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
-// moq_usage
+// kixel_usage
 
 type usageDataSource struct {
 	client *client.Client
@@ -221,7 +221,7 @@ func (d *usageDataSource) Read(ctx context.Context, req datasource.ReadRequest, 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
-// moq_recordings
+// kixel_recordings
 
 type recordingsDataSource struct {
 	client *client.Client

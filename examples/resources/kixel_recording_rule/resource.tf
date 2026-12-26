@@ -1,13 +1,13 @@
 # Managed storage, kept for 30 days.
-resource "moq_recording_rule" "live" {
-  project_id     = moq_project.example.id
+resource "kixel_recording_rule" "live" {
+  project_id     = kixel_project.example.id
   patterns       = ["live/*.hang"]
   retention_days = 30
 }
 
 # Your own S3-compatible bucket, which owns retention.
-resource "moq_recording_rule" "archive" {
-  project_id = moq_project.example.id
+resource "kixel_recording_rule" "archive" {
+  project_id = kixel_project.example.id
   patterns   = ["archive/**/*.hang"]
 
   bucket = {

@@ -15,8 +15,8 @@ Decided 2026-12-25 (`quest-plan`, maintainer delegated decisions):
   `https://kixel.ai` / `https://doc.kixel.ai`.
 - ✅ Publish as `kixel-ai/kixel` with the `kixel_*` prefix and `KIXEL_TOKEN` /
   `KIXEL_ENDPOINT`, without `moq` aliases (rejected: keep `moq-dev/moq` /
-  `moq_*`). The rename quest this epic requires does that work; this quest only
-  flips endpoints, links, and the staging token.
+  `moq_*`). The rename has landed; this quest only flips endpoints, links, and
+  the staging token.
 
 Implementation:
 
@@ -59,5 +59,5 @@ Implementation:
 
 ## Closes
 
-- [#8](https://github.com/moq-dev/terraform-provider-moq/issues/8)
-- [#10](https://github.com/moq-dev/terraform-provider-moq/issues/10)
+- [#8](https://github.com/kixel-ai/terraform-provider-kixel/issues/8)
+- [#10](https://github.com/kixel-ai/terraform-provider-kixel/issues/10)

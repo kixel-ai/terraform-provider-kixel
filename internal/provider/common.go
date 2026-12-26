@@ -12,7 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 
-	"github.com/moq-dev/terraform-provider-moq/internal/client"
+	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
 // clientFrom unwraps the provider's configured client. ProviderData is nil
