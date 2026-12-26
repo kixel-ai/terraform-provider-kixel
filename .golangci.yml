@@ -2,12 +2,15 @@ version: "2"
 linters:
   default: none
   enable:
+    - bodyclose
     - copyloopvar
     - depguard
     - durationcheck
     - errcheck
+    - errorlint
     - forcetypeassert
     - godot
+    - govet
     - ineffassign
     - makezero
     - misspell

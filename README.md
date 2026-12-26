@@ -25,7 +25,7 @@ Not yet published to the registries: the first release waits for the `/v1` contr
 
 ## Development
 
-Requires Go and [just](https://just.systems). `just ci`, which runs what CI runs and which the pre-push hook calls, also needs Terraform; without Go and Terraform on `PATH`, it fetches both with [Nix](https://nixos.org).
+Requires Go and [just](https://just.systems). `just ci`, which runs what CI runs and which the pre-push hook calls, also needs Terraform. Without Go and Terraform on `PATH`, it enters the pinned [Nix](https://nixos.org) development shell.
 
 ```sh
 just check   # build, vet, unit tests, lint
