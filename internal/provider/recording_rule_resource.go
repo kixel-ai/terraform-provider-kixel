@@ -162,18 +162,54 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 	}
 }
 
+// recordingFormatForBucket derives the API format from the apply-time bucket
+// value. A bucket reference can be unknown during planning and known only when
+// Terraform applies the rule.
+func recordingFormatForBucket(bucketID types.String) (string, bool) {
+	if bucketID.IsUnknown() {
+		return "", false
+	}
+	if bucketID.IsNull() {
+		return "archive", true
+	}
+	return "hls", true
+}
+
+func recordingRetentionForBucket(retention types.Int64, bucketID types.String) (types.Int64, bool) {
+	if bucketID.IsUnknown() {
+		return types.Int64Unknown(), false
+	}
+	if !retention.IsNull() && !retention.IsUnknown() {
+		return retention, true
+	}
+	if bucketID.IsNull() {
+		return types.Int64Value(7), true
+	}
+	return types.Int64Null(), true
+}
+
 func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan recordingRuleModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	body := map[string]any{"prefix": plan.Prefix.ValueString(), "format": plan.Format.ValueString(), "transcribe": plan.Transcribe.ValueBool(), "enabled": plan.Enabled.ValueBool()}
+	format, ok := recordingFormatForBucket(plan.BucketID)
+	if !ok {
+		resp.Diagnostics.AddAttributeError(path.Root("bucket_id"), "Unknown recording bucket", "The bucket_id must be known before creating a recording rule.")
+		return
+	}
+	body := map[string]any{"prefix": plan.Prefix.ValueString(), "format": format, "transcribe": plan.Transcribe.ValueBool(), "enabled": plan.Enabled.ValueBool()}
 	if !plan.BucketID.IsNull() {
 		body["bucketId"] = plan.BucketID.ValueString()
 	}
-	if !plan.RetentionDays.IsNull() {
-		body["retentionDays"] = plan.RetentionDays.ValueInt64()
+	retention, retentionKnown := recordingRetentionForBucket(plan.RetentionDays, plan.BucketID)
+	if !retentionKnown {
+		resp.Diagnostics.AddAttributeError(path.Root("bucket_id"), "Unknown recording bucket", "The bucket_id must be known before creating a recording rule.")
+		return
+	}
+	if !retention.IsNull() {
+		body["retentionDays"] = retention.ValueInt64()
 	}
 	var out client.RecordingRule
 	err := r.client.Do(ctx, client.Request{Method: http.MethodPost, Path: projectPath(plan.ProjectID.ValueString(), "recording", "rules"), Body: body, IdempotencyKey: client.NewIdempotencyKey(), Out: &out})
@@ -215,9 +251,19 @@ func (r *recordingRuleResource) Update(ctx context.Context, req resource.UpdateR
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	desiredFormat, formatKnown := recordingFormatForBucket(plan.BucketID)
+	if !formatKnown {
+		resp.Diagnostics.AddAttributeError(path.Root("bucket_id"), "Unknown recording bucket", "The bucket_id must be known before updating a recording rule.")
+		return
+	}
+	desiredRetention, retentionKnown := recordingRetentionForBucket(plan.RetentionDays, plan.BucketID)
+	if !retentionKnown {
+		resp.Diagnostics.AddAttributeError(path.Root("bucket_id"), "Unknown recording bucket", "The bucket_id must be known before updating a recording rule.")
+		return
+	}
 	patch := map[string]any{}
-	if !plan.Format.Equal(state.Format) {
-		patch["format"] = plan.Format.ValueString()
+	if desiredFormat != state.Format.ValueString() {
+		patch["format"] = desiredFormat
 	}
 	if !plan.BucketID.Equal(state.BucketID) {
 		if plan.BucketID.IsNull() {
@@ -226,11 +272,11 @@ func (r *recordingRuleResource) Update(ctx context.Context, req resource.UpdateR
 			patch["bucketId"] = plan.BucketID.ValueString()
 		}
 	}
-	if !plan.RetentionDays.Equal(state.RetentionDays) {
-		if plan.RetentionDays.IsNull() {
+	if !desiredRetention.Equal(state.RetentionDays) {
+		if desiredRetention.IsNull() {
 			patch["retentionDays"] = nil
 		} else {
-			patch["retentionDays"] = plan.RetentionDays.ValueInt64()
+			patch["retentionDays"] = desiredRetention.ValueInt64()
 		}
 	}
 	if !plan.Transcribe.Equal(state.Transcribe) {

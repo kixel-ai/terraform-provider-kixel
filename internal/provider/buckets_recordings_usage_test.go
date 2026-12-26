@@ -182,6 +182,28 @@ func TestProviderPlansRecordingRuleCreateWithoutPriorState(t *testing.T) {
 	}
 }
 
+func TestRecordingWireValuesDeriveFromBucket(t *testing.T) {
+	format, ok := recordingFormatForBucket(types.StringValue("bucket-1"))
+	if !ok || format != "hls" {
+		t.Fatalf("format = %q, known = %t", format, ok)
+	}
+	format, ok = recordingFormatForBucket(types.StringNull())
+	if !ok || format != "archive" {
+		t.Fatalf("managed format = %q, known = %t", format, ok)
+	}
+	if _, ok := recordingFormatForBucket(types.StringUnknown()); ok {
+		t.Fatal("unknown bucket format became known")
+	}
+	retention, ok := recordingRetentionForBucket(types.Int64Null(), types.StringValue("bucket-1"))
+	if !ok || !retention.IsNull() {
+		t.Fatalf("HLS retention = %v, known = %t", retention, ok)
+	}
+	retention, ok = recordingRetentionForBucket(types.Int64Null(), types.StringNull())
+	if !ok || retention.ValueInt64() != 7 {
+		t.Fatalf("archive retention = %v, known = %t", retention, ok)
+	}
+}
+
 func nullResourcePlan(t *testing.T, s resourceschema.Schema) tfsdk.Plan {
 	t.Helper()
 	values := make(map[string]tftypes.Value, len(s.Attributes))
