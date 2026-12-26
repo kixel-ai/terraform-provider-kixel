@@ -171,7 +171,6 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 		hook     client.Webhook
 		imported client.Key
 		patches  []map[string]any
-		drift    bool
 		missing  bool
 	}
 	state := apiState{
@@ -207,10 +206,10 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 			if state.missing {
 				w.WriteHeader(http.StatusNotFound)
 			} else {
-				writeJSON(state.key, http.StatusOK)
+				writeJSON(state.key)
 			}
 		case http.MethodGet + " /v1/projects/p1/keys/k2":
-			writeJSON(state.imported, http.StatusOK)
+			writeJSON(state.imported)
 		case http.MethodPatch + " /v1/projects/p1/keys/k1":
 			state.patches = append(state.patches, body)
 			if v, ok := body["label"].(string); ok {
@@ -219,7 +218,7 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 			if v, ok := body["enabled"].(bool); ok && !v {
 				state.key.RevokedAt = pointer("2026-01-02T00:00:00Z")
 			}
-			writeJSON(state.key, http.StatusOK)
+			writeJSON(state.key)
 		case http.MethodDelete + " /v1/projects/p1/keys/k1":
 			w.WriteHeader(http.StatusNoContent)
 		case http.MethodDelete + " /v1/projects/p1/keys/k2":
@@ -237,7 +236,7 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 			}
 			writeJSON(state.target, http.StatusCreated)
 		case http.MethodGet + " /v1/projects/p1/sync/targets/t1":
-			writeJSON(state.target, http.StatusOK)
+			writeJSON(state.target)
 		case http.MethodPatch + " /v1/projects/p1/sync/targets/t1":
 			state.patches = append(state.patches, body)
 			if v, ok := body["label"].(string); ok {
@@ -246,14 +245,14 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 			if v, ok := body["prefix"].(string); ok {
 				state.target.Prefix = v
 			}
-			writeJSON(state.target, http.StatusOK)
+			writeJSON(state.target)
 		case http.MethodDelete + " /v1/projects/p1/sync/targets/t1":
 			w.WriteHeader(http.StatusNoContent)
 		case http.MethodPost + " /v1/projects/p1/webhooks":
 			state.hook.Events = []string{"recording.ready"}
 			writeJSON(state.hook, http.StatusCreated)
 		case http.MethodGet + " /v1/projects/p1/webhooks/h1":
-			writeJSON(state.hook, http.StatusOK)
+			writeJSON(state.hook)
 		case http.MethodPatch + " /v1/projects/p1/webhooks/h1":
 			state.patches = append(state.patches, body)
 			if v, ok := body["events"].([]any); ok {
@@ -266,7 +265,7 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 					}
 				}
 			}
-			writeJSON(state.hook, http.StatusOK)
+			writeJSON(state.hook)
 		case http.MethodDelete + " /v1/projects/p1/webhooks/h1":
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -391,9 +390,8 @@ func newPostImportServer(t *testing.T, kind string) (*httptest.Server, *postImpo
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api.mu.Lock()
 		defer api.mu.Unlock()
-		write := func(value any, status int) {
+		write := func(value any) {
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(status)
 			_ = json.NewEncoder(w).Encode(value)
 		}
 		var body map[string]any
@@ -406,27 +404,27 @@ func newPostImportServer(t *testing.T, kind string) (*httptest.Server, *postImpo
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			write(client.Key{ID: "k1", Algorithm: "ES256", Label: api.label, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`), CanSign: false, CreatedAt: "2026-01-01T00:00:00Z"}, http.StatusOK)
+			write(client.Key{ID: "k1", Algorithm: "ES256", Label: api.label, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`), CanSign: false, CreatedAt: "2026-01-01T00:00:00Z"})
 		case "key PATCH /v1/projects/p1/keys/k1":
 			api.patches = append(api.patches, body)
 			if value, ok := body["label"].(string); ok {
 				api.label = value
 			}
-			write(client.Key{ID: "k1", Algorithm: "ES256", Label: api.label, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`), CanSign: false, CreatedAt: "2026-01-01T00:00:00Z"}, http.StatusOK)
+			write(client.Key{ID: "k1", Algorithm: "ES256", Label: api.label, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`), CanSign: false, CreatedAt: "2026-01-01T00:00:00Z"})
 		case "key DELETE /v1/projects/p1/keys/k1":
 			w.WriteHeader(http.StatusNoContent)
 		case "target GET /v1/projects/p1/sync/targets/t1":
-			write(client.SyncTarget{ID: "t1", Label: "", Origin: api.origin, Prefix: "", Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}, http.StatusOK)
+			write(client.SyncTarget{ID: "t1", Label: "", Origin: api.origin, Prefix: "", Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"})
 		case "target PATCH /v1/projects/p1/sync/targets/t1":
 			api.patches = append(api.patches, body)
-			write(client.SyncTarget{ID: "t1", Label: bodyString(body, "label"), Origin: api.origin, Prefix: bodyString(body, "prefix"), Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}, http.StatusOK)
+			write(client.SyncTarget{ID: "t1", Label: bodyString(body, "label"), Origin: api.origin, Prefix: bodyString(body, "prefix"), Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"})
 		case "target DELETE /v1/projects/p1/sync/targets/t1":
 			w.WriteHeader(http.StatusNoContent)
 		case "webhook GET /v1/projects/p1/webhooks/h1":
-			write(client.Webhook{ID: "h1", Origin: api.origin, Events: []string{"recording.ready"}, Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}, http.StatusOK)
+			write(client.Webhook{ID: "h1", Origin: api.origin, Events: []string{"recording.ready"}, Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"})
 		case "webhook PATCH /v1/projects/p1/webhooks/h1":
 			api.patches = append(api.patches, body)
-			write(client.Webhook{ID: "h1", Origin: api.origin, Events: []string{"recording.ready"}, Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}, http.StatusOK)
+			write(client.Webhook{ID: "h1", Origin: api.origin, Events: []string{"recording.ready"}, Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"})
 		case "webhook DELETE /v1/projects/p1/webhooks/h1":
 			w.WriteHeader(http.StatusNoContent)
 		default:
