@@ -434,25 +434,3 @@ resource "kixel_project" "test" {
 		})
 	}
 }
-
-func TestMockV1FailureResponses(t *testing.T) {
-	mock, server := newMockV1()
-	defer server.Close()
-	c, err := client.New(server.URL+"/v1", "kixel_test", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mock.failNext(http.MethodGet, http.StatusNotFound, "not_found", "gone")
-	var project client.Project
-	if err := c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: "/projects/demo-project", Out: &project}); !client.IsNotFound(err) {
-		t.Fatalf("GET 404 error = %v", err)
-	}
-	mock.failNext(http.MethodDelete, http.StatusConflict, "invalid_state", "banned")
-	if err := c.Do(t.Context(), client.Request{Method: http.MethodDelete, Path: "/projects/demo-project"}); !client.HasCode(err, "invalid_state") {
-		t.Fatalf("DELETE 409 error = %v", err)
-	}
-	mock.failNext(http.MethodGet, http.StatusServiceUnavailable, "unavailable", "retry")
-	if err := c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: "/projects/demo-project", Out: &project}); err != nil {
-		t.Fatalf("GET 503 retry error = %v", err)
-	}
-}

@@ -26,7 +26,7 @@ var (
 type projectIDValidator struct{}
 
 func (projectIDValidator) Description(context.Context) string {
-	return "must be 4 to 32 lowercase letters, digits, and inner hyphens, excluding generated IDs and reserved slugs"
+	return "must be 4 to 32 lowercase letters, digits, and inner hyphens, excluding generated IDs"
 }
 
 func (v projectIDValidator) MarkdownDescription(ctx context.Context) string {
@@ -110,7 +110,7 @@ func (publicPrefixValidator) ValidateString(_ context.Context, req validator.Str
 	}
 	prefix := req.ConfigValue.ValueString()
 	if len(prefix) > 256 || strings.Contains(prefix, "*") || strings.HasPrefix(prefix, "/") || strings.HasSuffix(prefix, "/") || strings.Contains(prefix, "//") {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid public access prefix", "Use a prefix of at most 256 UTF-16 code units without a leading or trailing slash, empty path segments, or wildcards.")
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid public access prefix", "Use a prefix of at most 256 bytes without a leading or trailing slash, empty path segments, or wildcards.")
 		return
 	}
 	for _, r := range prefix {
