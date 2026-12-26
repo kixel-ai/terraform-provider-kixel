@@ -59,7 +59,7 @@ func publicHostname(host string) bool {
 	return true
 }
 
-type httpsURLValidator struct{ sync bool }
+type httpsURLValidator struct{}
 
 func (v httpsURLValidator) Description(context.Context) string {
 	return "a trimmed HTTPS URL on a public host"
@@ -83,27 +83,6 @@ func (v httpsURLValidator) ValidateString(_ context.Context, req validator.Strin
 	if !publicHostname(host) {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid URL", "The URL host must be a public hostname, not an IP literal or private name.")
 		return
-	}
-	if v.sync {
-		h := host
-		own := []string{"cdn.moq.pro", "cdn.moq.dev", "cdn.moq.wtf", "cdn.kixel.wtf", "cdn.kixel.ai"}
-		for _, apex := range own {
-			if h == apex || strings.HasSuffix(h, "."+apex) {
-				resp.Diagnostics.AddAttributeError(req.Path, "Invalid sync target URL", "A sync target must use another network's relay.")
-				return
-			}
-		}
-		if strings.HasSuffix(h, ".cloudflare.mediaoverquic.com") && (u.Path == "" || strings.Trim(u.Path, "/") == "") {
-			resp.Diagnostics.AddAttributeError(req.Path, "Invalid sync target URL", "A Cloudflare relay URL must include its token path.")
-			return
-		}
-		if strings.HasSuffix(h, ".cloudflare.mediaoverquic.com") {
-			draft := strings.TrimSuffix(h, ".cloudflare.mediaoverquic.com")
-			if draft != "draft-18" {
-				resp.Diagnostics.AddAttributeError(req.Path, "Invalid sync target URL", "The Cloudflare relay must use draft-18.")
-				return
-			}
-		}
 	}
 }
 
