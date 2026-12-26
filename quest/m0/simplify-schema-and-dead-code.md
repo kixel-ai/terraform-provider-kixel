@@ -112,7 +112,6 @@ schemas and `go test -race ./...` green after dead-code removal.
 ## Required
 
 - [Sync projects and add public access, limits, and auth endpoint](/quest/m0/v2-contract-sync/projects-access-limits.md) - settles `kixel_project`, `kixel_public_access`, and `kixel_auth_endpoint`
-- [Add standalone buckets and sync recording rules, recordings, and usage](/quest/m0/v2-contract-sync/buckets-recordings-usage.md) - settles `kixel_recording_rule` and `data.kixel_usage` and moves recording rules off `client.Find`
 
 ## Related
 
