@@ -5,5 +5,4 @@
 Complete the declarative `/v1` DevOps workflow (RTMPS/SRT stream keys,
 least-privilege project tokens, dual-signed zero-downtime secret rotation, and
 transcode/transcribe rules) and ship polished Terraform Registry documentation,
-self-contained validated examples, operational guides, and a schema-generated
-`llms.txt` ahead of first publish.
+validated examples, and a schema-generated `llms.txt` ahead of first publish.
