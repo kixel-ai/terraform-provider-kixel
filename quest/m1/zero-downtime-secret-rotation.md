@@ -110,10 +110,6 @@ and `rs/api/src/v1/access.rs` (`rotate_endpoint`):
 Verification: `just ci` passes with offline mock tests covering zero-downtime
 rotation on both resources.
 
-## Required
-
-- [Sync signing keys, sync targets, and webhooks to v2](/quest/m0/v2-contract-sync/keys-sync-webhooks.md) - syncs `kixel_webhook` to `/v1`
-
 ## Related
 
 - [Ship cold-start LLM docs, generated llms.txt, and validated examples](/quest/m1/llm-docs-and-examples.md) - documents zero-downtime secret rotation in `llms.txt` and provider docs

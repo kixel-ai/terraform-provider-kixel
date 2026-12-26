@@ -3,22 +3,21 @@
 page_title: "kixel_sync_target Resource - kixel"
 subcategory: ""
 description: |-
-  Publishes a project's broadcasts to another MoQ relay, such as Cloudflare's.
+  Publishes a project's broadcasts to another MoQ relay.
 ---
 
 # kixel_sync_target (Resource)
 
-Publishes a project's broadcasts to another MoQ relay, such as Cloudflare's.
+Publishes a project's broadcasts to another MoQ relay.
 
 ## Example Usage
 
 ```terraform
 resource "kixel_sync_target" "cloudflare" {
-  project_id       = kixel_project.example.id
-  kind             = "cloudflare"
-  label            = "Cloudflare relay"
-  publish_prefixes = ["live"]
-  publish_url      = var.cloudflare_publish_url
+  project_id = kixel_project.example.id
+  url        = var.cloudflare_relay_url
+  label      = "Cloudflare relay"
+  prefix     = "live"
 }
 ```
 
@@ -27,21 +26,21 @@ resource "kixel_sync_target" "cloudflare" {
 
 ### Required
 
-- `kind` (String) `cloudflare` or `custom`. Changing it replaces the target.
 - `project_id` (String) The project's immutable ID.
+- `url` (String, Sensitive) The HTTPS relay URL, including its credential. Sensitive because the path may carry a credential.
 
 ### Optional
 
-- `label` (String) Human-readable label, at most 80 characters.
-- `publish_prefixes` (Set of String) Broadcast path prefixes, relative to the project, to publish to the target.
-- `publish_url` (String, Sensitive) Publish URL including its credential. Write-only: the API returns only its origin, as `publish_origin`.
+- `enabled` (Boolean) Whether broadcasts are published to this target.
+- `label` (String) Human-readable label, trimmed and at most 100 characters.
+- `prefix` (String) Broadcast path prefix relative to the project.
 
 ### Read-Only
 
+- `created_at` (String) Creation time, RFC 3339.
 - `id` (String) Sync target ID.
-- `publish_configured` (Boolean) Whether a publish credential is configured.
-- `publish_origin` (String) The credential-free origin of `publish_url`.
-- `updated_at` (String) Last change, RFC 3339. Updates refuse to overwrite a change made elsewhere since the last refresh.
+- `origin` (String) The URL origin returned by the API.
+- `updated_at` (String) Last change, RFC 3339.
 
 ## Import
 
@@ -50,7 +49,6 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Import by project ID and sync target ID. publish_url is write-only: the next
-# apply sends it again.
+# Import by project ID and sync target ID. The URL is write-only, so configure it after import.
 terraform import kixel_sync_target.cloudflare p123example/s123example
 ```

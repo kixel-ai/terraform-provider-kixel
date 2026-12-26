@@ -1,5 +1,7 @@
 package client
 
+import "encoding/json"
+
 // The /v1 shapes this provider reads, from https://doc.moq.pro/api.json.
 // Unknown response fields are ignored, so additive API changes are safe.
 
@@ -28,21 +30,16 @@ type AuthEndpoint struct {
 	Secret                  string  `json:"secret"`
 }
 
-type KeyScope struct {
-	Root      string   `json:"root"`
-	Publish   []string `json:"publish"`
-	Subscribe []string `json:"subscribe"`
-}
-
 type Key struct {
-	ID         string    `json:"id"`
-	Algorithm  string    `json:"algorithm"`
-	KeyType    string    `json:"keyType"`
-	Label      *string   `json:"label"`
-	DisabledAt *string   `json:"disabledAt"`
-	CreatedAt  string    `json:"createdAt"`
-	Scope      *KeyScope `json:"scope"`
-	PrivateKey string    `json:"privateKey"`
+	ID         string          `json:"id"`
+	Algorithm  string          `json:"algorithm"`
+	Label      string          `json:"label"`
+	PublicKey  json.RawMessage `json:"publicKey"`
+	RevokedAt  *string         `json:"revokedAt"`
+	CanSign    bool            `json:"canSign"`
+	Managed    bool            `json:"managed"`
+	PrivateKey string          `json:"privateKey"`
+	CreatedAt  string          `json:"createdAt"`
 }
 
 type PrivateKey struct {
@@ -72,25 +69,25 @@ type RecordingRule struct {
 }
 
 type SyncTarget struct {
-	ID                string   `json:"id"`
-	Kind              string   `json:"kind"`
-	Label             string   `json:"label"`
-	PublishPrefixes   []string `json:"publishPrefixes"`
-	PublishConfigured bool     `json:"publishConfigured"`
-	PublishOrigin     *string  `json:"publishOrigin"`
-	CreatedAt         string   `json:"createdAt"`
-	UpdatedAt         string   `json:"updatedAt"`
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Origin    string `json:"origin"`
+	Prefix    string `json:"prefix"`
+	Enabled   bool   `json:"enabled"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
 }
 
 type Webhook struct {
-	ID      string   `json:"id"`
-	URL     string   `json:"url"`
-	Events  []string `json:"events"`
-	Prefix  *string  `json:"prefix"`
-	Format  string   `json:"format"`
-	Enabled bool     `json:"enabled"`
+	ID                      string   `json:"id"`
+	Origin                  string   `json:"origin"`
+	Events                  []string `json:"events"`
+	Enabled                 bool     `json:"enabled"`
+	PreviousSecretExpiresAt *string  `json:"previousSecretExpiresAt"`
+	CreatedAt               string   `json:"createdAt"`
+	UpdatedAt               string   `json:"updatedAt"`
 	// Secret is returned only by the create, and by its idempotent replay.
-	Secret string `json:"secret"`
+	Secret *string `json:"secret"`
 }
 
 type Recording struct {

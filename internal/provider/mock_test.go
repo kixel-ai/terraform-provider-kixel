@@ -339,7 +339,7 @@ func TestContractValidators(t *testing.T) {
 		check validator.String
 		value string
 	}{
-		{"generated project ID", projectIDValidator{}, "p123456789abc"},
+		{"generated project ID", customProjectIDValidator{}, "p123456789abc"},
 		{"blank project name", projectNameValidator{}, "   "},
 		{"wildcard prefix", publicPrefixValidator{}, "live/**"},
 		{"leading slash prefix", publicPrefixValidator{}, "/live"},

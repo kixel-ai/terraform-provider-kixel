@@ -48,7 +48,7 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplace()},
-				Validators:          []validator.String{projectIDValidator{}},
+				Validators:          []validator.String{customProjectIDValidator{}},
 			},
 			"name": schema.StringAttribute{
 				MarkdownDescription: "Display name. The API uses `Project` when omitted.",

@@ -104,8 +104,6 @@ resource "kixel_signing_key" "hmac" {
   project_id = kixel_project.test.id
   algorithm  = "HS256"
   label      = "acceptance"
-  publish    = ["live/**"]
-  subscribe  = ["**"]
   enabled    = %t
 }
 
@@ -129,11 +127,9 @@ resource "kixel_signing_key" "imported" {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_signing_key.hmac", "key_type", "symmetric"),
 					resource.TestCheckResourceAttr("kixel_signing_key.hmac", "enabled", "true"),
-					resource.TestCheckTypeSetElemAttr("kixel_signing_key.hmac", "publish.*", "live/**"),
 					resource.TestCheckResourceAttrSet("kixel_signing_key.hmac", "private_key"),
 					resource.TestCheckResourceAttr("kixel_signing_key.pair", "key_type", "asymmetric"),
 					resource.TestCheckResourceAttrSet("kixel_signing_key.pair", "private_key"),
-					resource.TestCheckNoResourceAttr("kixel_signing_key.pair", "publish"),
 					resource.TestCheckResourceAttr("kixel_signing_key.imported", "algorithm", "ES256"),
 					resource.TestCheckNoResourceAttr("kixel_signing_key.imported", "private_key"),
 				),
@@ -235,11 +231,10 @@ resource "kixel_project" "test" {
 }
 
 resource "kixel_sync_target" "test" {
-  project_id       = kixel_project.test.id
-  kind             = "custom"
-  label            = %q
-  publish_prefixes = [%q]
-  publish_url      = "https://relay.example.com/acceptance?jwt=secret"
+  project_id = kixel_project.test.id
+  url        = "https://relay.example.com/acceptance?jwt=secret"
+  label      = %q
+  prefix     = %q
 }
 `, project, label, prefix)
 	}
@@ -250,9 +245,8 @@ resource "kixel_sync_target" "test" {
 			{
 				Config: config("first", "live"),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("kixel_sync_target.test", "publish_configured", "true"),
-					resource.TestCheckResourceAttr("kixel_sync_target.test", "publish_origin", "https://relay.example.com"),
-					resource.TestCheckTypeSetElemAttr("kixel_sync_target.test", "publish_prefixes.*", "live"),
+					resource.TestCheckResourceAttr("kixel_sync_target.test", "origin", "https://relay.example.com"),
+					resource.TestCheckResourceAttr("kixel_sync_target.test", "prefix", "live"),
 				),
 			},
 			{
@@ -260,13 +254,13 @@ resource "kixel_sync_target" "test" {
 				ImportState:             true,
 				ImportStateIdFunc:       importID("kixel_sync_target.test"),
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"publish_url"},
+				ImportStateVerifyIgnore: []string{"url"},
 			},
 			{
 				Config: config("second", "events"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_sync_target.test", "label", "second"),
-					resource.TestCheckTypeSetElemAttr("kixel_sync_target.test", "publish_prefixes.*", "events"),
+					resource.TestCheckResourceAttr("kixel_sync_target.test", "prefix", "events"),
 				),
 			},
 		},
@@ -275,7 +269,7 @@ resource "kixel_sync_target" "test" {
 
 func TestAccWebhook(t *testing.T) {
 	project := testProjectName()
-	config := func(prefix string, enabled bool, events string) string {
+	config := func(enabled bool, events string) string {
 		return fmt.Sprintf(`
 resource "kixel_project" "test" {
   name = %q
@@ -285,21 +279,19 @@ resource "kixel_webhook" "test" {
   project_id = kixel_project.test.id
   url        = "https://hooks.example.com/acceptance?token=secret"
   events     = [%s]
-  prefix     = %q
   enabled    = %t
 }
-`, project, events, prefix, enabled)
+`, project, events, enabled)
 	}
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { preCheck(t) },
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
 			{
-				// Created disabled: the create enables it, and the provider pauses it.
-				Config: config("live", false, `"broadcast.started", "recording.ready"`),
+				// Created disabled directly through the API.
+				Config: config(false, `"broadcast.started", "recording.ready"`),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("kixel_webhook.test", "format", "json"),
-					resource.TestCheckResourceAttr("kixel_webhook.test", "prefix", "live"),
+
 					resource.TestCheckResourceAttr("kixel_webhook.test", "enabled", "false"),
 					resource.TestCheckResourceAttr("kixel_webhook.test", "events.#", "2"),
 					resource.TestCheckResourceAttrWith("kixel_webhook.test", "secret", func(v string) error {
@@ -319,9 +311,8 @@ resource "kixel_webhook" "test" {
 				ImportStateVerifyIgnore: []string{"secret"},
 			},
 			{
-				Config: config("", true, `"recording.failed"`),
+				Config: config(true, `"recording.failed"`),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("kixel_webhook.test", "prefix", ""),
 					resource.TestCheckResourceAttr("kixel_webhook.test", "enabled", "true"),
 					resource.TestCheckTypeSetElemAttr("kixel_webhook.test", "events.*", "recording.failed"),
 					resource.TestCheckResourceAttr("kixel_webhook.test", "events.#", "1"),

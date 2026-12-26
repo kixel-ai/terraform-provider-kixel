@@ -40,7 +40,7 @@ func (d *projectDataSource) Schema(_ context.Context, _ datasource.SchemaRequest
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Reads a project the token can reach.",
 		Attributes: map[string]schema.Attribute{
-			"id":         schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true, Validators: []validator.String{dataProjectIDValidator{}}},
+			"id":         schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true, Validators: []validator.String{projectIDValidator{}}},
 			"name":       schema.StringAttribute{MarkdownDescription: "Display name.", Computed: true},
 			"org":        schema.StringAttribute{MarkdownDescription: "The organization that owns the project.", Computed: true},
 			"role":       schema.StringAttribute{MarkdownDescription: "The token owner's role on the project.", Computed: true},
