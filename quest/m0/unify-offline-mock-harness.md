@@ -71,9 +71,9 @@ Implementation:
     deleting duplicate per-file mock servers and JSON/error writer helpers.
 - **Deduplicate `internal/client/client_test.go` test-server setup:**
   - Consolidate the repeated inline `httptest.NewServer` + `t.Cleanup` +
-    `New(ts.URL+"/v1", ...)` blocks in `client_test.go` onto `testClient` (or a
-    small `newTestClient(t, token, handler)` helper that preserves realistic
-    backoff when requested vs zero `baseWait`).
+    `New(ts.URL+"/v1", ...)` blocks in `client_test.go` onto
+    `newTestClient(t, token, handler)` (keeping `testClient(t, handler)` as a
+    zero-`baseWait` shorthand).
 
 Verification: `just ci` passes with every offline provider test and client test
 running cleanly under `go test -race ./...`.

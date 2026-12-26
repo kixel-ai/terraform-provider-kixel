@@ -49,8 +49,8 @@ Implementation:
       `/v1` merge-patch fields (such as `retentionDays`, `bucketId`, `token`,
       `remote`, `language`) use `Patch[T]` so clearing a field explicitly emits
       `null` while untouched fields stay absent.
-    - Provide `IsSet() bool` on both wrappers so patch structs can expose a
-      trivial `Empty() bool` / `HasChanges() bool` check before calling `PATCH`.
+    - Provide `IsSet() bool` on both wrappers so patch structs expose a
+      `HasChanges() bool` check before calling `PATCH`.
   - Define typed `*CreateInput`, `*PutInput`, and `*PatchInput` structs in
     `internal/client/types.go` for every `/v1` write endpoint (`Project`,
     `PublicAccess`, `SessionLimits`, `AuthEndpoint`, `Bucket`,
@@ -64,9 +64,10 @@ Implementation:
     - `Create[T any](ctx, c, path, body, opts...) (T, error)` — automatically
       attaches `IdempotencyKey: NewIdempotencyKey()`, making forgotten create
       idempotency keys impossible.
-    - `Patch[T any](ctx, c, path, body, opts...) (T, error)` — returns decoded
-      `T` (or use `PatchNoContent` when `Out == nil`, e.g., `PATCH /limits` or
-      disable-before-delete).
+    - `Patch[T any](ctx, c, path, body, opts...) (T, error)` for `PATCH`
+      responses that return the updated entity, and
+      `PatchNoContent(ctx, c, path, body, opts...) error` when `Out == nil`
+      (such as `PATCH /limits` or disable-before-delete).
     - `PutIdempotent[T any](ctx, c, path, body, opts...) (T, error)` —
       automatically attaches `IdempotencyKey: NewIdempotencyKey()` (for
       secret-returning creates like `PUT /auth/endpoint`).
