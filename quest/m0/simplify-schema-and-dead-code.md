@@ -52,8 +52,12 @@ Implementation:
     `plan.BucketID` is non-null and `format = "archive"` (omitted
     `retention_days = 7`) when `plan.BucketID.IsNull()`, marking `updated_at`
     unknown whenever `ModifyPlan` changes `format` or `retention_days` relative
-    to `state`. Delete the now-unnecessary `format`/`bucket_id` cross-field
-    `ValidateConfig` rejection.
+    to `state`. In `Create` and `Update`, always derive wire `format` and
+    omitted `retentionDays` from the now-known `bucket_id` (never reading
+    `plan.Format.ValueString()` or `plan.RetentionDays.ValueInt64()` when
+    unknown from `bucket_id = kixel_bucket.x.id` on first apply). Delete the
+    now-unnecessary `format`/`bucket_id` cross-field `ValidateConfig`
+    rejection.
   - **`kixel_project.role`:** Remove `role` from `resource.kixel_project`
     (keep it on `data.kixel_project`).
   - **`kixel_auth_endpoint.timeout_ms`:** Set `Optional: true, Computed: true`
@@ -68,7 +72,15 @@ Implementation:
   - **`data.kixel_usage`:** Keep `granularity`, `from`, and `to` strictly
     `Optional` (never `Computed`), and drop the redundant per-item `project`
     attribute.
-- **Delete post-sync dead code (`internal/client/`, `internal/provider/common.go`):**
+- **Deduplicate shared helpers from `v2-contract-sync` & delete post-sync dead
+  code (`internal/client/`, `internal/provider/`):**
+  - Consolidate only the helpers duplicated across the parallel
+    `v2-contract-sync` PRs (`#31`/`#32`/`#33`): shared validators in
+    `internal/provider/validators.go`, one `normalizeOrigin`/withheld-URL
+    helper (`kixel_webhook`, `kixel_sync_target`, `kixel_auth_endpoint`,
+    `kixel_bucket`), shared `importParts`/single-ID import in `common.go`, and
+    one `resolveConfig` helper in `internal/provider/provider.go` (no CRUD
+    framework or generic wrappers).
   - Delete `client.Find`, collapse `each` directly into `client.List[T]`, and
     delete `Client.WithMaxPages`, the unused `maxPages` field, its loop check,
     and its page-limit tests (the repeated-cursor cycle check already bounds
