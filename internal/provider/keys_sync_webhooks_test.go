@@ -206,10 +206,10 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 			if state.missing {
 				w.WriteHeader(http.StatusNotFound)
 			} else {
-				writeJSON(state.key)
+				writeJSON(state.key, http.StatusOK)
 			}
 		case http.MethodGet + " /v1/projects/p1/keys/k2":
-			writeJSON(state.imported)
+			writeJSON(state.imported, http.StatusOK)
 		case http.MethodPatch + " /v1/projects/p1/keys/k1":
 			state.patches = append(state.patches, body)
 			if v, ok := body["label"].(string); ok {
@@ -218,7 +218,7 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 			if v, ok := body["enabled"].(bool); ok && !v {
 				state.key.RevokedAt = pointer("2026-01-02T00:00:00Z")
 			}
-			writeJSON(state.key)
+			writeJSON(state.key, http.StatusOK)
 		case http.MethodDelete + " /v1/projects/p1/keys/k1":
 			w.WriteHeader(http.StatusNoContent)
 		case http.MethodDelete + " /v1/projects/p1/keys/k2":
@@ -236,7 +236,7 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 			}
 			writeJSON(state.target, http.StatusCreated)
 		case http.MethodGet + " /v1/projects/p1/sync/targets/t1":
-			writeJSON(state.target)
+			writeJSON(state.target, http.StatusOK)
 		case http.MethodPatch + " /v1/projects/p1/sync/targets/t1":
 			state.patches = append(state.patches, body)
 			if v, ok := body["label"].(string); ok {
@@ -245,14 +245,14 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 			if v, ok := body["prefix"].(string); ok {
 				state.target.Prefix = v
 			}
-			writeJSON(state.target)
+			writeJSON(state.target, http.StatusOK)
 		case http.MethodDelete + " /v1/projects/p1/sync/targets/t1":
 			w.WriteHeader(http.StatusNoContent)
 		case http.MethodPost + " /v1/projects/p1/webhooks":
 			state.hook.Events = []string{"recording.ready"}
 			writeJSON(state.hook, http.StatusCreated)
 		case http.MethodGet + " /v1/projects/p1/webhooks/h1":
-			writeJSON(state.hook)
+			writeJSON(state.hook, http.StatusOK)
 		case http.MethodPatch + " /v1/projects/p1/webhooks/h1":
 			state.patches = append(state.patches, body)
 			if v, ok := body["events"].([]any); ok {
@@ -265,7 +265,7 @@ func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
 					}
 				}
 			}
-			writeJSON(state.hook)
+			writeJSON(state.hook, http.StatusOK)
 		case http.MethodDelete + " /v1/projects/p1/webhooks/h1":
 			w.WriteHeader(http.StatusNoContent)
 		default:
