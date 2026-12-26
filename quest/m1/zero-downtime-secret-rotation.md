@@ -37,9 +37,15 @@ and `rs/api/src/v1/access.rs` (`rotate_endpoint`):
     (`secret`, `previousSecretExpiresAt`).
 - **Implementation:**
   - Add optional `secret_rotation_version` (`String`, changing it triggers
-    in-place `POST .../rotate`, never `RequiresReplace`) and
-    `secret_rotation_overlap_seconds` (`Int64`, `0..=604800`, default `86400`,
-    only sent when rotating) to both `kixel_webhook` and `kixel_auth_endpoint`.
+    in-place `POST .../rotate`, never `RequiresReplace`) and purely
+    `Optional: true` `secret_rotation_overlap_seconds` (`Int64`, `0..=604800`,
+    no `Computed`, no static `Default`, with
+    `int64validator.AlsoRequires(path.MatchRoot("secret_rotation_version"))`)
+    to both `kixel_webhook` and `kixel_auth_endpoint`. Omit `overlapSeconds`
+    from `POST .../rotate` when `secret_rotation_overlap_seconds` is null so
+    `/v1` applies its own `86400` default (avoiding fake rotation state on
+    non-rotating resources, `Read` import coalescing hacks, and silent no-op
+    configs that set overlap without `secret_rotation_version`).
   - Replace `stringplanmodifier.UseStateForUnknown()` on `secret` and
     `previous_secret_expires_at` with a custom `planmodifier.String` that
     preserves prior state whenever `secret_rotation_version` is unchanged or
@@ -57,14 +63,16 @@ and `rs/api/src/v1/access.rs` (`rotate_endpoint`):
       rotation as done.
     - When `plan.SecretRotationVersion` is non-null and differs from
       `state.SecretRotationVersion`, call `POST .../rotate` with
-      `IdempotencyKey: client.NewIdempotencyKey()` and `{"overlapSeconds": ...}`
+      `IdempotencyKey: client.NewIdempotencyKey()` (sending
+      `{"overlapSeconds": ...}` when `secret_rotation_overlap_seconds` is set,
+      or omitting `overlapSeconds` when null so `/v1` uses its `86400` default)
       so a transient network drop replays the same replacement `secret` instead
       of double-rotating and invalidating it.
-    - Store `plan.SecretRotationVersion`, `RotatedSecret.Secret`, and
-      `RotatedSecret.PreviousSecretExpiresAt` in state (if
-      `plan.SecretRotationVersion` was removed / set to null, store null without
-      calling `/rotate` and preserve `state.Secret` and
-      `state.PreviousSecretExpiresAt`).
+    - Store `plan.SecretRotationVersion`, `plan.SecretRotationOverlapSeconds`,
+      `RotatedSecret.Secret`, and `RotatedSecret.PreviousSecretExpiresAt` in
+      state (if `plan.SecretRotationVersion` is unchanged or removed / set to
+      null, store the planned rotation attributes without calling `/rotate` and
+      preserve `state.Secret` and `state.PreviousSecretExpiresAt`).
   - Document in `kixel_auth_endpoint` that the resource is a per-project
     singleton — never use `create_before_destroy` replacement on it; bump
     `secret_rotation_version` to rotate with dual-signed Standard Webhooks
@@ -81,8 +89,10 @@ and `rs/api/src/v1/access.rs` (`rotate_endpoint`):
     returning `previousSecretExpiresAt: null`, combined field+rotation update
     persisting partial state with the old `secret_rotation_version`/`secret` on
     rotate failure and asserting the next plan still triggers `/rotate`, and
-    invalid `secret_rotation_overlap_seconds` (`< 0` or `> 604800`) failing
-    `validate`.
+    invalid `secret_rotation_overlap_seconds` (`< 0`, `> 604800`, or set
+    without `secret_rotation_version`) failing `validate`, and omitting
+    `secret_rotation_overlap_seconds` leaving `overlapSeconds` off the wire so
+    `/v1` applies its default.
   - Update `examples/`, update the rotation Registry guide in
     `templates/guides/` if present, and regenerate `docs/` via `just docs`.
 

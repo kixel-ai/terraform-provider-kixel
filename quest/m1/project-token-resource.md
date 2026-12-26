@@ -49,7 +49,9 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/tokens.rs`,
     - `secret` (`Computed`, `Sensitive`, `UseStateForUnknown` — `kixel_...`
       token returned only at creation; null after `terraform import`).
     - `created_at` (`Computed`, `UseStateForUnknown`), `created_by` (`Computed`,
-      `UseStateForUnknown`), `last_used_at` (`Computed`).
+      `UseStateForUnknown`). Omit `last_used_at` from the resource schema
+      because live backend traffic mutates it on every request, causing
+      perpetual refresh drift in CI plans.
   - `ValidateConfig`:
     - Require at least one pattern across `read` and `write`.
     - Validate each pattern against `ProjectPermissions` (`rs/model/src/auth.rs`:
