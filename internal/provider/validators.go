@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 
@@ -49,7 +50,7 @@ func (projectIDValidator) ValidateString(_ context.Context, req validator.String
 }
 
 func publicHostname(host string) bool {
-	if host == "" || !strings.Contains(host, ".") {
+	if host == "" || !strings.Contains(host, ".") || net.ParseIP(host) != nil {
 		return false
 	}
 	if strings.EqualFold(host, "localhost") || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".lan") || strings.HasSuffix(host, ".home.arpa") {
@@ -122,29 +123,6 @@ func (prefixValidator) ValidateString(_ context.Context, req validator.StringReq
 	}
 }
 
-type eventsValidator struct{ allowed map[string]struct{} }
-
-func (v eventsValidator) Description(context.Context) string { return "supported webhook events" }
-func (v eventsValidator) MarkdownDescription(ctx context.Context) string {
-	return "Supported webhook events."
-}
-func (v eventsValidator) ValidateSet(ctx context.Context, req validator.SetRequest, resp *validator.SetResponse) {
-	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
-		return
-	}
-	var vals []string
-	resp.Diagnostics.Append(req.ConfigValue.ElementsAs(ctx, &vals, false)...)
-	if len(vals) == 0 {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid events", "At least one event is required.")
-		return
-	}
-	for _, s := range vals {
-		if _, ok := v.allowed[s]; !ok {
-			resp.Diagnostics.AddAttributeError(req.Path, "Invalid event", fmt.Sprintf("%q is not a supported webhook event.", s))
-		}
-	}
-}
-
 type publicJWKValidator struct{}
 
 func (publicJWKValidator) Description(context.Context) string {
@@ -177,7 +155,11 @@ func parsePublicJWK(raw string) (map[string]any, error) {
 	if v == nil {
 		return nil, fmt.Errorf("public_key must be a JWK object")
 	}
-	if v["kty"] == "oct" {
+	kty, ok := v["kty"].(string)
+	if !ok || kty == "" {
+		return nil, fmt.Errorf("public_key must contain a non-empty JWK kty")
+	}
+	if kty == "oct" {
 		return nil, fmt.Errorf("public_key must not be a symmetric oct key")
 	}
 	for _, key := range []string{"d", "k", "p", "q", "dp", "dq", "qi", "oth"} {
@@ -198,19 +180,20 @@ func (jsonEquivalentPlanModifier) MarkdownDescription(ctx context.Context) strin
 	return "Avoids replacement for equivalent JSON formatting."
 }
 func (jsonEquivalentPlanModifier) PlanModifyString(_ context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
-	if req.StateValue.IsNull() || req.StateValue.IsUnknown() || req.PlanValue.IsNull() || req.PlanValue.IsUnknown() {
+	if req.StateValue.IsNull() {
 		return
 	}
-	var a, b any
-	if json.Unmarshal([]byte(req.StateValue.ValueString()), &a) == nil && json.Unmarshal([]byte(req.PlanValue.ValueString()), &b) == nil {
-		if deepEqualJSON(a, b) {
-			resp.PlanValue = req.StateValue
-		} else if !req.StateValue.IsNull() {
-			resp.RequiresReplace = true
-		}
-	} else if !req.StateValue.IsNull() {
+	if req.StateValue.IsUnknown() || req.PlanValue.IsNull() || req.PlanValue.IsUnknown() {
 		resp.RequiresReplace = true
+		return
 	}
+	state, stateErr := parsePublicJWK(req.StateValue.ValueString())
+	plan, planErr := parsePublicJWK(req.PlanValue.ValueString())
+	if stateErr == nil && planErr == nil && deepEqualJSON(state, plan) {
+		resp.PlanValue = req.StateValue
+		return
+	}
+	resp.RequiresReplace = true
 }
 func deepEqualJSON(a, b any) bool {
 	aj, _ := json.Marshal(a)

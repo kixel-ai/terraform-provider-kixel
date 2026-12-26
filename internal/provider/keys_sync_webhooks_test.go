@@ -2,12 +2,16 @@ package provider
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
@@ -158,3 +162,166 @@ func TestKeysSyncWebhooksHTTPFailures(t *testing.T) {
 		t.Fatalf("retry response: %#v", out)
 	}
 }
+
+func TestKeysSyncWebhooksProviderCRUD(t *testing.T) {
+	t.Helper()
+	type apiState struct {
+		key     client.Key
+		target  client.SyncTarget
+		hook    client.Webhook
+		patches []map[string]any
+	}
+	state := apiState{
+		key:    client.Key{ID: "k1", Algorithm: "ES256", Label: "one", PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`), CanSign: true, CreatedAt: "2026-01-01T00:00:00Z", PrivateKey: `{"kty":"EC","d":"private"}`},
+		target: client.SyncTarget{ID: "t1", Origin: "https://relay.example.com", Prefix: "one", Label: "one", Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"},
+		hook:   client.Webhook{ID: "h1", Origin: "https://hooks.example.com", Events: []string{"recording.ready"}, Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"},
+	}
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		var body map[string]any
+		if r.Body != nil && r.ContentLength != 0 {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+		}
+		writeJSON := func(v any, status int) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(v)
+		}
+		switch r.Method + " " + r.URL.Path {
+		case http.MethodPost + " /v1/projects/p1/keys":
+			state.key.Label = body["label"].(string)
+			writeJSON(state.key, http.StatusCreated)
+		case http.MethodGet + " /v1/projects/p1/keys/k1":
+			writeJSON(state.key, http.StatusOK)
+		case http.MethodPatch + " /v1/projects/p1/keys/k1":
+			state.patches = append(state.patches, body)
+			if v, ok := body["label"].(string); ok {
+				state.key.Label = v
+			}
+			if v, ok := body["enabled"].(bool); ok && !v {
+				state.key.RevokedAt = pointer("2026-01-02T00:00:00Z")
+			}
+			writeJSON(state.key, http.StatusOK)
+		case http.MethodDelete + " /v1/projects/p1/keys/k1":
+			w.WriteHeader(http.StatusNoContent)
+		case http.MethodPost + " /v1/projects/p1/sync/targets":
+			state.target.Label, state.target.Prefix = body["label"].(string), body["prefix"].(string)
+			writeJSON(state.target, http.StatusCreated)
+		case http.MethodGet + " /v1/projects/p1/sync/targets/t1":
+			writeJSON(state.target, http.StatusOK)
+		case http.MethodPatch + " /v1/projects/p1/sync/targets/t1":
+			state.patches = append(state.patches, body)
+			if v, ok := body["label"].(string); ok {
+				state.target.Label = v
+			}
+			if v, ok := body["prefix"].(string); ok {
+				state.target.Prefix = v
+			}
+			writeJSON(state.target, http.StatusOK)
+		case http.MethodDelete + " /v1/projects/p1/sync/targets/t1":
+			w.WriteHeader(http.StatusNoContent)
+		case http.MethodPost + " /v1/projects/p1/webhooks":
+			state.hook.Events = []string{"recording.ready"}
+			writeJSON(state.hook, http.StatusCreated)
+		case http.MethodGet + " /v1/projects/p1/webhooks/h1":
+			writeJSON(state.hook, http.StatusOK)
+		case http.MethodPatch + " /v1/projects/p1/webhooks/h1":
+			state.patches = append(state.patches, body)
+			if v, ok := body["events"].([]any); ok {
+				state.hook.Events = make([]string, len(v))
+				for i := range v {
+					state.hook.Events[i] = v[i].(string)
+				}
+			}
+			writeJSON(state.hook, http.StatusOK)
+		case http.MethodDelete + " /v1/projects/p1/webhooks/h1":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_signing_key" "key" {
+  project_id = "p1"
+  algorithm = "ES256"
+  label = "one"
+}
+resource "kixel_sync_target" "target" {
+  project_id = "p1"
+  url = "https://relay.example.com/token"
+  label = "one"
+  prefix = "one"
+}
+resource "kixel_webhook" "hook" {
+  project_id = "p1"
+  url = "https://hooks.example.com/path"
+  events = ["recording.ready"]
+}`, server.URL+"/v1"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("kixel_signing_key.key", "public_jwk", `{"kty":"EC","alg":"ES256","kid":"k1"}`),
+					resource.TestCheckResourceAttr("kixel_sync_target.target", "origin", "https://relay.example.com"),
+					resource.TestCheckResourceAttr("kixel_webhook.hook", "origin", "https://hooks.example.com"),
+				),
+			},
+			{
+				Config: fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_signing_key" "key" {
+  project_id = "p1"
+  algorithm = "ES256"
+  label = "two"
+}
+resource "kixel_sync_target" "target" {
+  project_id = "p1"
+  url = "https://relay.example.com/changed"
+  label = "two"
+  prefix = "two"
+}
+resource "kixel_webhook" "hook" {
+  project_id = "p1"
+  url = "https://hooks.example.com/changed"
+  events = ["recording.failed"]
+}`, server.URL+"/v1"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("kixel_signing_key.key", "label", "two"),
+					resource.TestCheckResourceAttr("kixel_sync_target.target", "prefix", "two"),
+					resource.TestCheckTypeSetElemAttr("kixel_webhook.hook", "events.*", "recording.failed"),
+				),
+			},
+			{
+				ResourceName:            "kixel_webhook.hook",
+				ImportState:             true,
+				ImportStateIdFunc:       func(_ *terraform.State) (string, error) { return "p1/h1", nil },
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"url", "secret"},
+			},
+		},
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	foundURLPatch := false
+	for _, patch := range state.patches {
+		if patch["url"] == "https://relay.example.com/changed" || patch["url"] == "https://hooks.example.com/changed" {
+			foundURLPatch = true
+		}
+	}
+	if !foundURLPatch {
+		t.Fatalf("path-only URL changes did not produce PATCH requests: %#v", state.patches)
+	}
+}
+
+func pointer(s string) *string { return &s }

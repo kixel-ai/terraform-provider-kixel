@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 
+	"golang.org/x/net/idna"
+
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -48,7 +50,7 @@ func (r *syncTargetResource) Schema(_ context.Context, _ resource.SchemaRequest,
 		"id":         schema.StringAttribute{MarkdownDescription: "Sync target ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 		"url":        schema.StringAttribute{MarkdownDescription: "The HTTPS relay URL, including its credential. Sensitive because the path may carry a credential.", Required: true, Sensitive: true, Validators: []validator.String{httpsURLValidator{sync: true}, stringvalidator.LengthBetween(1, 2000)}},
 		"prefix":     schema.StringAttribute{MarkdownDescription: "Broadcast path prefix relative to the project.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), Validators: []validator.String{prefixValidator{}, stringvalidator.LengthAtMost(200)}},
-		"label":      schema.StringAttribute{MarkdownDescription: "Human-readable label, trimmed and at most 100 characters.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), Validators: []validator.String{trimmedStringValidator{name: "label"}, stringvalidator.LengthAtMost(100)}},
+		"label":      schema.StringAttribute{MarkdownDescription: "Human-readable label, trimmed and at most 100 characters.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), Validators: []validator.String{trimmedStringValidator{name: "label"}, stringvalidator.UTF8LengthAtMost(100)}},
 		"enabled":    schema.BoolAttribute{MarkdownDescription: "Whether broadcasts are published to this target.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
 		"origin":     schema.StringAttribute{MarkdownDescription: "The URL origin returned by the API.", Computed: true},
 		"created_at": schema.StringAttribute{MarkdownDescription: "Creation time, RFC 3339.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
@@ -163,6 +165,9 @@ func normalizeOrigin(raw string) string {
 	}
 	scheme := strings.ToLower(u.Scheme)
 	host := strings.ToLower(u.Hostname())
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
+	}
 	port := u.Port()
 	if port == "443" {
 		port = ""

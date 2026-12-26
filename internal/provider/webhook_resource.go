@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -44,26 +46,15 @@ func (r *webhookResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 	resp.Schema = schema.Schema{MarkdownDescription: "An endpoint that receives a project's media and recording events.", Attributes: map[string]schema.Attribute{
 		"project_id":                 schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}, Validators: []validator.String{projectIDValidator{}}},
 		"id":                         schema.StringAttribute{MarkdownDescription: "Webhook endpoint ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-		"url":                        schema.StringAttribute{MarkdownDescription: "An HTTPS URL on a public hostname. Sensitive because it may carry a credential.", Required: true, Sensitive: true, Validators: []validator.String{httpsURLValidator{}, urlLengthValidator{}}},
-		"events":                     schema.SetAttribute{MarkdownDescription: "Events to deliver.", ElementType: types.StringType, Required: true, Validators: []validator.Set{eventsValidator{allowed: map[string]struct{}{webhookEvents[0]: {}, webhookEvents[1]: {}, webhookEvents[2]: {}, webhookEvents[3]: {}, webhookEvents[4]: {}, webhookEvents[5]: {}}}}},
-		"enabled":                    schema.BoolAttribute{MarkdownDescription: "Whether the endpoint receives deliveries.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
+		"url":                        schema.StringAttribute{MarkdownDescription: "An HTTPS URL on a public hostname. Sensitive because it may carry a credential.", Required: true, Sensitive: true, Validators: []validator.String{httpsURLValidator{}, stringvalidator.LengthAtMost(2000)}},
+		"events":                     schema.SetAttribute{MarkdownDescription: "Events to deliver, one or more of `broadcast.started`, `broadcast.ended`, `recording.started`, `recording.ready`, `recording.failed`, or `recording.deleted`.", ElementType: types.StringType, Required: true, Validators: []validator.Set{setvalidator.SizeAtLeast(1), setvalidator.ValueStringsAre(stringvalidator.OneOf(webhookEvents...))}},
+		"enabled":                    schema.BoolAttribute{MarkdownDescription: "Whether the endpoint receives deliveries. Repeated failures disable it, and the next apply re-enables it while this remains `true`.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
 		"origin":                     schema.StringAttribute{MarkdownDescription: "The URL origin returned by the API.", Computed: true},
 		"previous_secret_expires_at": schema.StringAttribute{MarkdownDescription: "When a rotated previous secret stops signing.", Computed: true},
 		"secret":                     schema.StringAttribute{MarkdownDescription: "The signing secret, returned only at creation.", Computed: true, Sensitive: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 	}}
 }
 
-type urlLengthValidator struct{}
-
-func (urlLengthValidator) Description(context.Context) string { return "at most 2000 characters" }
-func (urlLengthValidator) MarkdownDescription(ctx context.Context) string {
-	return "At most 2000 characters."
-}
-func (urlLengthValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
-	if !req.ConfigValue.IsNull() && !req.ConfigValue.IsUnknown() && len(req.ConfigValue.ValueString()) > 2000 {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid URL", "The URL must be at most 2000 characters.")
-	}
-}
 func (r *webhookResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	r.client = clientFrom(req.ProviderData, &resp.Diagnostics)
 }

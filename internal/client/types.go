@@ -49,12 +49,6 @@ type SpendCap struct {
 	SpendCapMicros *int64 `json:"spendCapMicros"`
 }
 
-type KeyScope struct {
-	Root      string   `json:"root"`
-	Publish   []string `json:"publish"`
-	Subscribe []string `json:"subscribe"`
-}
-
 type Key struct {
 	ID         string          `json:"id"`
 	Algorithm  string          `json:"algorithm"`

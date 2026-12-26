@@ -30,13 +30,13 @@ output "webhook_secret" {
 
 ### Required
 
-- `events` (Set of String) Events to deliver.
+- `events` (Set of String) Events to deliver, one or more of `broadcast.started`, `broadcast.ended`, `recording.started`, `recording.ready`, `recording.failed`, or `recording.deleted`.
 - `project_id` (String) The project's immutable ID.
 - `url` (String, Sensitive) An HTTPS URL on a public hostname. Sensitive because it may carry a credential.
 
 ### Optional
 
-- `enabled` (Boolean) Whether the endpoint receives deliveries.
+- `enabled` (Boolean) Whether the endpoint receives deliveries. Repeated failures disable it, and the next apply re-enables it while this remains `true`.
 
 ### Read-Only
 

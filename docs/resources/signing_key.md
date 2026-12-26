@@ -3,12 +3,12 @@
 page_title: "kixel_signing_key Resource - kixel"
 subcategory: ""
 description: |-
-  A key that signs the media tokens publishers and viewers present to the relay. Either generate one with algorithm, or register your own with public_key and sign tokens yourself.
+  A key that signs the media tokens publishers and viewers present to the relay. Either generate one with algorithm, or register your own with public_key and sign tokens yourself. Changing algorithm or public_key replaces the key and invalidates tokens it signed.
 ---
 
 # kixel_signing_key (Resource)
 
-A key that signs the media tokens publishers and viewers present to the relay. Either generate one with `algorithm`, or register your own with `public_key` and sign tokens yourself.
+A key that signs the media tokens publishers and viewers present to the relay. Either generate one with `algorithm`, or register your own with `public_key` and sign tokens yourself. Changing `algorithm` or `public_key` replaces the key and invalidates tokens it signed.
 
 ## Example Usage
 

@@ -296,7 +296,7 @@ resource "kixel_webhook" "test" {
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
 			{
-				// Created disabled: the create enables it, and the provider pauses it.
+				// Created disabled directly through the API.
 				Config: config(false, `"broadcast.started", "recording.ready"`),
 				Check: resource.ComposeAggregateTestCheckFunc(
 

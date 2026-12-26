@@ -49,7 +49,7 @@ func (r *signingKeyResource) Metadata(_ context.Context, req resource.MetadataRe
 
 func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "A key that signs the media tokens publishers and viewers present to the relay. Either generate one with `algorithm`, or register your own with `public_key` and sign tokens yourself.",
+		MarkdownDescription: "A key that signs the media tokens publishers and viewers present to the relay. Either generate one with `algorithm`, or register your own with `public_key` and sign tokens yourself. Changing `algorithm` or `public_key` replaces the key and invalidates tokens it signed.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": schema.StringAttribute{
 				MarkdownDescription: "The project's immutable ID.", Required: true,
@@ -75,11 +75,12 @@ func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"public_jwk": schema.StringAttribute{
 				MarkdownDescription: "The public JWK returned by the API. The server may add a `kid` and canonicalize fields.",
 				Computed:            true,
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"label": schema.StringAttribute{
 				MarkdownDescription: "Human-readable label, trimmed and at most 100 characters.",
 				Optional:            true, Computed: true, Default: stringdefault.StaticString(""),
-				Validators: []validator.String{trimmedStringValidator{name: "label"}, stringvalidator.LengthAtMost(100)},
+				Validators: []validator.String{trimmedStringValidator{name: "label"}, stringvalidator.UTF8LengthAtMost(100)},
 			},
 			"key_type": schema.StringAttribute{MarkdownDescription: "`symmetric` or `asymmetric`.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"enabled": schema.BoolAttribute{
@@ -250,18 +251,21 @@ func keyState(m *signingKeyModel, key *client.Key) {
 	m.Label = types.StringValue(key.Label)
 	m.Enabled = types.BoolValue(key.RevokedAt == nil)
 	m.CreatedAt = types.StringValue(key.CreatedAt)
-	if len(key.PublicKey) > 0 {
+	if key.Algorithm == "HS256" {
+		m.KeyType = types.StringValue("symmetric")
+	} else {
+		m.KeyType = types.StringValue("asymmetric")
+	}
+	if len(key.PublicKey) > 0 && string(key.PublicKey) != "null" {
 		m.PublicJWK = types.StringValue(string(key.PublicKey))
 		var jwk struct {
 			KTY string `json:"kty"`
 		}
-		if json.Unmarshal(key.PublicKey, &jwk) == nil {
-			if jwk.KTY == "oct" {
-				m.KeyType = types.StringValue("symmetric")
-			} else {
-				m.KeyType = types.StringValue("asymmetric")
-			}
+		if json.Unmarshal(key.PublicKey, &jwk) == nil && jwk.KTY == "oct" {
+			m.KeyType = types.StringValue("symmetric")
 		}
+	} else {
+		m.PublicJWK = types.StringNull()
 	}
 	if m.PublicKey.IsUnknown() {
 		m.PublicKey = types.StringNull()
