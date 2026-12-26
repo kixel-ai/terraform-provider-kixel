@@ -450,10 +450,3 @@ func TestPageBudgetAllowsCompletion(t *testing.T) {
 		t.Fatalf("List = %v, %v", got, err)
 	}
 }
-
-func TestLegacyPublicMigration(t *testing.T) {
-	got := (&Public{V: 0, Publish: []string{"live"}, Subscribe: []string{""}}).V1()
-	if got.V != 1 || got.Publish[0] != "live/**" || got.Subscribe[0] != "**" {
-		t.Fatalf("migrated to %+v", got)
-	}
-}

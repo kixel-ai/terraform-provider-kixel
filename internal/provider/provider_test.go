@@ -61,7 +61,7 @@ func init() {
 				return err
 			}
 			for _, p := range projects {
-				if !strings.HasPrefix(p.ID, testPrefix) && (p.Name == nil || !strings.HasPrefix(*p.Name, testPrefix)) {
+				if !strings.HasPrefix(p.ID, testPrefix) && !strings.HasPrefix(p.Name, testPrefix) {
 					continue
 				}
 				if err := c.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(p.ID)}); err != nil && !client.IsNotFound(err) {
