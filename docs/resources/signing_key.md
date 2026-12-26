@@ -4,27 +4,23 @@ page_title: "kixel_signing_key Resource - kixel"
 subcategory: ""
 description: |-
   A key that signs the media tokens publishers and viewers present to the relay. Either generate one with algorithm, or register your own with public_key and sign tokens yourself.
-  A key is immutable: changing anything but enabled replaces it, which invalidates every token it signed.
 ---
 
 # kixel_signing_key (Resource)
 
 A key that signs the media tokens publishers and viewers present to the relay. Either generate one with `algorithm`, or register your own with `public_key` and sign tokens yourself.
 
-A key is immutable: changing anything but `enabled` replaces it, which invalidates every token it signed.
-
 ## Example Usage
 
 ```terraform
-# A generated key: the API keeps it, and private_key holds the secret.
+# A generated key: private_key holds the secret returned by the API.
 resource "kixel_signing_key" "publish" {
   project_id = kixel_project.example.id
   algorithm  = "HS256"
   label      = "publishers"
-  publish    = ["live/**"]
 }
 
-# Your own key pair: register the public half and sign tokens yourself.
+# Register an asymmetric public JWK and sign tokens yourself.
 resource "kixel_signing_key" "external" {
   project_id = kixel_project.example.id
   public_key = file("${path.module}/public.jwk")
@@ -40,19 +36,18 @@ resource "kixel_signing_key" "external" {
 
 ### Optional
 
-- `algorithm` (String) Generate a key for this algorithm. `HS*` keys are symmetric secrets; the others are asymmetric key pairs. Exactly one of `algorithm` and `public_key` is required.
-- `enabled` (Boolean) Whether the relay accepts tokens signed by this key. A key is disabled before it is deleted.
-- `label` (String) Human-readable label. The API generates one when omitted.
-- `public_key` (String) Register this public key, a serialized public JWK, instead of generating one. Private parameters are refused.
-- `publish` (Set of String) Upper bound on the publish grants of tokens this key signs, as patterns relative to the project. Omit both `publish` and `subscribe` for no bound. Not available with `public_key`.
-- `subscribe` (Set of String) Upper bound on the subscribe grants of tokens this key signs, as patterns relative to the project. Not available with `public_key`.
+- `algorithm` (String) Generate a key for this algorithm. Exactly one of `algorithm` and `public_key` is required.
+- `enabled` (Boolean) Whether the relay accepts tokens signed by this key. Disabling a signing key permanently deletes all stream keys created by its media tokens, even if it is re-enabled later.
+- `label` (String) Human-readable label, trimmed and at most 100 characters.
+- `public_key` (String) Register this public key, as a JWK JSON object or base64url-encoded JWK. Private parameters and symmetric keys are refused.
 
 ### Read-Only
 
 - `created_at` (String) Creation time, RFC 3339.
 - `id` (String) Key ID, the `kid` in tokens it signs.
 - `key_type` (String) `symmetric` or `asymmetric`.
-- `private_key` (String, Sensitive) The generated private key as a serialized JWK: the shared secret of an `HS*` key, or the private half of a key pair. A symmetric key's secret is always readable, including after an import. An asymmetric private key is returned only at creation, so an imported one leaves this null. Null for `public_key` keys.
+- `private_key` (String, Sensitive) The generated private key as a serialized JWK. Symmetric keys remain readable after import. Imported asymmetric keys leave this null.
+- `public_jwk` (String) The public JWK returned by the API. The server may add a `kid` and canonicalize fields.
 
 ## Import
 

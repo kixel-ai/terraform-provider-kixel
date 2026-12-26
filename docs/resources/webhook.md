@@ -3,38 +3,25 @@
 page_title: "kixel_webhook Resource - kixel"
 subcategory: ""
 description: |-
-  An endpoint that receives a project's events: signed JSON callbacks, or Slack and Discord messages. See webhooks https://doc.moq.pro/webhooks for the events, payloads, signature, and retries. A project holds up to 10 endpoints.
-  Managing an endpoint needs a token with media:write; creating one or changing its url also needs keys:write.
+  An endpoint that receives a project's media and recording events.
 ---
 
 # kixel_webhook (Resource)
 
-An endpoint that receives a project's events: signed JSON callbacks, or Slack and Discord messages. See [webhooks](https://doc.moq.pro/webhooks) for the events, payloads, signature, and retries. A project holds up to 10 endpoints.
-
-Managing an endpoint needs a token with `media:write`; creating one or changing its `url` also needs `keys:write`.
+An endpoint that receives a project's media and recording events.
 
 ## Example Usage
 
 ```terraform
-# Signed JSON deliveries: verify each with secret.
 resource "kixel_webhook" "recordings" {
   project_id = kixel_project.example.id
   url        = "https://hooks.example.com/kixel"
   events     = ["recording.ready", "recording.failed"]
-  prefix     = "live"
 }
 
 output "webhook_secret" {
   value     = kixel_webhook.recordings.secret
   sensitive = true
-}
-
-# A readable message in a Slack channel.
-resource "kixel_webhook" "slack" {
-  project_id = kixel_project.example.id
-  url        = var.slack_webhook_url
-  format     = "slack"
-  events     = ["broadcast.started", "integration.webhook"]
 }
 ```
 
@@ -43,20 +30,20 @@ resource "kixel_webhook" "slack" {
 
 ### Required
 
-- `events` (Set of String) Event types to deliver, such as `broadcast.started` or `recording.ready`. `billing.*` events also need the project's owner and a token with `billing:read` reaching every project.
+- `events` (Set of String) Events to deliver.
 - `project_id` (String) The project's immutable ID.
-- `url` (String, Sensitive) Where deliveries go: an HTTPS URL on a public host, with no IP literal or user:password. A `slack` or `discord` endpoint takes that platform's incoming-webhook URL. Sensitive, since a URL can carry a credential. A token without `keys:write` reads back only the origin, so the configured URL is kept, as after an import by such a token.
+- `url` (String, Sensitive) An HTTPS URL on a public hostname. Sensitive because it may carry a credential.
 
 ### Optional
 
-- `enabled` (Boolean) Whether the endpoint receives deliveries. Repeated failures disable it; while this is `true`, the next apply re-enables it.
-- `format` (String) `json` signs each delivery with `secret`; `slack` and `discord` post an unsigned message to that platform. Fixed at creation: changing it replaces the endpoint.
-- `prefix` (String) Broadcast path prefix, relative to the project: media events for that path and everything beneath it. Defaults to `""`, every path. Null for an endpoint saved with a legacy pattern no prefix names, which receives no media events until one is set.
+- `enabled` (Boolean) Whether the endpoint receives deliveries.
 
 ### Read-Only
 
 - `id` (String) Webhook endpoint ID.
-- `secret` (String, Sensitive) The `whsec_...` key that signs `json` deliveries. Returned only at creation, so an imported endpoint leaves this null. It never changes; to rotate it, create a replacement endpoint as [webhooks](https://doc.moq.pro/webhooks) describes.
+- `origin` (String) The URL origin returned by the API.
+- `previous_secret_expires_at` (String) When a rotated previous secret stops signing.
+- `secret` (String, Sensitive) The signing secret, returned only at creation.
 
 ## Import
 
