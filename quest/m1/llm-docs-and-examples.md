@@ -75,3 +75,5 @@ file, and `docs/` + `llms.txt` regenerate with zero diff.
 - [Add kixel_project_token resource for least-privilege app backends](/quest/m1/project-token-resource.md) - included in `llms.txt` and least-privilege token guide when landed
 - [Add zero-downtime secret rotation for webhooks and auth endpoints](/quest/m1/zero-downtime-secret-rotation.md) - included in `llms.txt` and zero-downtime rotation guide when landed
 - [Add kixel_transcode_rule and kixel_transcribe_rule resources](/quest/m1/transcode-and-transcribe-rules.md) - included in `llms.txt` and validated examples when landed
+- [Add zero-destruction moq_* to kixel_* MoveState and v0-to-v1 UpgradeState](/quest/m0/v2-contract-sync/state-migration-safety.md) - documents the `moved {}` and `import {}` upgrade path in Registry guides
+- [Add Terraform 1.11+ WriteOnly (*_wo) secret attributes for zero-secret state](/quest/m1/write-only-secrets.md) - included in `llms.txt` and secret-hygiene guides when landed

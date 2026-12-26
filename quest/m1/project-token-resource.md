@@ -50,7 +50,9 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/tokens.rs`,
       token returned only at creation; null after `terraform import`).
     - `created_at` (`Computed`, `UseStateForUnknown`), `created_by` (`Computed`,
       `UseStateForUnknown`), `last_used_at` (`Computed`).
-  - `ValidateConfig`:
+  - `ValidateConfig` (guarding `IsUnknown()` on `read`, `write`, and their
+    elements so unknown variable/expression lists never fail `validate` or
+    `plan`):
     - Require at least one pattern across `read` and `write`.
     - Validate each pattern against `ProjectPermissions` (`rs/model/src/auth.rs`:
       max 64 patterns per list, max 16 segments, segment length 1–128, URL

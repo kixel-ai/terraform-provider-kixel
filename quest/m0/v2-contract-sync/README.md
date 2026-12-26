@@ -10,7 +10,8 @@ and drift bugs.
 ## Plan
 
 Split into three parallel resource-surface quests backed by offline `httptest`
-provider tests, followed by a single cutover quest that flips endpoint
+provider tests, followed by a zero-destruction state-migration quest
+(`MoveState` + `UpgradeState`) and a single cutover quest that flips endpoint
 defaults and acceptance CI to `kixel.wtf` / `kixel.ai` and closes issues
 [#8](https://github.com/moq-dev/terraform-provider-moq/issues/8) and
 [#10](https://github.com/moq-dev/terraform-provider-moq/issues/10).

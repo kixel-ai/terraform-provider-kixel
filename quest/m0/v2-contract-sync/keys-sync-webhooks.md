@@ -41,18 +41,43 @@ Implementation:
     remove from state on `404` on either the key read or the symmetric private
     key fetch.
   - Switch `Update` to `PATCH /v1/projects/{pid}/keys/{id}` sending only
-    changed `label` and/or `enabled`; skip the API call when neither changed
-    (fixing the post-import `409 invalid_state` bug on `public_key` keys).
+    changed `label` and/or `enabled`; when neither changed (e.g. recording a
+    matching `public_key` after import), skip `PATCH` and copy all computed
+    fields (`revoked_at`, `public_jwk`, `can_sign`, `managed`, `created_at`,
+    `private_key`) from `state` so no field is left `Unknown` in state (fixing
+    the post-import `409 invalid_state` bug on `public_key` keys).
+  - Replace legacy `replaceIfKnown()` on `public_key` (which silently corrupts
+    state without replacing the key on Kixel when switching a generated key to
+    `public_key` or when supplying a *different* `public_key` after import!)
+    with `ModifyPlan` / plan-modifier checks: adding `public_key` when
+    `state.CanSign == true` must always trigger `RequiresReplace`, and when
+    `state.PublicKey` is null on an imported asymmetric key (`can_sign ==
+    false`), compare the configured `public_key`'s JWK key material (`kty`,
+    `crv`, `x`, `y`) against `state.PublicJwk` and trigger `RequiresReplace`
+    whenever they differ (guarding `req.Plan.Raw.IsNull()` on destroy and
+    `IsUnknown()` values). Use `[stringplanmodifier.UseStateForUnknown(),
+    stringplanmodifier.RequiresReplaceIfConfigured()]` on `algorithm`.
+  - Handle `Create` with `enabled = false` safely: `/v1` `POST /keys` and
+    `POST /keys/import` do not accept `enabled` and always create keys enabled,
+    so after `POST` succeeds, populate every attribute with known values (zero
+    `Unknown` fields, including the irreplaceable asymmetric `private_key` and
+    `enabled = true`) and call `resp.State.Set` *before* calling `PATCH
+    /keys/{id} {"enabled": false}`, preventing orphaned live enabled keys on
+    mid-create failure.
   - Switch `Delete` to direct `DELETE /v1/projects/{pid}/keys/{id}` (no prior
     disable call needed, eliminating the disable-then-fail-delete partial
     failure). Surface a clear diagnostic on `409 invalid_state` if someone
     imports and tries to delete the project's managed Dashboard previews key.
   - Read `privateKey` directly from `POST /v1/projects/{pid}/keys` on create
     (v2 returns it for both `HS256` and asymmetric keys, eliminating the extra
-    create-time fetch); for post-import `Read` of symmetric keys, call
-    `POST /v1/projects/{pid}/keys/{id}/private` with `Safe: true` so transient
-    `503`/connection drops retry cleanly, and map response fields `revokedAt`,
-    `canSign`, `managed`, `publicKey` (`public_jwk`).
+    create-time fetch); `/v1` `SigningKey` has no `keyType` field, so for
+    post-import `Read` gate `POST /v1/projects/{pid}/keys/{id}/private` (with
+    `Safe: true`) strictly on `state.PrivateKey.IsNull() && key.Algorithm ==
+    "HS256" && key.CanSign` (avoiding `409 invalid_state` on asymmetric or
+    managed keys and unnecessary `KeyRevealed` audit events, and surfacing an
+    actionable `403` hint if a read-only token lacks `write:keys`), and map
+    response fields `revokedAt`, `canSign`, `managed`, `publicKey`
+    (`public_jwk`).
   - Validate `public_key` parses as JWK JSON (or base64url JWK), rejects all
     private/symmetric secret parameters (`d`, `k`, `p`, `q`, `dp`, `dq`, `qi`,
     `oth`) and `kty: "oct"` (keeping non-sensitive `public_key` strictly for
@@ -93,12 +118,18 @@ Implementation:
     `!plan.URL.Equal(state.URL)` (including the first apply after import when
     state holds only the withheld origin), always send `url` in `PATCH
     /v1/projects/{pid}/webhooks/{id}` (still skipping `PATCH` when
-    `len(patch) == 0`, e.g., when nothing changed).
+    `len(patch) == 0`, copying prior computed fields (`origin`,
+    `previous_secret_expires_at`, `secret`) from `state` so no field is left
+    `Unknown` in state).
 - **Tests, examples, docs:**
   - Add offline `httptest` provider tests covering CRUD, import, post-import
     apply (including a path-only `url` change on the same origin sending
-    `PATCH` with `url`), `:443` origin handling, out-of-band origin drift, JWK
-    private-key rejection & formatting stability, invalid events/URLs, and
+    `PATCH` with `url`), generated→BYO `public_key` replacement and post-import
+    mismatched `public_key` replacement, `kixel_signing_key` `Create` with
+    `enabled = false` failing mid-create `PATCH` and preserving full state +
+    `private_key`, `HS256` vs asymmetric `POST .../private` gating and `403`
+    hint, `:443` origin handling, out-of-band origin drift, JWK private-key
+    rejection & formatting stability, invalid events/URLs, and
     `404`/`409`/`503`.
   - Update `TestAccSigningKey`, `TestAccSyncTarget`, `TestAccWebhook`,
     affected `examples/`, and regenerate `docs/`.

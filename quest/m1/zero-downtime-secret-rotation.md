@@ -42,12 +42,19 @@ and `rs/api/src/v1/access.rs` (`rotate_endpoint`):
     only sent when rotating) to both `kixel_webhook` and `kixel_auth_endpoint`.
   - Replace `stringplanmodifier.UseStateForUnknown()` on `secret` and
     `previous_secret_expires_at` with a custom `planmodifier.String` that
-    preserves prior state whenever `secret_rotation_version` is unchanged or
-    removed (null), and marks both attributes `(known after apply)` **only when
-    the planned `secret_rotation_version` is non-null and differs from prior
-    state**, so downstream secret-manager resources plan an update on rotation
-    without spurious updates or unknown-value errors when `secret_rotation_version`
-    is removed from config.
+    returns early on create (`req.State.Raw.IsNull()`) and destroy
+    (`req.Plan.Raw.IsNull()`), preserves prior state whenever
+    `secret_rotation_version` is known-unchanged or removed (null), and marks
+    both attributes `(known after apply)` whenever the planned
+    `secret_rotation_version` is **`Unknown`** (e.g., driven by
+    `time_rotating.x.rfc3339`) or non-null and different from prior state, so
+    downstream secret-manager resources plan an update on rotation without
+    spurious updates or unknown-value errors when `secret_rotation_version` is
+    removed from config.
+  - In `Read`, coalesce `secret_rotation_overlap_seconds` from `null` → `86400`
+    (matching its schema default, since `/v1` does not store overlap settings)
+    so `terraform import` never plans a spurious `null -> 86400` diff or fails
+    `ImportStateVerify`.
   - In `Update`:
     - If non-rotation fields changed, run `PATCH /webhooks/{id}` or
       `PUT /auth/endpoint` (`Safe: true`) first and save the updated state
@@ -62,9 +69,10 @@ and `rs/api/src/v1/access.rs` (`rotate_endpoint`):
       of double-rotating and invalidating it.
     - Store `plan.SecretRotationVersion`, `RotatedSecret.Secret`, and
       `RotatedSecret.PreviousSecretExpiresAt` in state (if
-      `plan.SecretRotationVersion` was removed / set to null, store null without
-      calling `/rotate` and preserve `state.Secret` and
-      `state.PreviousSecretExpiresAt`).
+      `plan.SecretRotationVersion` was removed / set to null and no API call
+      ran, store null without calling `/rotate` and preserve all computed
+      fields from `state` — `origin`, `secret`, `previous_secret_expires_at`,
+      and `updated_at` — so no field is left `Unknown`).
   - Document in `kixel_auth_endpoint` that the resource is a per-project
     singleton — never use `create_before_destroy` replacement on it; bump
     `secret_rotation_version` to rotate with dual-signed Standard Webhooks
@@ -73,16 +81,18 @@ and `rs/api/src/v1/access.rs` (`rotate_endpoint`):
 - **Tests, examples, docs:**
   - Add offline `httptest` provider tests for both `kixel_webhook` and
     `kixel_auth_endpoint` covering: ordinary updates preserving `secret` with
-    zero `/rotate` calls, removing `secret_rotation_version` from config
-    without calling `/rotate` or erroring on unknown `secret`, bumping
-    `secret_rotation_version` calling `POST .../rotate` with `Idempotency-Key`
-    and `overlapSeconds` and updating `secret` + `previous_secret_expires_at`
-    in place, mid-body retry replaying the rotated secret, `overlapSeconds = 0`
-    returning `previousSecretExpiresAt: null`, combined field+rotation update
-    persisting partial state with the old `secret_rotation_version`/`secret` on
-    rotate failure and asserting the next plan still triggers `/rotate`, and
-    invalid `secret_rotation_overlap_seconds` (`< 0` or `> 604800`) failing
-    `validate`.
+    zero `/rotate` calls, post-import `secret_rotation_overlap_seconds = 86400`
+    fidelity with zero spurious diff, `Unknown` `secret_rotation_version` (e.g.
+    `time_rotating`) marking `secret` and `previous_secret_expires_at` unknown,
+    removing `secret_rotation_version` from config without calling `/rotate` or
+    erroring on unknown computed fields, bumping `secret_rotation_version`
+    calling `POST .../rotate` with `Idempotency-Key` and `overlapSeconds` and
+    updating `secret` + `previous_secret_expires_at` in place, mid-body retry
+    replaying the rotated secret, `overlapSeconds = 0` returning
+    `previousSecretExpiresAt: null`, combined field+rotation update persisting
+    partial state with the old `secret_rotation_version`/`secret` on rotate
+    failure and asserting the next plan still triggers `/rotate`, and invalid
+    `secret_rotation_overlap_seconds` (`< 0` or `> 604800`) failing `validate`.
   - Update `examples/`, update the rotation Registry guide in
     `templates/guides/` if present, and regenerate `docs/` via `just docs`.
 
