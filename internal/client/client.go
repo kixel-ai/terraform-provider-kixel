@@ -273,7 +273,10 @@ func retryable(method string, status int, code string, safe bool) bool {
 	case http.StatusConflict:
 		return code == "held"
 	case http.StatusServiceUnavailable:
-		return safe || method == http.MethodPatch && code == "unavailable"
+		if method == http.MethodPatch {
+			return code == "unavailable"
+		}
+		return safe
 	case http.StatusRequestTimeout, http.StatusTooEarly:
 		return safe
 	case http.StatusNotImplemented, http.StatusHTTPVersionNotSupported:
