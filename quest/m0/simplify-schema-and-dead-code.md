@@ -31,11 +31,13 @@ high-leverage schema cuts and dead-code deletion):
   Declarative resource state must stay independent of which API token ran
   `plan`, eliminating spurious refresh drift across mixed-role CI tokens.
   (Rejected: exposing every `/v1` response field on the managed resource.)
-- ✅ Drop the redundant per-item `project` attribute from `data.kixel_usage`
-  (every returned row already belongs to the required `project_id` input) and
-  keep `granularity`, `from`, and `to` strictly `Optional` (never `Computed`,
-  avoiding perpetual `now`-timestamp plan churn when omitted). (Rejected:
-  repeating `project_id` on every row of a potentially 10,000-row list.)
+- ✅ Drop `data.kixel_usage` and `data.kixel_recordings` completely (decided
+  2026-12-27 in `VISION.md`, maintainer-delegated), keeping only
+  `data.kixel_project` as a real IaC lookup. Billing rows and live recording
+  lists belong in the Kixel CLI and MCP, not `tfstate` (deliberate reversal of
+  `buckets-recordings-usage.md`'s data-source clauses without editing that
+  claimed quest mid-flight). (Rejected: syncing and shipping both observational
+  data sources in `v0.1.0`.)
 - ✅ Delete dead `client.Find`, collapse `each` directly into `client.List[T]`,
   and delete `Client.WithMaxPages`, the unused `maxPages` field, and
   `objectAsOptions` rather than carrying unused pre-v2 pagination search and
@@ -77,9 +79,12 @@ Implementation:
     `Optional: true, Computed: true, Default: []` so omitting one set never
     triggers `null` vs `[]` inconsistency and removing the attribute from HCL
     resets it cleanly to `[]`.
-  - **`data.kixel_usage`:** Keep `granularity`, `from`, and `to` strictly
-    `Optional` (never `Computed`), and drop the redundant per-item `project`
-    attribute.
+  - **Drop `data.kixel_usage` and `data.kixel_recordings`:** Delete both data
+    sources from `internal/provider/data_sources.go` and `provider.go`, remove
+    their `Recording` and `Usage` client types (`internal/client/types.go`),
+    tests, `examples/data-sources/kixel_{recordings,usage}/`, generated
+    `docs/data-sources/{recordings,usage}.md`, and mentions in `README.md` and
+    `templates/index.md.tmpl` (keeping only `data.kixel_project`).
 - **Deduplicate shared helpers from `v2-contract-sync` & delete post-sync dead
   code (`internal/client/`, `internal/provider/`):**
   - Consolidate only the helpers duplicated across the parallel
@@ -103,8 +108,8 @@ Implementation:
     unknown `bucket_id` / destroy safety in `ModifyPlan`,
     `kixel_auth_endpoint.timeout_ms` omission/reset, `kixel_public_access`
     single-set omission/reset, `resource.kixel_project` omitting `role`, and
-    `data.kixel_usage` omitting per-item `project`), and regenerate `docs/` via
-    `just docs`.
+    removing `data.kixel_usage` / `data.kixel_recordings`), and regenerate
+    `docs/` via `just docs`.
 
 Verification: `just ci` passes with offline mock tests covering all simplified
 schemas and `go test -race ./...` green after dead-code removal.
@@ -115,5 +120,4 @@ schemas and `go test -race ./...` green after dead-code removal.
 
 ## Related
 
-- [Switch provider defaults and acceptance CI to kixel.ai / kixel.wtf](/quest/m0/v2-contract-sync/kixel-cutover.md) - runs staging acceptance across the simplified `m0` schemas
-- [Ship cold-start LLM docs, generated llms.txt, and validated examples](/quest/m1/llm-docs-and-examples.md) - reflects the simplified schemas in `llms.txt` and Registry docs
+- [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - reflects the simplified `v0.1.0` schemas in Registry docs and validated examples

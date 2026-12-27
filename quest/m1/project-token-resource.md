@@ -106,8 +106,12 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/tokens.rs`,
     showing a least-privilege media-token minter (`write = ["keys/*/token"]`)
     plus two-resource overlap rotation, and run `just docs`.
 
-Verification: `just ci` passes with offline mock tests and example schema
-checks covering `kixel_project_token`.
+Verification: `just ci` passes with offline mock tests and validated examples
+covering `kixel_project_token`.
+
+## Waiting
+
+- kixel-ai/terraform-provider-kixel: publish and dogfood `v0.1.0` before expanding `m1` (`VISION.md`). Check: `gh release view v0.1.0 --repo kixel-ai/terraform-provider-kixel` exits 0.
 
 ## Required
 
@@ -115,4 +119,4 @@ checks covering `kixel_project_token`.
 
 ## Related
 
-- [Ship cold-start LLM docs, generated llms.txt, and validated examples](/quest/m1/llm-docs-and-examples.md) - includes `kixel_project_token` in `llms.txt` and validated examples
+- [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - establishes Registry doc and example validation standards for `kixel_project_token`

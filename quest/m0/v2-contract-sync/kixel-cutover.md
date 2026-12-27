@@ -38,8 +38,8 @@ Implementation:
 - Expand `internal/provider/resources_test.go` acceptance tests to cover all
   synced resources (`kixel_project`, `kixel_public_access`, `kixel_session_limits`,
   `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_recording_rule`,
-  `kixel_webhook`) and data sources (`kixel_project`,
-  `kixel_recordings`, `kixel_usage`) against `https://api.kixel.wtf/v1` (`kixel_bucket`
+  `kixel_webhook`) and data source (`data.kixel_project`)
+  against `https://api.kixel.wtf/v1` (`kixel_bucket`
   remains covered by the offline `httptest` suite unless staging S3 credentials
   are provisioned), and run `just acc` locally + confirm green `Tests` CI on
   both Terraform and OpenTofu.
@@ -54,6 +54,7 @@ Implementation:
 ## Required
 
 - [Add standalone buckets and sync recording rules, recordings, and usage](/quest/m0/v2-contract-sync/buckets-recordings-usage.md) - bucket, recording rule, recordings, and usage surfaces synced to `/v1`
+- [Simplify pre-1.0 schemas and delete post-sync dead client code](/quest/m0/simplify-schema-and-dead-code.md) - drops `data.kixel_usage`/`data.kixel_recordings` and settles final `v0.1.0` schemas before cutover acceptance runs
 
 ## Closes
 

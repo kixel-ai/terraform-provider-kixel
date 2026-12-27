@@ -1,7 +1,8 @@
 {
   description = "Terraform provider development shell";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.quest.url = "github:kixel-ai/quest";
+  inputs.nixpkgs.follows = "quest/nixpkgs";
 
   outputs =
     { nixpkgs, ... }:
@@ -9,7 +10,6 @@
       devShells = nixpkgs.lib.genAttrs [
         "x86_64-linux"
         "aarch64-linux"
-        "x86_64-darwin"
         "aarch64-darwin"
       ] (system:
         let
