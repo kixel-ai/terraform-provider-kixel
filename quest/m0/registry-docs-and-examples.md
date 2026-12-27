@@ -34,9 +34,12 @@ Implementation:
     frontmatter `description` renders cleanly without stripped raw URLs or
     callout tokens.
 - **Examples & provider index (`examples/`, `templates/index.md.tmpl`, `README.md`):**
-  - Update `examples/quickstart/main.tf` to show version-constraint guidance
-    and a `sensitive = true` `private_key` output so quickstart users can mint
-    media tokens immediately.
+  - Update `examples/quickstart/main.tf` and `examples/provider/provider.tf`
+    to pin `version = "~> 0.1.0"` (locking to patch updates so breaking 0.x
+    minor releases are never pulled implicitly, and ensuring the tagged `v0.1.0`
+    Registry docs publish with the constraint already in place), and add a
+    `sensitive = true` `private_key` output to `examples/quickstart/main.tf` so
+    quickstart users can mint media tokens immediately.
   - Add concise sections in `templates/index.md.tmpl` covering Organization vs
     Project token permissions (including `Owner` role on `kixel_project`
     destroy and `write:recording` + `write:recordings` for `force_destroy`)
@@ -67,5 +70,4 @@ and `docs/` regenerate via `just docs` with zero diff.
 
 ## Related
 
-- [Add kixel_project_token resource for least-privilege app backends](/quest/m1/project-token-resource.md) - post-`v0.1.0` resource added to Registry docs and validated examples when landed
-- [Add kixel_transcode_rule and kixel_transcribe_rule resources](/quest/m1/transcode-and-transcribe-rules.md) - post-`v0.1.0` resources added to Registry docs and validated examples when landed
+- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - cuts and verifies `v0.1.0` once Registry docs and validated examples land
