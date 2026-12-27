@@ -28,7 +28,6 @@ func clientFrom(data any, diags *diag.Diagnostics) *client.Client {
 	return c
 }
 
-
 func stringSet(values []string) types.Set {
 	elems := make([]attr.Value, len(values))
 	for i, v := range values {
