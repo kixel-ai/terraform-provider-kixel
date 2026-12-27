@@ -1,12 +1,11 @@
-# [S] Simplify pre-1.0 schemas, drop non-IaC data sources, and delete dead code
+# [S] Simplify pre-1.0 schemas and delete post-sync dead client code
 
 ## Goal
 
 Cut redundant, drifting, and crash-prone pre-1.0 schema attributes across the
-settled `m0` resources, remove the non-IaC `data.kixel_usage` and
-`data.kixel_recordings` data sources (keeping only `data.kixel_project`), and
-delete the client/provider code left dead once `v2-contract-sync` finishes
-switching every resource to single-item `GET`.
+settled `m0` resources and data sources before publishing 1.0, and delete the
+client/provider code left dead once `v2-contract-sync` finishes switching every
+resource to single-item `GET`.
 
 ## Plan
 
@@ -32,24 +31,23 @@ high-leverage schema cuts and dead-code deletion):
   Declarative resource state must stay independent of which API token ran
   `plan`, eliminating spurious refresh drift across mixed-role CI tokens.
   (Rejected: exposing every `/v1` response field on the managed resource.)
-- ✅ Drop `data.kixel_usage` and `data.kixel_recordings` pre-1.0, keeping only
-  `data.kixel_project` (decided 2026-12-27, maintainer `/quest-plan`).
-  Pulling up to 10,000 billing meter/tier rows or ephemeral recording lists
-  into Terraform state is an operational/observability query that belongs in
-  the Kixel CLI/SDK, not IaC state, and has already required a full breaking
-  API rewrite. (Rejected: keeping `data.kixel_usage` and
-  `data.kixel_recordings` in the provider.)
-- ✅ Delete dead `client.Find`, collapse `each` directly into `client.List[T]`
-  (kept for the `kixel_project` acceptance sweeper), and delete
-  `Client.WithMaxPages`, the unused `maxPages` field, and `objectAsOptions`
-  rather than carrying unused pre-v2 pagination search and copy helpers.
-- ✅ Narrow client-side validators in `internal/provider/validators.go` to
-  checks that prevent Terraform plan/apply drift traps (whitespace/slash
-  trimming diffs, canonical origin comparison, JWK equivalence, and
-  `project_id` path safety) and drop hardcoded server-policy lists
-  (`reservedProjectIDs`, exhaustive `meter`/`tier` `OneOf` tables, and
-  duplicated URL/prefix/name validators) so `/v1` stays the single source of
-  truth without drifting when slugs, policies, or extensible enums change.
+- ✅ Drop `data.kixel_usage` and `data.kixel_recordings` completely (decided
+  2026-12-27 in `VISION.md`, maintainer-delegated), keeping only
+  `data.kixel_project` as a real IaC lookup. Billing rows and live recording
+  lists belong in the Kixel CLI and MCP, not `tfstate` (deliberate reversal of
+  `buckets-recordings-usage.md`'s data-source clauses without editing that
+  claimed quest mid-flight). (Rejected: syncing and shipping both observational
+  data sources in `v0.1.0`.)
+- ✅ Delete dead `client.Find`, collapse `each` directly into `client.List[T]`,
+  and delete `Client.WithMaxPages`, the unused `maxPages` field, and
+  `objectAsOptions` rather than carrying unused pre-v2 pagination search and
+  copy helpers.
+- ✅ Drop hardcoded client-side server-policy lists (`reservedProjectIDs` from
+  `projects-access-limits.md` and exhaustive `meter`/`tier` `OneOf` tables from
+  `buckets-recordings-usage.md`, if those PRs still carry them when they land)
+  during `validators.go` consolidation so `/v1` stays the single source of truth
+  without drifting when slugs, meters, or tiers change (deliberate reversal of
+  those two sync-quest clauses without editing the claimed files mid-flight).
 
 Implementation:
 
@@ -81,25 +79,23 @@ Implementation:
     `Optional: true, Computed: true, Default: []` so omitting one set never
     triggers `null` vs `[]` inconsistency and removing the attribute from HCL
     resets it cleanly to `[]`.
-  - **`data.kixel_usage` & `data.kixel_recordings`:** Remove both data sources
-    from `internal/provider/data_sources.go`, unregister them in
-    `internal/provider/provider.go` (leaving only `data.kixel_project`), delete
-    `client.Usage` and `client.Recording` from `internal/client/types.go`,
-    delete `examples/data-sources/kixel_usage/`,
-    `examples/data-sources/kixel_recordings/`, `docs/data-sources/usage.md`,
-    and `docs/data-sources/recordings.md`, remove their offline mock and
-    acceptance test cases, and drop mentions from `README.md` and
-    `templates/index.md.tmpl`.
+  - **Drop `data.kixel_usage` and `data.kixel_recordings`:** Delete both data
+    sources from `internal/provider/data_sources.go` and `provider.go`, remove
+    their `Recording` and `Usage` client types (`internal/client/types.go`),
+    tests, `examples/data-sources/kixel_{recordings,usage}/`, generated
+    `docs/data-sources/{recordings,usage}.md`, and mentions in `README.md` and
+    `templates/index.md.tmpl` (keeping only `data.kixel_project`).
 - **Deduplicate shared helpers from `v2-contract-sync` & delete post-sync dead
   code (`internal/client/`, `internal/provider/`):**
-  - Consolidate duplicated validators in `internal/provider/validators.go`
-    (merging duplicate HTTPS URL, prefix, and trimmed-string validators and
-    dropping any hardcoded server-policy lists such as `reservedProjectIDs` or
-    exhaustive `meter`/`tier` `OneOf` tables), one `normalizeOrigin`/withheld-URL
-    helper (`kixel_webhook`, `kixel_auth_endpoint`, `kixel_bucket`), shared
-    `importParts`/single-ID import in `common.go`, and one `resolveConfig`
-    helper in `internal/provider/provider.go` (no CRUD framework or generic
-    wrappers).
+  - Consolidate only the helpers duplicated across the parallel
+    `v2-contract-sync` PRs (`#31`/`#32`/`#33`): shared validators in
+    `internal/provider/validators.go` (dropping any hardcoded server-policy
+    lists such as `reservedProjectIDs` or exhaustive `meter`/`tier` `OneOf`
+    tables if still present), one `normalizeOrigin`/withheld-URL helper
+    (`kixel_webhook`, `kixel_sync_target`, `kixel_auth_endpoint`,
+    `kixel_bucket`), shared `importParts`/single-ID import in `common.go`, and
+    one `resolveConfig` helper in `internal/provider/provider.go` (no CRUD
+    framework or generic wrappers).
   - Delete `client.Find`, collapse `each` directly into `client.List[T]`, and
     delete `Client.WithMaxPages`, the unused `maxPages` field, its loop check,
     and its page-limit tests (the repeated-cursor cycle check already bounds
@@ -111,16 +107,17 @@ Implementation:
     (covering `kixel_recording_rule` BYOB creation without specifying `format`,
     unknown `bucket_id` / destroy safety in `ModifyPlan`,
     `kixel_auth_endpoint.timeout_ms` omission/reset, `kixel_public_access`
-    single-set omission/reset, and `resource.kixel_project` omitting `role`),
-    and regenerate `docs/` via `just docs`.
+    single-set omission/reset, `resource.kixel_project` omitting `role`, and
+    removing `data.kixel_usage` / `data.kixel_recordings`), and regenerate
+    `docs/` via `just docs`.
 
 Verification: `just ci` passes with offline mock tests covering all simplified
 schemas and `go test -race ./...` green after dead-code removal.
 
 ## Required
 
-- [Add standalone buckets and sync recording rules, recordings, and usage](/quest/m0/v2-contract-sync/buckets-recordings-usage.md) - settles `kixel_recording_rule` and moves recording rules off `client.Find`
+- [Add standalone buckets and sync recording rules, recordings, and usage](/quest/m0/v2-contract-sync/buckets-recordings-usage.md) - settles `kixel_recording_rule` and `data.kixel_usage` and moves recording rules off `client.Find`
 
 ## Related
 
-- [Switch provider defaults and acceptance CI to kixel.ai / kixel.wtf](/quest/m0/v2-contract-sync/kixel-cutover.md) - runs staging acceptance across the simplified `m0` schemas
+- [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - reflects the simplified `v0.1.0` schemas in Registry docs and validated examples
