@@ -30,6 +30,15 @@ type AuthEndpoint struct {
 	Secret                  string  `json:"secret"`
 }
 
+type RotateSecretInput struct {
+	OverlapSeconds *int64 `json:"overlapSeconds,omitempty"`
+}
+
+type RotatedSecret struct {
+	Secret                  string  `json:"secret"`
+	PreviousSecretExpiresAt *string `json:"previousSecretExpiresAt"`
+}
+
 type Key struct {
 	ID         string          `json:"id"`
 	Algorithm  string          `json:"algorithm"`
@@ -75,16 +84,6 @@ type RecordingRefusal struct {
 	Reason string `json:"reason"`
 	By     string `json:"by"`
 	Since  string `json:"since"`
-}
-
-type SyncTarget struct {
-	ID        string `json:"id"`
-	Label     string `json:"label"`
-	Origin    string `json:"origin"`
-	Prefix    string `json:"prefix"`
-	Enabled   bool   `json:"enabled"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
 }
 
 type Webhook struct {

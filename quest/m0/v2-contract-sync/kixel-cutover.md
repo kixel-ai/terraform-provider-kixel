@@ -38,8 +38,8 @@ Implementation:
 - Expand `internal/provider/resources_test.go` acceptance tests to cover all
   synced resources (`kixel_project`, `kixel_public_access`, `kixel_session_limits`,
   `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_recording_rule`,
-  `kixel_sync_target`, `kixel_webhook`) and data sources (`kixel_project`,
-  `kixel_recordings`, `kixel_usage`) against `https://api.kixel.wtf/v1` (`kixel_bucket`
+  `kixel_webhook`) and data source (`data.kixel_project`)
+  against `https://api.kixel.wtf/v1` (`kixel_bucket`
   remains covered by the offline `httptest` suite unless staging S3 credentials
   are provisioned), and run `just acc` locally + confirm green `Tests` CI on
   both Terraform and OpenTofu.
@@ -50,6 +50,11 @@ Implementation:
 ## Waiting
 
 - moq-dev/moq.pro: production `https://kixel.ai` must serve the dashboard and `https://doc.kixel.ai` the docs before the provider links to them, which happens in Step 2 of its `quest/m2/v2/live-cutover.md`. On 2026-12-25 `https://kixel.ai/settings/tokens` returned 404 (staging `https://kixel.wtf/settings/tokens` returned 200) and `doc.kixel.ai` did not resolve, while `https://api.kixel.ai/v1` already answered. Cleared once `curl -s -o /dev/null -w '%{http_code}\n'` prints 200 for `https://kixel.ai/project`, `https://kixel.ai/settings/tokens`, and `https://doc.kixel.ai/quickstart`.
+
+## Required
+
+- [Add standalone buckets and sync recording rules, recordings, and usage](/quest/m0/v2-contract-sync/buckets-recordings-usage.md) - bucket, recording rule, recordings, and usage surfaces synced to `/v1`
+- [Simplify pre-1.0 schemas and delete post-sync dead client code](/quest/m0/simplify-schema-and-dead-code.md) - drops `data.kixel_usage`/`data.kixel_recordings` and settles final `v0.1.0` schemas before cutover acceptance runs
 
 ## Closes
 

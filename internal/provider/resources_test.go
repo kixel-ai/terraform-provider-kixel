@@ -219,51 +219,6 @@ data "kixel_usage" "test" {
 	})
 }
 
-func TestAccSyncTarget(t *testing.T) {
-	project := testProjectName()
-	config := func(label, prefix string) string {
-		return fmt.Sprintf(`
-resource "kixel_project" "test" {
-  name = %q
-}
-
-resource "kixel_sync_target" "test" {
-  project_id = kixel_project.test.id
-  url        = "https://relay.example.com/acceptance?jwt=secret"
-  label      = %q
-  prefix     = %q
-}
-`, project, label, prefix)
-	}
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { preCheck(t) },
-		ProtoV6ProviderFactories: factories,
-		Steps: []resource.TestStep{
-			{
-				Config: config("first", "live"),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("kixel_sync_target.test", "origin", "https://relay.example.com"),
-					resource.TestCheckResourceAttr("kixel_sync_target.test", "prefix", "live"),
-				),
-			},
-			{
-				ResourceName:            "kixel_sync_target.test",
-				ImportState:             true,
-				ImportStateIdFunc:       importID("kixel_sync_target.test"),
-				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"url"},
-			},
-			{
-				Config: config("second", "events"),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("kixel_sync_target.test", "label", "second"),
-					resource.TestCheckResourceAttr("kixel_sync_target.test", "prefix", "events"),
-				),
-			},
-		},
-	})
-}
-
 func TestAccWebhook(t *testing.T) {
 	project := testProjectName()
 	config := func(enabled bool, events string) string {
