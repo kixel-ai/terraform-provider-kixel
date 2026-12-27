@@ -38,11 +38,10 @@ Implementation:
 - Expand `internal/provider/resources_test.go` acceptance tests to cover all
   synced resources (`kixel_project`, `kixel_public_access`, `kixel_session_limits`,
   `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_recording_rule`,
-  `kixel_sync_target`, `kixel_webhook`) and data sources (`kixel_project`,
-  `kixel_recordings`, `kixel_usage`) against `https://api.kixel.wtf/v1` (`kixel_bucket`
-  remains covered by the offline `httptest` suite unless staging S3 credentials
-  are provisioned), and run `just acc` locally + confirm green `Tests` CI on
-  both Terraform and OpenTofu.
+  `kixel_webhook`) and `data.kixel_project` against `https://api.kixel.wtf/v1`
+  (`kixel_bucket` remains covered by the offline `httptest` suite unless staging
+  S3 credentials are provisioned), and run `just acc` locally + confirm green
+  `Tests` CI on both Terraform and OpenTofu.
 - Update `templates/index.md.tmpl`, `README.md`, `examples/provider/provider.tf`,
   and the remaining "MoQ Pro", `moq.pro`, and `moq.wtf` mentions, and regenerate
   `docs/` with `just docs`.
@@ -53,7 +52,12 @@ Implementation:
 
 ## Required
 
-- [Add standalone buckets and sync recording rules, recordings, and usage](/quest/m0/v2-contract-sync/buckets-recordings-usage.md) - bucket, recording rule, recordings, and usage surfaces synced to `/v1`
+- [Add standalone buckets and sync recording rules, recordings, and usage](/quest/m0/v2-contract-sync/buckets-recordings-usage.md) - bucket and recording rule surfaces synced to `/v1`
+- [Simplify pre-1.0 schemas, drop non-IaC data sources, and delete dead code](/quest/m0/simplify-schema-and-dead-code.md) - settles final `v0.1.0` schemas and drops `data.kixel_usage` and `data.kixel_recordings` before live staging acceptance
+
+## Related
+
+- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - cuts the first public release once cutover and staging acceptance are green
 
 ## Closes
 
