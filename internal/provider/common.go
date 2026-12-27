@@ -8,10 +8,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"golang.org/x/net/idna"
 
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
@@ -31,7 +28,6 @@ func clientFrom(data any, diags *diag.Diagnostics) *client.Client {
 	return c
 }
 
-var objectAsOptions = basetypes.ObjectAsOptions{}
 
 func stringSet(values []string) types.Set {
 	elems := make([]attr.Value, len(values))
@@ -98,17 +94,4 @@ func normalizeOrigin(raw string) string {
 		host += ":" + port
 	}
 	return scheme + "://" + host
-}
-
-// replaceIfKnown replaces the resource when a write-only input changes, but not
-// when its prior value is null because the API never returns it, as after an
-// import. The new value is then recorded without an API call.
-func replaceIfKnown() planmodifier.String {
-	return stringplanmodifier.RequiresReplaceIf(
-		func(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
-			resp.RequiresReplace = !req.StateValue.IsNull()
-		},
-		"Changing this value replaces the resource, unless it was imported without it.",
-		"Changing this value replaces the resource, unless it was imported without it.",
-	)
 }
