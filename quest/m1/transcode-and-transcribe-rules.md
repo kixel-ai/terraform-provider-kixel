@@ -97,8 +97,12 @@ Verified against `moq-dev/moq.pro` `rs/api-schema/src/v1/rules.rs` and
   - Add `examples/resources/kixel_transcode_rule/` and
     `examples/resources/kixel_transcribe_rule/` and run `just docs`.
 
-Verification: `just ci` passes with offline mock tests and example schema
-checks covering both resources.
+Verification: `just ci` passes with offline mock tests and validated examples
+covering both resources.
+
+## Waiting
+
+- kixel-ai/terraform-provider-kixel: publish and dogfood `v0.1.0` and wait for upstream `/v1` transcode/transcribe pipelines to freeze before expanding `m1` (`VISION.md`). Check: `gh release view v0.1.0 --repo kixel-ai/terraform-provider-kixel` exits 0.
 
 ## Required
 
@@ -106,4 +110,4 @@ checks covering both resources.
 
 ## Related
 
-- [Ship cold-start LLM docs, generated llms.txt, and validated examples](/quest/m1/llm-docs-and-examples.md) - includes both compute rule resources in `llms.txt` and validated examples
+- [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - establishes Registry doc and example validation standards for both compute rule resources

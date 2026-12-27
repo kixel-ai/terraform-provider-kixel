@@ -2,14 +2,21 @@
 
 ## Goal
 
-Ship a reliable, misuse-proof first Terraform and OpenTofu registry release of
-`kixel-ai/kixel` synced with the settled `/v1` API contract and `kixel.ai`
-branding, backed by fast offline provider tests and drift-proof docs.
+Ship a reliable, misuse-proof first `v0.1.0` Terraform and OpenTofu registry
+release of `kixel-ai/kixel` synced with the settled `/v1` API contract and
+`kixel.ai` branding, backed by fast offline provider tests, live staging
+acceptance tests, and drift-proof Registry docs.
 
 ## Plan
 
-- `m0`: The `/v1` contract sync (with offline mock tests), HTTP client response
-  safety, pre-1.0 schema/dead-code cleanup, and the `kixel.ai` cutover.
-- `m1`: Stream keys, project API tokens, dual-signed zero-downtime secret
-  rotation, transcode/transcribe rules, schema-generated `llms.txt`, and
-  validated Registry docs and examples ahead of first publish.
+- `m0`: Ship the lean, project-scoped `v0.1.0` first registry release—the `/v1`
+  contract sync (with offline mock tests), HTTP client response safety,
+  pre-1.0 schema/dead-code cleanup (including dropping observational
+  `usage`/`recordings` data sources), `kixel.ai` cutover, and polished
+  `tfplugindocs` Registry docs + `terraform validate`d examples.
+- `m1`: Post-`v0.1.0` expansion once `v0.1.0` is published and dogfooded and
+  each `/v1` surface settles—`api.json`-generated client wire types,
+  least-privilege project API tokens, settled media/AI rules (transcode,
+  transcribe, dubbing, voice AI, on-demand ceilings), and org-level RBAC/CI
+  tokens. (Zero-downtime webhook/auth-endpoint secret rotation has already
+  landed; stream keys are deferred until post-`v0.1.0` demand proves them.)
