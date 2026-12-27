@@ -34,9 +34,12 @@ Implementation:
     frontmatter `description` renders cleanly without stripped raw URLs or
     callout tokens.
 - **Examples & provider index (`examples/`, `templates/index.md.tmpl`, `README.md`):**
-  - Update `examples/quickstart/main.tf` to show version-constraint guidance
-    and a `sensitive = true` `private_key` output so quickstart users can mint
-    media tokens immediately.
+  - Update `examples/quickstart/main.tf` and `examples/provider/provider.tf`
+    to pin `version = "~> 0.1.0"` (locking to patch updates so breaking 0.x
+    minor releases are never pulled implicitly, and ensuring the tagged `v0.1.0`
+    Registry docs publish with the constraint already in place), and add a
+    `sensitive = true` `private_key` output to `examples/quickstart/main.tf` so
+    quickstart users can mint media tokens immediately.
   - Add concise sections in `templates/index.md.tmpl` covering Organization vs
     Project token permissions (including `Owner` role on `kixel_project`
     destroy and `write:recording` + `write:recordings` for `force_destroy`)

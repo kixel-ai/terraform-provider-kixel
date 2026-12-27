@@ -4,8 +4,8 @@
 
 Cut and verify the first public `v0.1.0` release of `kixel-ai/kixel` on both
 the Terraform Registry and the OpenTofu Registry, dogfooded end-to-end against
-live staging on Terraform and OpenTofu, and update the repo README and
-quickstart examples to install `0.1.0` from the registries.
+live staging on Terraform and OpenTofu, and update repository docs and agent
+rules to reflect the published 0.x lifecycle.
 
 ## Plan
 
@@ -14,10 +14,12 @@ Decided 2026-12-27 (`quest-plan`, maintainer):
 - ✅ Ship a lean `v0.1.0` on the settled `m0` declarative surface first
   (`kixel_project`, `kixel_public_access`, `kixel_session_limits`,
   `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_bucket`,
-  `kixel_recording_rule`, `kixel_webhook`, `data.kixel_project`) and drop the
-  speculative `m1` resource backlog until real `v0.1.0` dogfooding demonstrates
-  demand. (Rejected: holding first publish for additional `m1` resources, or
-  pausing the repo indefinitely.)
+  `kixel_recording_rule`, `kixel_webhook`, `data.kixel_project`;
+  `kixel_sync_target` is removed via
+  [#38](https://github.com/kixel-ai/terraform-provider-kixel/issues/38) before
+  tagging) and drop the speculative `m1` resource backlog until real `v0.1.0`
+  dogfooding demonstrates demand. (Rejected: holding first publish for
+  additional `m1` resources, or pausing the repo indefinitely.)
 
 Implementation (runs once `v0.1.0` is tagged and published):
 
@@ -26,28 +28,33 @@ Implementation (runs once `v0.1.0` is tagged and published):
     `.goreleaser.yml`, `_manifest.json`, `_SHA256SUMS`, and `_SHA256SUMS.sig`.
   - In a throwaway directory (`.tmp/smoke-v0-1-0`, removed before commit) with
     no `dev_overrides`, run `terraform init` and `tofu init` against
-    `kixel-ai/kixel` `~> 0.1` to confirm both registries resolve `0.1.0`.
+    `kixel-ai/kixel` `version = "~> 0.1.0"` to confirm both registries resolve
+    `0.1.0`.
   - Apply `examples/quickstart/main.tf` against `https://api.kixel.wtf/v1`,
     confirm a follow-up `plan` reports zero diff, and destroy cleanly.
-- **Post-publish README & examples (`README.md`, `examples/`, `docs/`):**
-  - Remove the "Not yet published to the registries" note from `README.md`.
-  - Ensure `examples/quickstart/main.tf` and `examples/provider/provider.tf`
-    pin `version = "~> 0.1"`, then regenerate `docs/` with `just docs`.
+- **Post-publish repository updates (`README.md`, `AGENTS.md`):**
+  - Remove the "Not yet published to the registries" note from `README.md`
+    (the `version = "~> 0.1.0"` example constraint and regenerated `docs/`
+    already landed before the tag in
+    [registry-docs-and-examples.md](/quest/m0/registry-docs-and-examples.md)).
+  - Update `AGENTS.md` to replace "The provider is unpublished (pre-1.0)" with
+    the published `0.x` policy: keep `0.1.x` patch releases backwards-compatible
+    and reserve breaking schema changes for `0.x` minor bumps until `1.0`.
   - File a lightweight follow-up GitHub issue to link the published provider
     from `doc.kixel.ai` and track real-world dogfooding feedback for future
     resources.
 
 Verification: `just ci` passes with zero `docs/` or `examples/` drift, and both
 `terraform init` and `tofu init` resolve `kixel-ai/kixel` `0.1.0` cleanly from
-the public registries.
+the public registries with `version = "~> 0.1.0"`.
 
 ## Waiting
 
-- Maintainer (action): once `registry-docs-and-examples.md` lands and the `Tests` workflow on `main` is green across `build`, `generate`, `Acceptance: terraform`, and `Acceptance: tofu`, confirm the `release` GitHub environment holds `GPG_PRIVATE_KEY` and `PASSPHRASE`, push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml`, and register `kixel-ai/kixel` and its GPG public key on the Terraform Registry (webhook) and OpenTofu Registry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
+- Maintainer (action): once `registry-docs-and-examples.md` and #38 (`kixel_sync_target` removal) have landed and the `Tests` workflow on `main` is green across `build`, `generate`, `Acceptance: terraform`, and `Acceptance: tofu`, confirm the `release` GitHub environment holds an **RSA** `GPG_PRIVATE_KEY` (not ECC/ed25519, which the Terraform Registry rejects) and `PASSPHRASE`, register the RSA public key on both the Terraform Registry and OpenTofu Registry *before* tagging, then push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
 
 ## Required
 
-- [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - finalizes `kixel.ai` defaults, staging acceptance CI, Registry docs, and validated examples ahead of tagging `v0.1.0`
+- [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - finalizes `kixel.ai` defaults, staging acceptance CI, Registry docs, and `~> 0.1.0`-pinned validated examples ahead of tagging `v0.1.0`
 
 ## Related
 
