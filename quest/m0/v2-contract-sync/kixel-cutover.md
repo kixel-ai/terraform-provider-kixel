@@ -38,7 +38,7 @@ Implementation:
 - Expand `internal/provider/resources_test.go` acceptance tests to cover all
   synced resources (`kixel_project`, `kixel_public_access`, `kixel_session_limits`,
   `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_recording_rule`,
-  `kixel_sync_target`, `kixel_webhook`) and data sources (`kixel_project`,
+  `kixel_webhook`) and data sources (`kixel_project`,
   `kixel_recordings`, `kixel_usage`) against `https://api.kixel.wtf/v1` (`kixel_bucket`
   remains covered by the offline `httptest` suite unless staging S3 credentials
   are provisioned), and run `just acc` locally + confirm green `Tests` CI on

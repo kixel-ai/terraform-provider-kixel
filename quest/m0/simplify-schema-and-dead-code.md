@@ -87,8 +87,8 @@ Implementation:
     `internal/provider/validators.go` (dropping any hardcoded server-policy
     lists such as `reservedProjectIDs` or exhaustive `meter`/`tier` `OneOf`
     tables if still present), one `normalizeOrigin`/withheld-URL helper
-    (`kixel_webhook`, `kixel_sync_target`, `kixel_auth_endpoint`,
-    `kixel_bucket`), shared `importParts`/single-ID import in `common.go`, and
+    (`kixel_webhook`, `kixel_auth_endpoint`, `kixel_bucket`), shared
+    `importParts`/single-ID import in `common.go`, and
     one `resolveConfig` helper in `internal/provider/provider.go` (no CRUD
     framework or generic wrappers).
   - Delete `client.Find`, collapse `each` directly into `client.List[T]`, and

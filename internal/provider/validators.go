@@ -90,22 +90,6 @@ func (v httpsURLValidator) ValidateString(_ context.Context, req validator.Strin
 	}
 }
 
-type prefixValidator struct{}
-
-func (prefixValidator) Description(context.Context) string { return "a canonical path prefix" }
-func (prefixValidator) MarkdownDescription(ctx context.Context) string {
-	return "A canonical path prefix without leading or trailing slash."
-}
-func (prefixValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
-	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
-		return
-	}
-	s := req.ConfigValue.ValueString()
-	if strings.Trim(s, "/") != s {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid prefix", "prefix must not start or end with '/'.")
-	}
-}
-
 type publicJWKValidator struct{}
 
 func (publicJWKValidator) Description(context.Context) string {

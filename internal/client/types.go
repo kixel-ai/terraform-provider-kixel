@@ -77,16 +77,6 @@ type RecordingRule struct {
 	UpdatedAt     string   `json:"updatedAt"`
 }
 
-type SyncTarget struct {
-	ID        string `json:"id"`
-	Label     string `json:"label"`
-	Origin    string `json:"origin"`
-	Prefix    string `json:"prefix"`
-	Enabled   bool   `json:"enabled"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
-}
-
 type Webhook struct {
 	ID                      string   `json:"id"`
 	Origin                  string   `json:"origin"`
