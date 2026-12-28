@@ -94,3 +94,24 @@ func normalizeOrigin(raw string) string {
 	}
 	return scheme + "://" + host
 }
+
+// withheldURL preserves a configured URL when the API intentionally returns
+// only its origin and the origin still matches.
+func withheldURL(known types.String, origin string) types.String {
+	if known.IsNull() || known.IsUnknown() {
+		return types.StringValue(origin)
+	}
+	if withheld(known, origin) {
+		return known
+	}
+	return types.StringValue(origin)
+}
+
+func withheld(full types.String, read string) bool {
+	if full.IsNull() || full.IsUnknown() {
+		return false
+	}
+	u, err := url.Parse(full.ValueString())
+	r, readErr := url.Parse(read)
+	return err == nil && readErr == nil && r.Path == "" && r.RawQuery == "" && r.Fragment == "" && normalizeOrigin(u.Scheme+"://"+u.Host) == normalizeOrigin(read)
+}

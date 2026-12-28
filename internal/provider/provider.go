@@ -53,9 +53,9 @@ func (p *kixelProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp
 	}
 }
 
-// Resolve defaults only for omitted attributes. Unknown expressions may
+// Resolve configuration only for omitted attributes. Unknown expressions may
 // override the environment once Terraform has evaluated them.
-func (m *providerModel) defaults() {
+func resolveConfig(m *providerModel) {
 	if m.Endpoint.IsNull() {
 		endpoint := os.Getenv("KIXEL_ENDPOINT")
 		if endpoint == "" {
@@ -76,7 +76,7 @@ func (p *kixelProvider) ValidateConfig(ctx context.Context, req provider.Validat
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	config.defaults()
+	resolveConfig(&config)
 	if !config.Endpoint.IsUnknown() {
 		if err := client.ValidateEndpoint(config.Endpoint.ValueString()); err != nil {
 			resp.Diagnostics.AddAttributeError(path.Root("endpoint"), "Invalid provider endpoint", err.Error())
@@ -100,7 +100,7 @@ func (p *kixelProvider) Configure(ctx context.Context, req provider.ConfigureReq
 		return
 	}
 
-	config.defaults()
+	resolveConfig(&config)
 	token := config.Token.ValueString()
 	if token == "" {
 		resp.Diagnostics.AddAttributeError(path.Root("token"), "Missing API token",
@@ -138,7 +138,5 @@ func (p *kixelProvider) Resources(_ context.Context) []func() resource.Resource 
 func (p *kixelProvider) DataSources(_ context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		newProjectDataSource,
-		newUsageDataSource,
-		newRecordingsDataSource,
 	}
 }

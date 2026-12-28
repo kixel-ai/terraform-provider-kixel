@@ -251,7 +251,7 @@ func TestAuthEndpointRecreatedDuringUpdate(t *testing.T) {
 			}
 			timeout = input.TimeoutMs
 			secret = pointer("initial")
-			if timeout != nil {
+			if timeout != nil && *timeout != 5000 {
 				secret = pointer("recreated")
 			}
 		case http.MethodGet:

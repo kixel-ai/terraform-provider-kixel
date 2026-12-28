@@ -504,15 +504,13 @@ func TestOversizedResponseRejected(t *testing.T) {
 
 func TestPagination(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		cursors  []string
-		maxPages uint
-		wantErr  string
+		name    string
+		cursors []string
+		wantErr string
 	}{
-		{"empty cursor", []string{""}, 0, "empty nextCursor"},
-		{"cycle", []string{"a", "b", "a"}, 0, "repeated nextCursor"},
-		{"initial cursor", []string{"start"}, 0, "repeated nextCursor"},
-		{"limit", []string{"a", "b"}, 2, "maximum of 2 pages"},
+		{"empty cursor", []string{""}, "empty nextCursor"},
+		{"cycle", []string{"a", "b", "a"}, "repeated nextCursor"},
+		{"initial cursor", []string{"start"}, "repeated nextCursor"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -533,7 +531,7 @@ func TestPagination(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"items":[1],"nextCursor":%q}`, tc.cursors[i])
 			}))
 			query := url.Values{"limit": {"10000"}, "cursor": {"start"}, "period": {"hour"}}
-			got, err := List[int](t.Context(), c.WithMaxPages(tc.maxPages), "/projects/p/usage", query)
+			got, err := List[int](t.Context(), c, "/projects/p/usage", query)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || got != nil || int(calls.Load()) != len(tc.cursors) || query.Get("cursor") != "start" {
 				t.Fatalf("items = %v, err = %v, calls = %d, query = %v", got, err, calls.Load(), query)
 			}
@@ -541,23 +539,20 @@ func TestPagination(t *testing.T) {
 	}
 }
 
-func TestPageBudgetAllowsCompletion(t *testing.T) {
+func TestPaginationCollectsPages(t *testing.T) {
+	var calls atomic.Int32
 	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("limit") != "200" {
 			t.Errorf("query: %s", r.URL.RawQuery)
 		}
-		if r.URL.Query().Get("cursor") == "" {
+		if calls.Add(1) == 1 {
 			_, _ = io.WriteString(w, `{"items":[1],"nextCursor":"next"}`)
 			return
 		}
 		_, _ = io.WriteString(w, `{"items":[2],"nextCursor":null}`)
 	}))
-	first, err := Find(t.Context(), c.WithMaxPages(1), "/projects", func(i int) bool { return i == 1 })
-	if err != nil || first == nil || *first != 1 {
-		t.Fatalf("Find = %v, %v", first, err)
-	}
-	got, err := List[int](t.Context(), c.WithMaxPages(2), "/projects", nil)
-	if err != nil || len(got) != 2 || got[0] != 1 || got[1] != 2 {
-		t.Fatalf("List = %v, %v", got, err)
+	got, err := List[int](t.Context(), c, "/projects", nil)
+	if err != nil || len(got) != 2 || got[0] != 1 || got[1] != 2 || calls.Load() != 2 {
+		t.Fatalf("items = %v, err = %v, calls = %d", got, err, calls.Load())
 	}
 }

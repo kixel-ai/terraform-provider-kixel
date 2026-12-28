@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -347,6 +348,8 @@ func sessionLimitsState(m *sessionLimitsModel, limits *client.SessionLimits) {
 
 // kixel_auth_endpoint
 
+const authEndpointDefaultTimeoutMs int64 = 5000
+
 type authEndpointResource struct{ client *client.Client }
 
 type authEndpointModel struct {
@@ -380,8 +383,10 @@ func (r *authEndpointResource) Schema(_ context.Context, _ resource.SchemaReques
 				Validators:          []validator.String{authEndpointURLValidator{}},
 			},
 			"timeout_ms": schema.Int64Attribute{
-				MarkdownDescription: "How long an edge waits for the endpoint, in milliseconds. Null uses the edge default.",
+				MarkdownDescription: "How long an edge waits for the endpoint, in milliseconds. Defaults to the server's 5-second edge timeout.",
 				Optional:            true,
+				Computed:            true,
+				Default:             int64default.StaticInt64(authEndpointDefaultTimeoutMs),
 				Validators:          []validator.Int64{int64validator.Between(100, 10_000)},
 			},
 			"origin": schema.StringAttribute{MarkdownDescription: "The normalized URL origin.", Computed: true},
@@ -517,13 +522,13 @@ func authEndpointBody(m *authEndpointModel) map[string]any {
 
 func authEndpointState(m *authEndpointModel, endpoint *client.AuthEndpoint) {
 	if endpoint.Origin != nil {
-		m.URL = authEndpointURL(m.URL, *endpoint.Origin)
+		m.URL = withheldURL(m.URL, *endpoint.Origin)
 		m.Origin = types.StringValue(*endpoint.Origin)
 	} else {
 		m.Origin = types.StringNull()
 	}
 	if endpoint.TimeoutMs == nil {
-		m.TimeoutMs = types.Int64Null()
+		m.TimeoutMs = types.Int64Value(authEndpointDefaultTimeoutMs)
 	} else {
 		m.TimeoutMs = types.Int64Value(*endpoint.TimeoutMs)
 	}
@@ -531,14 +536,4 @@ func authEndpointState(m *authEndpointModel, endpoint *client.AuthEndpoint) {
 	if endpoint.Secret != "" {
 		m.Secret = types.StringValue(endpoint.Secret)
 	}
-}
-
-func authEndpointURL(known types.String, origin string) types.String {
-	if known.IsNull() || known.IsUnknown() {
-		return types.StringValue(origin)
-	}
-	if normalizeOrigin(known.ValueString()) == normalizeOrigin(origin) {
-		return known
-	}
-	return types.StringValue(origin)
 }

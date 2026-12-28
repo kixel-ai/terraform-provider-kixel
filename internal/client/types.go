@@ -98,32 +98,6 @@ type Webhook struct {
 	Secret *string `json:"secret"`
 }
 
-type Recording struct {
-	ID               string  `json:"id"`
-	Path             string  `json:"path"`
-	Format           string  `json:"format"`
-	Status           string  `json:"status"`
-	TranscriptStatus *string `json:"transcriptStatus"`
-	RuleID           *string `json:"ruleId"`
-	BucketID         *string `json:"bucketId"`
-	ObjectPrefix     *string `json:"objectPrefix"`
-	DurationMs       *int64  `json:"durationMs"`
-	StorageBytes     int64   `json:"storageBytes"`
-	StartedAt        string  `json:"startedAt"`
-	EndedAt          *string `json:"endedAt"`
-	ExpiresAt        *string `json:"expiresAt"`
-}
-
-type UsageItem struct {
-	Start              string  `json:"start"`
-	Meter              string  `json:"meter"`
-	Tier               *string `json:"tier"`
-	Quantity           string  `json:"quantity"`
-	CostMicros         int64   `json:"costMicros"`
-	EligibleQuantity   *string `json:"eligibleQuantity"`
-	EligibleCostMicros *int64  `json:"eligibleCostMicros"`
-}
-
 type DeletingRecordings struct {
 	Status  string `json:"status"`
 	Pending int64  `json:"pending"`

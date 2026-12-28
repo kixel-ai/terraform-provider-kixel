@@ -27,7 +27,6 @@ import (
 
 var _ resource.ResourceWithConfigure = &recordingRuleResource{}
 var _ resource.ResourceWithImportState = &recordingRuleResource{}
-var _ resource.ResourceWithValidateConfig = &recordingRuleResource{}
 var _ resource.ResourceWithModifyPlan = &recordingRuleResource{}
 
 type recordingRuleResource struct{ client *client.Client }
@@ -84,31 +83,6 @@ func (r *recordingRuleResource) Configure(_ context.Context, req resource.Config
 	r.client = clientFrom(req.ProviderData, &resp.Diagnostics)
 }
 
-func (r *recordingRuleResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var config recordingRuleModel
-	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	if config.BucketID.IsUnknown() {
-		return
-	}
-	hasBucket := !config.BucketID.IsNull()
-	if config.RetentionDays.IsUnknown() || config.RetentionDays.IsNull() {
-		return
-	}
-	days := config.RetentionDays.ValueInt64()
-	if !hasBucket {
-		switch days {
-		case 1, 7, 30, 90, 180, 365:
-		default:
-			resp.Diagnostics.AddAttributeError(path.Root("retention_days"), "Invalid archive retention", "Managed archive retention_days must be one of 1, 7, 30, 90, 180, or 365.")
-		}
-	} else if days < 1 || days > 3650 {
-		resp.Diagnostics.AddAttributeError(path.Root("retention_days"), "Invalid HLS retention", "HLS retention_days must be between 1 and 3650, or null.")
-	}
-}
-
 func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return
@@ -123,15 +97,13 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if config.BucketID.IsUnknown() || plan.BucketID.IsUnknown() {
+	if plan.BucketID.IsUnknown() {
 		// An unknown bucket can change both the API-selected format and the
 		// default retention. Do not carry computed values from prior state into
 		// apply while that choice is unresolved.
+		plan.Format = types.StringUnknown()
 		if config.RetentionDays.IsNull() {
 			plan.RetentionDays = types.Int64Unknown()
-		}
-		if config.Format.IsNull() || config.Format.IsUnknown() {
-			plan.Format = types.StringUnknown()
 		}
 		plan.UpdatedAt = types.StringUnknown()
 		plan.Refusal = types.ObjectUnknown(refusalTypes)
@@ -145,35 +117,35 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 		plan.Format = types.StringValue("archive")
 	}
 	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("format"), plan.Format)...)
-	effective := types.Int64Null()
-	if !hasBucket {
-		effective = types.Int64Value(7)
+	if config.RetentionDays.IsNull() {
+		if hasBucket {
+			plan.RetentionDays = types.Int64Null()
+		} else {
+			plan.RetentionDays = types.Int64Value(7)
+		}
+	} else if !config.RetentionDays.IsUnknown() {
+		plan.RetentionDays = config.RetentionDays
 	}
-	if !config.RetentionDays.IsNull() && !config.RetentionDays.IsUnknown() {
-		effective = config.RetentionDays
+
+	changed := false
+	if !req.State.Raw.IsNull() {
+		var state recordingRuleModel
+		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if !state.Format.IsNull() && !state.Format.IsUnknown() && !state.Format.Equal(plan.Format) {
+			changed = true
+		}
+		if !state.RetentionDays.IsUnknown() && !plan.RetentionDays.IsUnknown() && !state.RetentionDays.Equal(plan.RetentionDays) {
+			changed = true
+		}
+		if changed {
+			plan.UpdatedAt = types.StringUnknown()
+			plan.Refusal = types.ObjectUnknown(refusalTypes)
+		}
 	}
-	if config.RetentionDays.IsUnknown() {
-		return
-	}
-	changed := !plan.RetentionDays.Equal(effective)
-	if changed {
-		plan.RetentionDays = effective
-		plan.UpdatedAt = types.StringUnknown()
-		plan.Refusal = types.ObjectUnknown(refusalTypes)
-		resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
-	}
-	if req.State.Raw.IsNull() {
-		return
-	}
-	var state recordingRuleModel
-	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	if !state.RetentionDays.IsNull() && !state.RetentionDays.IsUnknown() && !state.RetentionDays.Equal(effective) {
-		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("updated_at"), types.StringUnknown())...)
-		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("refusal"), types.ObjectUnknown(refusalTypes))...)
-	}
+	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
 }
 
 // recordingFormatForBucket derives the API format from the apply-time bucket
