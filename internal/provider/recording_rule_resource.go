@@ -68,7 +68,7 @@ func (r *recordingRuleResource) Schema(_ context.Context, _ resource.SchemaReque
 			"retention_days": schema.Int64Attribute{MarkdownDescription: "Managed archive retention is 1, 7, 30, 90, 180, or 365 days. HLS accepts 1 to 3650 days or null to keep recordings until deleted.", Optional: true, Computed: true, Validators: []validator.Int64{int64validator.Between(1, 3650)}},
 			"transcribe":     schema.BoolAttribute{MarkdownDescription: "Batch-transcribe completed recordings.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
 			"enabled":        schema.BoolAttribute{MarkdownDescription: "Whether the rule records new broadcasts.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
-			"force_destroy":  schema.BoolAttribute{MarkdownDescription: "On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to false, which refuses while recordings remain.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
+			"force_destroy":  schema.BoolAttribute{MarkdownDescription: "On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to false, which refuses while recordings remain. Apply any change to this flag successfully before destroying or replacing the rule, including before changing `prefix`; a same-apply change cannot affect that operation.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
 			"refusal": schema.SingleNestedAttribute{MarkdownDescription: "The first refusal that stopped a recording, or null.", Computed: true, Attributes: map[string]schema.Attribute{
 				"reason": schema.StringAttribute{MarkdownDescription: "Why recording was refused.", Computed: true},
 				"by":     schema.StringAttribute{MarkdownDescription: "`source` or `bucket`.", Computed: true},
@@ -424,7 +424,7 @@ func addRuleDeleteError(diags *diag.Diagnostics, err error, force bool) {
 		if force {
 			diags.AddError("Deleting recording rule", fmt.Sprintf("A concurrent broadcast created a recording while force_destroy was draining. Re-run terraform destroy. API error: %s", err))
 		} else {
-			diags.AddError("Deleting recording rule", fmt.Sprintf("The rule still holds recordings. Remove them first or set force_destroy = true. API error: %s", err))
+			diags.AddError("Deleting recording rule", fmt.Sprintf("The rule still holds recordings. Remove them first, or apply force_destroy = true successfully before retrying destroy or changing prefix. A same-apply change cannot affect this operation. API error: %s", err))
 		}
 		return
 	}

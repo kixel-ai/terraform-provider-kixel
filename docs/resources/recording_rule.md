@@ -49,7 +49,7 @@ resource "kixel_recording_rule" "hls" {
 
 - `bucket_id` (String) A `kixel_bucket` ID for HLS recordings, or null for managed archive storage.
 - `enabled` (Boolean) Whether the rule records new broadcasts.
-- `force_destroy` (Boolean) On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to false, which refuses while recordings remain.
+- `force_destroy` (Boolean) On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to false, which refuses while recordings remain. Apply any change to this flag successfully before destroying or replacing the rule, including before changing `prefix`; a same-apply change cannot affect that operation.
 - `prefix` (String) Broadcast path prefix relative to the project. Empty matches every path. Changing the prefix replaces the rule and deletes its recordings when `force_destroy = true`.
 - `retention_days` (Number) Managed archive retention is 1, 7, 30, 90, 180, or 365 days. HLS accepts 1 to 3650 days or null to keep recordings until deleted.
 - `transcribe` (Boolean) Batch-transcribe completed recordings.
