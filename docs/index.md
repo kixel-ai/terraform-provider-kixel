@@ -62,7 +62,7 @@ The quickstart continues from `project_id` and `key_id` to a live broadcast.
 
 - Every create sends an `Idempotency-Key`, so a create retried after a dropped connection makes one resource.
 - Transient failures (rate limits, timeouts, and 5xx responses on requests safe to repeat) retry with capped exponential backoff, honoring `Retry-After`. Everything else fails at once.
-- Write-only secrets (bucket credentials and endpoint secrets) are never read back. After `terraform import`, the next apply records them from configuration.
+- The API returns only the origin of webhook and auth endpoint URLs and never returns bucket credentials. After `terraform import`, the next apply records endpoint URLs and credentials from configuration, such as webhook or auth endpoint URLs and bucket credentials. Server-generated endpoint secrets remain null after import until rotation.
 
 ## Rotate a signing secret
 

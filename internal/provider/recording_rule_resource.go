@@ -124,6 +124,18 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 		return
 	}
 	if config.BucketID.IsUnknown() || plan.BucketID.IsUnknown() {
+		// An unknown bucket can change both the API-selected format and the
+		// default retention. Do not carry computed values from prior state into
+		// apply while that choice is unresolved.
+		if config.RetentionDays.IsNull() {
+			plan.RetentionDays = types.Int64Unknown()
+		}
+		if config.Format.IsNull() || config.Format.IsUnknown() {
+			plan.Format = types.StringUnknown()
+		}
+		plan.UpdatedAt = types.StringUnknown()
+		plan.Refusal = types.ObjectUnknown(refusalTypes)
+		resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
 		return
 	}
 	hasBucket := !plan.BucketID.IsNull()
@@ -147,6 +159,7 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 	if changed {
 		plan.RetentionDays = effective
 		plan.UpdatedAt = types.StringUnknown()
+		plan.Refusal = types.ObjectUnknown(refusalTypes)
 		resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
 	}
 	if req.State.Raw.IsNull() {
@@ -159,6 +172,7 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 	}
 	if !state.RetentionDays.IsNull() && !state.RetentionDays.IsUnknown() && !state.RetentionDays.Equal(effective) {
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("updated_at"), types.StringUnknown())...)
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("refusal"), types.ObjectUnknown(refusalTypes))...)
 	}
 }
 
@@ -186,6 +200,18 @@ func recordingRetentionForBucket(retention types.Int64, bucketID types.String) (
 		return types.Int64Value(7), true
 	}
 	return types.Int64Null(), true
+}
+
+// recordingRetentionForUpdate resolves an omitted retention after Terraform
+// has resolved the bucket reference. ModifyPlan intentionally marks an
+// omitted retention unknown when bucket_id is unknown, so Update must derive
+// the wire value again from the now-known bucket kind.
+func recordingRetentionForUpdate(retention types.Int64, bucketID types.String) (types.Int64, bool) {
+	resolved, ok := recordingRetentionForBucket(retention, bucketID)
+	if ok || !retention.IsUnknown() {
+		return resolved, ok
+	}
+	return recordingRetentionForBucket(types.Int64Null(), bucketID)
 }
 
 func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -256,7 +282,7 @@ func (r *recordingRuleResource) Update(ctx context.Context, req resource.UpdateR
 		resp.Diagnostics.AddAttributeError(path.Root("bucket_id"), "Unknown recording bucket", "The bucket_id must be known before updating a recording rule.")
 		return
 	}
-	desiredRetention, retentionKnown := recordingRetentionForBucket(plan.RetentionDays, plan.BucketID)
+	desiredRetention, retentionKnown := recordingRetentionForUpdate(plan.RetentionDays, plan.BucketID)
 	if !retentionKnown {
 		resp.Diagnostics.AddAttributeError(path.Root("bucket_id"), "Unknown recording bucket", "The bucket_id must be known before updating a recording rule.")
 		return

@@ -571,6 +571,9 @@ func TestOfflineBucketAndRuleLifecycle(t *testing.T) {
 			for k, v := range body {
 				rule[k] = v
 			}
+			if len(patches) == 1 {
+				rule["refusal"] = map[string]any{"reason": "payment_required", "by": "source", "since": "refused"}
+			}
 			rule["updatedAt"] = fmt.Sprintf("revision-%d", len(patches))
 		case "DELETE " + base + "buckets/b", "DELETE " + base + "recording/rules/r":
 			w.WriteHeader(http.StatusNoContent)
@@ -622,7 +625,10 @@ resource "kixel_recording_rule" "test" {
 			plancheck.ExpectResourceAction(bucketAddr, plancheck.ResourceActionUpdate), plancheck.ExpectResourceAction(ruleAddr, plancheck.ResourceActionNoop),
 		}}, Check: resource.TestCheckResourceAttr(bucketAddr, "credentials_updated_at", "rotated")},
 		{Config: config("second", "retention_days = 30"), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(ruleAddr, "format", "archive")},
-		{Config: config("second", ""), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(ruleAddr, "retention_days", "7")},
+		{Config: config("second", ""), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(ruleAddr, "retention_days", "7"),
+			resource.TestCheckResourceAttr(ruleAddr, "refusal.reason", "payment_required"),
+		)},
 		{Config: config("second", byob), ConfigPlanChecks: update, Check: hls},
 	}
 	for _, edit := range [][2]string{{"s3.example.com", "s3.example.org"}, {`bucket = "recordings"`, `bucket = "other"`}, {`region = "us"`, `region = "eu"`}} {
@@ -632,4 +638,124 @@ resource "kixel_recording_rule" "test" {
 		})
 	}
 	resource.Test(t, resource.TestCase{IsUnitTest: true, ProtoV6ProviderFactories: factories, PreventPostDestroyRefresh: true, Steps: steps})
+}
+
+// A newly created bucket leaves bucket_id unknown while the recording rule is
+// planned. The omitted retention must not be copied from the managed archive
+// state into the HLS update.
+func TestOfflineRecordingRuleManagedToNewBucket(t *testing.T) {
+	const ruleAddr = "kixel_recording_rule.test"
+	const bucketAddr = "kixel_bucket.second"
+	const base = "/v1/projects/p/"
+	var mu sync.Mutex
+	bucket := map[string]any{
+		"id": "second", "endpoint": "https://s3.example.com", "bucket": "recordings-second", "region": "us",
+		"prefix": "", "readable": false, "credentialsUpdatedAt": "created", "createdAt": "created", "updatedAt": "created",
+	}
+	rule := map[string]any{
+		"id": "r", "prefix": "", "format": "archive", "retentionDays": 7.0,
+		"transcribe": false, "enabled": true, "createdAt": "created", "updatedAt": "created",
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		var body map[string]any
+		if r.Method != http.MethodGet && r.Method != http.MethodDelete {
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode %s: %v", r.URL, err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "POST " + base + "buckets":
+			want := map[string]any{
+				"endpoint": "https://s3.example.com", "bucket": "recordings-second", "region": "us", "prefix": "", "readable": false,
+				"accessKeyId": "key", "secretAccessKey": "secret",
+			}
+			if !reflect.DeepEqual(body, want) {
+				t.Errorf("unexpected bucket create: %v", body)
+			}
+		case "GET " + base + "buckets/second":
+		case "POST " + base + "recording/rules":
+			want := map[string]any{"enabled": true, "format": "archive", "prefix": "", "retentionDays": 7.0, "transcribe": false}
+			if !reflect.DeepEqual(body, want) {
+				t.Errorf("unexpected rule create: %v", body)
+			}
+		case "GET " + base + "recording/rules/r":
+		case "PATCH " + base + "recording/rules/r":
+			want := map[string]any{"bucketId": "second", "format": "hls", "retentionDays": nil}
+			if !reflect.DeepEqual(body, want) {
+				t.Errorf("unexpected migration patch: %v", body)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+		case "DELETE " + base + "buckets/second", "DELETE " + base + "recording/rules/r":
+			w.WriteHeader(http.StatusNoContent)
+			return
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		for k, v := range body {
+			switch r.Method + " " + r.URL.Path {
+			case "PATCH " + base + "recording/rules/r":
+				rule[k] = v
+			}
+		}
+		if r.Method == http.MethodPatch && r.URL.Path == base+"recording/rules/r" {
+			rule["updatedAt"] = "updated"
+		}
+		if strings.HasPrefix(r.URL.Path, base+"buckets") {
+			_ = json.NewEncoder(w).Encode(bucket)
+		} else {
+			_ = json.NewEncoder(w).Encode(rule)
+		}
+	}))
+	defer server.Close()
+	config := func(withBucket bool) string {
+		bucketConfig := ""
+		if withBucket {
+			bucketConfig = `
+resource "kixel_bucket" "second" {
+  project_id = "p"
+  endpoint = "https://s3.example.com"
+  bucket = "recordings-second"
+  region = "us"
+  access_key_id = "key"
+  secret_access_key = "secret"
+}
+`
+		}
+		ruleConfig := ""
+		if withBucket {
+			ruleConfig = "bucket_id = kixel_bucket.second.id"
+		}
+		return fmt.Sprintf(`
+provider "kixel" {
+  token = "kixel_test"
+  endpoint = %q
+}
+%s
+resource "kixel_recording_rule" "test" {
+  project_id = "p"
+  %s
+}
+`, server.URL+"/v1", bucketConfig, ruleConfig)
+	}
+	update := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(ruleAddr, plancheck.ResourceActionUpdate)}}
+	resource.Test(t, resource.TestCase{
+		IsUnitTest: true, ProtoV6ProviderFactories: factories, PreventPostDestroyRefresh: true,
+		Steps: []resource.TestStep{
+			{Config: config(false), Check: resource.TestCheckResourceAttr(ruleAddr, "retention_days", "7")},
+			{Config: config(true), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(ruleAddr, "format", "hls"),
+				resource.TestCheckNoResourceAttr(ruleAddr, "retention_days"),
+				resource.TestCheckResourceAttrPair(ruleAddr, "bucket_id", bucketAddr, "id"),
+			)},
+			{Config: config(true), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+		},
+	})
 }
