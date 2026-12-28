@@ -1,12 +1,12 @@
 ---
 page_title: "MoQ Pro Provider"
 description: |-
-  Manage MoQ Pro CDN projects, public access, session limits, auth endpoints, signing keys, recording rules, and webhooks.
+  Manage MoQ Pro CDN projects, public access, session limits, auth endpoints, signing keys, customer buckets, recording rules, and webhooks.
 ---
 
 # MoQ Pro Provider
 
-Manage [MoQ Pro](https://moq.pro) CDN resources through its `/v1` [management API](https://doc.moq.pro/api): projects, the signing keys that mint media tokens, recording rules, and webhooks, with usage and recordings as data sources. Works with Terraform and OpenTofu.
+Manage [MoQ Pro](https://moq.pro) CDN resources through its `/v1` [management API](https://doc.moq.pro/api): projects, the signing keys that mint media tokens, customer buckets, recording rules, and webhooks, with usage and recordings as data sources. Works with Terraform and OpenTofu.
 
 Create a **write** account token with access to all projects in [account settings](https://moq.pro/settings/tokens) and export it as `KIXEL_TOKEN`. Point `KIXEL_ENDPOINT` at another `/v1` base, such as staging, to manage that environment instead.
 
@@ -62,7 +62,7 @@ The quickstart continues from `project_id` and `key_id` to a live broadcast.
 
 - Every create sends an `Idempotency-Key`, so a create retried after a dropped connection makes one resource.
 - Transient failures (rate limits, timeouts, and 5xx responses on requests safe to repeat) retry with capped exponential backoff, honoring `Retry-After`. Everything else fails at once.
-- The API returns only the origin of webhook and auth endpoint URLs and never returns bucket credentials. After `terraform import`, the next apply records the full URLs and credentials from configuration.
+- The API returns only the origin of webhook and auth endpoint URLs and never returns bucket credentials. After `terraform import`, the next apply records endpoint URLs and credentials from configuration, such as webhook or auth endpoint URLs and bucket credentials. Server-generated endpoint secrets remain null after import until rotation.
 
 ## Rotate a signing secret
 

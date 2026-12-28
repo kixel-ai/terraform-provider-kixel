@@ -1,9 +1,10 @@
 data "kixel_usage" "monthly" {
-  project_id = kixel_project.example.id
-  period     = "month"
-  from       = "2026-01-01T00:00:00Z"
+  project_id  = kixel_project.example.id
+  granularity = "month"
+  from        = "2026-01-01T00:00:00Z"
+  to          = "2026-02-01T00:00:00Z"
 }
 
-output "egress_bytes" {
-  value = sum([for m in data.kixel_usage.monthly.items : m.egress_external_bytes])
+output "cost_micros" {
+  value = sum(concat([0], [for item in data.kixel_usage.monthly.items : item.cost_micros]))
 }

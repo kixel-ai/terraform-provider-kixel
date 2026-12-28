@@ -3,24 +3,25 @@
 page_title: "kixel_usage Data Source - kixel"
 subcategory: ""
 description: |-
-  Reads a project's metered usage, aggregated by UTC calendar period. The API reference https://doc.moq.pro/api defines each quantity.
+  Reads a project's usage by meter and tier. The API accepts up to 31 days for hourly rows, 366 days for daily rows, or 3660 days for monthly rows. It retains hourly rows for 35 days.
 ---
 
 # kixel_usage (Data Source)
 
-Reads a project's metered usage, aggregated by UTC calendar period. The [API reference](https://doc.moq.pro/api) defines each quantity.
+Reads a project's usage by meter and tier. The API accepts up to 31 days for hourly rows, 366 days for daily rows, or 3660 days for monthly rows. It retains hourly rows for 35 days.
 
 ## Example Usage
 
 ```terraform
 data "kixel_usage" "monthly" {
-  project_id = kixel_project.example.id
-  period     = "month"
-  from       = "2026-01-01T00:00:00Z"
+  project_id  = kixel_project.example.id
+  granularity = "month"
+  from        = "2026-01-01T00:00:00Z"
+  to          = "2026-02-01T00:00:00Z"
 }
 
-output "egress_bytes" {
-  value = sum([for m in data.kixel_usage.monthly.items : m.egress_external_bytes])
+output "cost_micros" {
+  value = sum(concat([0], [for item in data.kixel_usage.monthly.items : item.cost_micros]))
 }
 ```
 
@@ -33,29 +34,25 @@ output "egress_bytes" {
 
 ### Optional
 
-- `from` (String) Inclusive RFC 3339 bound on period starts. Defaults to 30 days before `to`.
-- `period` (String) Aggregation grain: `minute`, `hour`, `day` (the default), `month`, `year`, or `forever`.
-- `to` (String) Exclusive RFC 3339 bound on period starts. Defaults to now.
+- `from` (String) Inclusive RFC 3339 bound.
+- `granularity` (String) Bucket width in `hour`, `day`, or `month`. The API defaults to `day`.
+- `meter` (String) Optional billed meter filter.
+- `tier` (String) Optional protocol tier filter.
+- `to` (String) Exclusive RFC 3339 bound.
 
 ### Read-Only
 
-- `items` (Attributes List) One entry per period, oldest first. (see [below for nested schema](#nestedatt--items))
+- `items` (Attributes List) Long-format usage rows. (see [below for nested schema](#nestedatt--items))
 
 <a id="nestedatt--items"></a>
 ### Nested Schema for `items`
 
 Read-Only:
 
-- `agent_seconds` (Number) Live voice agent-seconds, billable.
-- `cost_micros` (Number) Gross cost in micro-USD, before allowances and credit.
-- `egress_external_bytes` (Number) Live payload bytes delivered, billable.
-- `ingress_bytes` (Number) Publisher payload bytes received, never billed.
-- `partial` (Boolean) Whether the period is still incomplete.
-- `period_end` (String) Period end, RFC 3339.
-- `period_start` (String) Period start, RFC 3339.
-- `stored_gb_seconds` (Number) Managed storage in GB·second, billable.
-- `transcode_1080_seconds` (Number) Encoded 1080p rendition-seconds, billable.
-- `transcode_480_seconds` (Number) Encoded 480p rendition-seconds, billable.
-- `transcode_720_seconds` (Number) Encoded 720p rendition-seconds, billable.
-- `vod_egress_bytes` (Number) Recording delivery bytes, billable.
-- `vod_recording_bytes` (Number) Managed recording bytes written, billable.
+- `cost_micros` (Number) List-price cost in micro-USD.
+- `eligible_cost_micros` (Number) Eligible list-price cost in micro-USD, or null.
+- `eligible_quantity` (String) Eligible always-on quantity, or null.
+- `meter` (String) Billed meter.
+- `quantity` (String) Meter quantity as decimal text.
+- `start` (String) Bucket start, RFC 3339.
+- `tier` (String) Protocol tier, or null when the meter has no tier.

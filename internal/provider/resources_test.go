@@ -166,7 +166,7 @@ resource "kixel_signing_key" "imported" {
 
 func TestAccRecordingRule(t *testing.T) {
 	project := testProjectName()
-	config := func(vod bool, retention int) string {
+	config := func(enabled bool, retention int) string {
 		return fmt.Sprintf(`
 resource "kixel_project" "test" {
   name = %q
@@ -174,9 +174,8 @@ resource "kixel_project" "test" {
 
 resource "kixel_recording_rule" "test" {
   project_id     = kixel_project.test.id
-  label          = "acceptance"
-  patterns       = ["live/**/*.hang", "hello.hang"]
-  vod_enabled    = %t
+  prefix         = "live"
+  enabled        = %t
   retention_days = %d
 }
 
@@ -185,10 +184,10 @@ data "kixel_recordings" "test" {
 }
 
 data "kixel_usage" "test" {
-  project_id = kixel_project.test.id
-  period     = "month"
+  project_id  = kixel_project.test.id
+  granularity = "month"
 }
-`, project, vod, retention)
+`, project, enabled, retention)
 	}
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { preCheck(t) },
@@ -197,9 +196,7 @@ data "kixel_usage" "test" {
 			{
 				Config: config(true, 7),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckTypeSetElemAttr("kixel_recording_rule.test", "patterns.*", "live/**/*.hang"),
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "retention_days", "7"),
-					resource.TestCheckNoResourceAttr("kixel_recording_rule.test", "bucket"),
 					resource.TestCheckNoResourceAttr("kixel_recording_rule.test", "bucket_id"),
 					resource.TestCheckResourceAttr("data.kixel_recordings.test", "recordings.#", "0"),
 					resource.TestCheckResourceAttrSet("data.kixel_usage.test", "items.#"),
@@ -214,7 +211,7 @@ data "kixel_usage" "test" {
 			{
 				Config: config(false, 1),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("kixel_recording_rule.test", "vod_enabled", "false"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "enabled", "false"),
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "retention_days", "1"),
 				),
 			},

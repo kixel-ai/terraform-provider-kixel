@@ -114,10 +114,6 @@ Implementation:
 Verification: `just ci` passes with offline mock tests covering all simplified
 schemas and `go test -race ./...` green after dead-code removal.
 
-## Required
-
-- [Add standalone buckets and sync recording rules, recordings, and usage](/quest/m0/v2-contract-sync/buckets-recordings-usage.md) - settles `kixel_recording_rule` and `data.kixel_usage` and moves recording rules off `client.Find`
-
 ## Related
 
 - [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - reflects the simplified `v0.1.0` schemas in Registry docs and validated examples
