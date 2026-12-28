@@ -35,7 +35,6 @@ type Client struct {
 	token     string
 	userAgent string
 	http      *http.Client
-	maxPages  uint
 
 	// Six attempts let ten concurrent probes drain two at a time. Accept
 	// Retry-After windows up to 30 seconds, subject to the caller's context.
@@ -378,41 +377,9 @@ type page[T any] struct {
 	NextCursor *string `json:"nextCursor"`
 }
 
-// WithMaxPages returns a copy that fails List and Find if they need more
-// than n pages. Zero leaves the page count unrestricted.
-func (c Client) WithMaxPages(n uint) *Client {
-	c.maxPages = n
-	return &c
-}
-
 // List reads every page of a paginated collection.
 func List[T any](ctx context.Context, c *Client, path string, query url.Values) ([]T, error) {
 	var all []T
-	err := each(ctx, c, path, query, func(item T) bool {
-		all = append(all, item)
-		return false
-	})
-	if err != nil {
-		return nil, err
-	}
-	return all, nil
-}
-
-// Find pages through a collection until match accepts an item. Use a resource
-// specific single-item GET when the API publishes one.
-func Find[T any](ctx context.Context, c *Client, path string, match func(T) bool) (*T, error) {
-	var found *T
-	err := each(ctx, c, path, nil, func(item T) bool {
-		if match(item) {
-			found = &item
-		}
-		return found != nil
-	})
-	return found, err
-}
-
-// each calls visit for every item, in order, until it returns true.
-func each[T any](ctx context.Context, c *Client, path string, query url.Values, visit func(T) bool) error {
 	q := url.Values{}
 	for k, v := range query {
 		q[k] = v
@@ -424,28 +391,21 @@ func each[T any](ctx context.Context, c *Client, path string, query url.Values, 
 	if cursor := q.Get("cursor"); cursor != "" {
 		seen[cursor] = struct{}{}
 	}
-	for pages := uint(0); ; pages++ {
-		if c.maxPages > 0 && pages >= c.maxPages {
-			return fmt.Errorf("%s: pagination exceeded maximum of %d pages", path, c.maxPages)
-		}
+	for {
 		var p page[T]
 		if err := c.Do(ctx, Request{Method: http.MethodGet, Path: path, Query: q, Out: &p}); err != nil {
-			return err
+			return nil, err
 		}
-		for _, item := range p.Items {
-			if visit(item) {
-				return nil
-			}
-		}
+		all = append(all, p.Items...)
 		if p.NextCursor == nil {
-			return nil
+			return all, nil
 		}
 		cursor := *p.NextCursor
 		if cursor == "" {
-			return errors.New("pagination returned an empty nextCursor")
+			return nil, errors.New("pagination returned an empty nextCursor")
 		}
 		if _, ok := seen[cursor]; ok {
-			return errors.New("pagination repeated nextCursor")
+			return nil, errors.New("pagination repeated nextCursor")
 		}
 		seen[cursor] = struct{}{}
 		q.Set("cursor", cursor)

@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"net/http"
-	"net/url"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -163,23 +162,9 @@ func (r *webhookResource) ImportState(ctx context.Context, req resource.ImportSt
 }
 func webhookState(m *webhookModel, h *client.Webhook) {
 	m.ID = types.StringValue(h.ID)
-	m.URL = webhookURL(m.URL, h.Origin)
+	m.URL = withheldURL(m.URL, h.Origin)
 	m.Origin = types.StringValue(h.Origin)
 	m.Events = stringSet(h.Events)
 	m.Enabled = types.BoolValue(h.Enabled)
 	m.PreviousSecretExpiresAt = optionalString(h.PreviousSecretExpiresAt)
-}
-func webhookURL(known types.String, read string) types.String {
-	if withheld(known, read) {
-		return known
-	}
-	return types.StringValue(read)
-}
-func withheld(full types.String, read string) bool {
-	if full.IsNull() || full.IsUnknown() {
-		return false
-	}
-	u, err := url.Parse(full.ValueString())
-	r, readErr := url.Parse(read)
-	return err == nil && readErr == nil && r.Path == "" && r.RawQuery == "" && r.Fragment == "" && normalizeOrigin(u.Scheme+"://"+u.Host) == normalizeOrigin(read)
 }

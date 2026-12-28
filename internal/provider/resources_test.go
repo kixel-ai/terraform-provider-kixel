@@ -178,15 +178,6 @@ resource "kixel_recording_rule" "test" {
   enabled        = %t
   retention_days = %d
 }
-
-data "kixel_recordings" "test" {
-  project_id = kixel_recording_rule.test.project_id
-}
-
-data "kixel_usage" "test" {
-  project_id  = kixel_project.test.id
-  granularity = "month"
-}
 `, project, enabled, retention)
 	}
 	resource.ParallelTest(t, resource.TestCase{
@@ -198,8 +189,6 @@ data "kixel_usage" "test" {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "retention_days", "7"),
 					resource.TestCheckNoResourceAttr("kixel_recording_rule.test", "bucket_id"),
-					resource.TestCheckResourceAttr("data.kixel_recordings.test", "recordings.#", "0"),
-					resource.TestCheckResourceAttrSet("data.kixel_usage.test", "items.#"),
 				),
 			},
 			{
@@ -289,7 +278,7 @@ func TestWebhookURL(t *testing.T) {
 		{"another path is drift", known, "https://hooks.example.com/other", "https://hooks.example.com/other"},
 		{"imported", types.StringNull(), "https://hooks.example.com", "https://hooks.example.com"},
 	} {
-		if got := webhookURL(tc.known, tc.read).ValueString(); got != tc.want {
+		if got := withheldURL(tc.known, tc.read).ValueString(); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}

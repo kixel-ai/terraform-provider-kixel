@@ -40,7 +40,7 @@ output "auth_endpoint_secret" {
 
 - `secret_rotation_overlap_seconds` (Number) How long to sign with both secrets on the next rotation (0 to 604800 seconds). Requires `secret_rotation_version`. Omit for the API default of 86400 seconds, or set to 0 for immediate cutover after a leak. Changing only the overlap does not rotate the secret.
 - `secret_rotation_version` (String) On creation this sets the initial version. On an existing endpoint, set or change this value to rotate the signing secret in place. Removing it does not rotate the secret.
-- `timeout_ms` (Number) How long an edge waits for the endpoint, in milliseconds. Null uses the edge default.
+- `timeout_ms` (Number) How long an edge waits for the endpoint, in milliseconds. Defaults to the server's 5-second edge timeout.
 
 ### Read-Only
 

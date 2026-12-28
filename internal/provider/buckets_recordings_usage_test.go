@@ -11,8 +11,6 @@ import (
 	"sync"
 	"testing"
 
-	frameworkdatasource "github.com/hashicorp/terraform-plugin-framework/datasource"
-	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -50,7 +48,41 @@ func TestBucketEndpointCanonicalization(t *testing.T) {
 	}
 }
 
-func TestOfflineRecordingAndUsageValidation(t *testing.T) {
+func TestSimplifiedSchemas(t *testing.T) {
+	recording := resourceSchema(t, &recordingRuleResource{}).Attributes
+	format, ok := recording["format"].(resourceschema.StringAttribute)
+	if !ok || format.Optional || format.Required || !format.Computed {
+		t.Fatalf("format schema = %#v", format)
+	}
+
+	project := resourceSchema(t, &projectResource{}).Attributes
+	if _, ok := project["role"]; ok {
+		t.Fatal("managed project schema still exposes caller-dependent role")
+	}
+
+	auth, ok := resourceSchema(t, &authEndpointResource{}).Attributes["timeout_ms"].(resourceschema.Int64Attribute)
+	if !ok || !auth.Optional || !auth.Computed || auth.Default == nil {
+		t.Fatalf("timeout_ms schema = %#v", auth)
+	}
+
+	limits := resourceSchema(t, &sessionLimitsResource{}).Attributes
+	for _, name := range []string{"token", "remote"} {
+		attribute, ok := limits[name].(resourceschema.Int64Attribute)
+		if !ok || !attribute.Optional || attribute.Computed {
+			t.Fatalf("%s schema = %#v", name, attribute)
+		}
+	}
+
+	access := resourceSchema(t, &publicAccessResource{}).Attributes
+	for _, name := range []string{"publish", "subscribe"} {
+		attribute, ok := access[name].(resourceschema.SetAttribute)
+		if !ok || !attribute.Optional || !attribute.Computed || attribute.Default == nil {
+			t.Fatalf("%s schema = %#v", name, attribute)
+		}
+	}
+}
+
+func TestOfflineRecordingRuleValidation(t *testing.T) {
 	server, err := factories["kixel"]()
 	if err != nil {
 		t.Fatal(err)
@@ -65,22 +97,13 @@ func TestOfflineRecordingAndUsageValidation(t *testing.T) {
 		want   string
 	}{
 		{"managed", map[string]any{"retention_days": 30}, ""},
-		{"managed preset", map[string]any{"retention_days": 2}, "Invalid archive retention"},
 		{"HLS arbitrary days", map[string]any{"bucket_id": "b", "retention_days": 2}, ""},
 		{"HLS maximum", map[string]any{"bucket_id": "b", "retention_days": 3650}, ""},
 		{"HLS above maximum", map[string]any{"bucket_id": "b", "retention_days": 3651}, "3650"},
 		{"unknown bucket", map[string]any{"bucket_id": tftypes.UnknownValue, "retention_days": 2}, ""},
-		{"usage timestamp", map[string]any{"from": "2026-01-01"}, "Invalid RFC 3339 timestamp"},
-		{"usage equal bounds", map[string]any{"from": "2026-01-01T00:00:00Z", "to": "2025-12-31T19:00:00-05:00"}, "Invalid usage time range"},
-		{"usage reversed bounds", map[string]any{"from": "2026-02-01T00:00:00Z", "to": "2026-01-01T00:00:00Z"}, "Invalid usage time range"},
-		{"usage filters", map[string]any{"meter": "future_meter", "tier": "future_tier", "from": tftypes.UnknownValue}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			isUsage := strings.HasPrefix(tc.name, "usage ")
 			s := schemas.ResourceSchemas["kixel_recording_rule"]
-			if isUsage {
-				s = schemas.DataSourceSchemas["kixel_usage"]
-			}
 			values := map[string]tftypes.Value{}
 			tc.fields["project_id"] = "p"
 			for _, a := range s.Block.Attributes {
@@ -90,22 +113,12 @@ func TestOfflineRecordingAndUsageValidation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var diagnostics []*tfprotov6.Diagnostic
-			if isUsage {
-				resp, err := server.ValidateDataResourceConfig(t.Context(), &tfprotov6.ValidateDataResourceConfigRequest{TypeName: "kixel_usage", Config: &config})
-				if err != nil {
-					t.Fatal(err)
-				}
-				diagnostics = resp.Diagnostics
-			} else {
-				resp, err := server.ValidateResourceConfig(t.Context(), &tfprotov6.ValidateResourceConfigRequest{TypeName: "kixel_recording_rule", Config: &config})
-				if err != nil {
-					t.Fatal(err)
-				}
-				diagnostics = resp.Diagnostics
+			resp, err := server.ValidateResourceConfig(t.Context(), &tfprotov6.ValidateResourceConfigRequest{TypeName: "kixel_recording_rule", Config: &config})
+			if err != nil {
+				t.Fatal(err)
 			}
 			var errors string
-			for _, d := range diagnostics {
+			for _, d := range resp.Diagnostics {
 				if d.Severity == tfprotov6.DiagnosticSeverityError {
 					errors += d.Summary + " " + d.Detail
 				}
@@ -168,6 +181,49 @@ func TestProviderPlansRecordingRuleCreateWithoutPriorState(t *testing.T) {
 	}
 }
 
+func TestProviderLeavesDerivedValuesUnknownForUnknownBucket(t *testing.T) {
+	server, err := factories["kixel"]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemaResp, err := server.GetProviderSchema(t.Context(), &tfprotov6.GetProviderSchemaRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ruleSchema := schemaResp.ResourceSchemas["kixel_recording_rule"]
+	values := map[string]tftypes.Value{}
+	for _, attribute := range ruleSchema.Block.Attributes {
+		values[attribute.Name] = tftypes.NewValue(attribute.ValueType(), nil)
+	}
+	values["project_id"] = tftypes.NewValue(tftypes.String, "p")
+	values["bucket_id"] = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+	configValue := tftypes.NewValue(ruleSchema.ValueType(), values)
+	dynamic, err := tfprotov6.NewDynamicValue(ruleSchema.ValueType(), configValue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := server.PlanResourceChange(t.Context(), &tfprotov6.PlanResourceChangeRequest{TypeName: "kixel_recording_rule", Config: &dynamic, ProposedNewState: &dynamic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, diagnostic := range resp.Diagnostics {
+		if diagnostic.Severity == tfprotov6.DiagnosticSeverityError {
+			t.Fatalf("unexpected plan error: %s: %s", diagnostic.Summary, diagnostic.Detail)
+		}
+	}
+	planned, err := resp.PlannedState.Unmarshal(ruleSchema.ValueType())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plannedMap map[string]tftypes.Value
+	if err := planned.As(&plannedMap); err != nil {
+		t.Fatal(err)
+	}
+	if plannedMap["format"].IsKnown() || plannedMap["retention_days"].IsKnown() {
+		t.Fatalf("derived values became known: format=%v retention=%v", plannedMap["format"], plannedMap["retention_days"])
+	}
+}
+
 func TestRecordingWireValuesDeriveFromBucket(t *testing.T) {
 	format, ok := recordingFormatForBucket(types.StringValue("bucket-1"))
 	if !ok || format != "hls" {
@@ -212,31 +268,6 @@ func resourceSchema(t *testing.T, r frameworkresource.Resource) resourceschema.S
 	t.Helper()
 	var response frameworkresource.SchemaResponse
 	r.Schema(context.Background(), frameworkresource.SchemaRequest{}, &response)
-	return response.Schema
-}
-
-func nullDataConfig(t *testing.T, s datasourceschema.Schema) tfsdk.Config {
-	t.Helper()
-	values := make(map[string]tftypes.Value, len(s.Attributes))
-	for name, attribute := range s.Attributes {
-		values[name] = tftypes.NewValue(attribute.GetType().TerraformType(context.Background()), nil)
-	}
-	return tfsdk.Config{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(context.Background()), values)}
-}
-
-func nullDataState(t *testing.T, s datasourceschema.Schema) tfsdk.State {
-	t.Helper()
-	values := make(map[string]tftypes.Value, len(s.Attributes))
-	for name, attribute := range s.Attributes {
-		values[name] = tftypes.NewValue(attribute.GetType().TerraformType(context.Background()), nil)
-	}
-	return tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(context.Background()), values)}
-}
-
-func dataSourceSchema(t *testing.T, d frameworkdatasource.DataSource) datasourceschema.Schema {
-	t.Helper()
-	var response frameworkdatasource.SchemaResponse
-	d.Schema(context.Background(), frameworkdatasource.SchemaRequest{}, &response)
 	return response.Schema
 }
 
@@ -347,87 +378,6 @@ func TestOfflineRecordingRuleForceDestroyBatchesAndDisablesFirst(t *testing.T) {
 	}
 	if len(calls) != 4 || calls[0] != "PATCH /v1/projects/p/recording/rules/r?" {
 		t.Fatalf("calls = %v", calls)
-	}
-}
-
-func TestOfflineRecordingsDataSourceSendsRuleQuery(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/projects/p/recordings" || r.URL.Query().Get("rule") != "r" || r.URL.Query().Has("rule_id") || r.URL.Query().Get("limit") != "200" {
-			t.Errorf("query = %s", r.URL.RawQuery)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"items":[{"id":"rec-1","path":"live","format":"hls","status":"ended","transcriptStatus":"ready","ruleId":"r","bucketId":"bucket-1","objectPrefix":"recordings/","durationMs":123,"storageBytes":456,"startedAt":"2026-01-01T00:00:00Z","endedAt":"2026-01-01T00:01:00Z","expiresAt":null}],"nextCursor":null}`))
-	}))
-	defer server.Close()
-	c, err := client.New(server.URL+"/v1", "token", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := &recordingsDataSource{}
-	d.client = c
-	s := dataSourceSchema(t, d)
-	config := nullDataConfig(t, s)
-	model := recordingsDataModel{ProjectID: types.StringValue("p"), RuleID: types.StringValue("r")}
-	plan := tfsdk.Plan{Schema: s, Raw: config.Raw}
-	if diags := plan.Set(context.Background(), &model); diags.HasError() {
-		t.Fatalf("config: %v", diags)
-	}
-	config.Raw = plan.Raw
-	response := &frameworkdatasource.ReadResponse{State: nullDataState(t, s)}
-	d.Read(context.Background(), frameworkdatasource.ReadRequest{Config: config}, response)
-	if response.Diagnostics.HasError() {
-		t.Fatalf("read diagnostics: %v", response.Diagnostics)
-	}
-	var got recordingsDataModel
-	if diags := response.State.Get(t.Context(), &got); diags.HasError() {
-		t.Fatal(diags)
-	}
-	if len(got.Recordings) != 1 || got.Recordings[0].DurationMs.ValueInt64() != 123 || got.Recordings[0].StorageBytes.ValueInt64() != 456 || got.Recordings[0].TranscriptStatus.ValueString() != "ready" || !got.Recordings[0].ExpiresAt.IsNull() {
-		t.Fatalf("recordings = %#v", got.Recordings)
-	}
-}
-
-func TestOfflineUsageDataSourceReadSendsFiltersAndLimit(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		for key, want := range map[string]string{"limit": "10000", "granularity": "month", "meter": "storage", "tier": "byob", "from": "2026-01-01T00:00:00Z", "to": "2026-02-01T00:00:00Z"} {
-			if q.Get(key) != want {
-				t.Errorf("%s = %q, want %q", key, q.Get(key), want)
-			}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		if q.Get("cursor") == "next" {
-			_, _ = w.Write([]byte(`{"items":[{"start":"2026-01-02T00:00:00Z","project":"p","meter":"storage","tier":"byob","quantity":"10","costMicros":1}],"nextCursor":null}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"granularity":"month","from":"2026-01-01T00:00:00Z","to":"2026-02-01T00:00:00Z","items":[{"start":"2026-01-01T00:00:00Z","project":"p","meter":"storage","tier":"byob","quantity":"123.45","costMicros":99,"eligibleQuantity":"12.3","eligibleCostMicros":7}],"nextCursor":"next"}`))
-	}))
-	defer server.Close()
-	c, err := client.New(server.URL+"/v1", "token", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := &usageDataSource{}
-	d.client = c
-	s := dataSourceSchema(t, d)
-	config := nullDataConfig(t, s)
-	model := usageDataModel{ProjectID: types.StringValue("p"), Granularity: types.StringValue("month"), From: types.StringValue("2026-01-01T00:00:00Z"), To: types.StringValue("2026-02-01T00:00:00Z"), Meter: types.StringValue("storage"), Tier: types.StringValue("byob")}
-	plan := tfsdk.Plan{Schema: s, Raw: config.Raw}
-	if diags := plan.Set(context.Background(), &model); diags.HasError() {
-		t.Fatalf("config: %v", diags)
-	}
-	config.Raw = plan.Raw
-	response := &frameworkdatasource.ReadResponse{State: nullDataState(t, s)}
-	d.Read(context.Background(), frameworkdatasource.ReadRequest{Config: config}, response)
-	if response.Diagnostics.HasError() {
-		t.Fatalf("read diagnostics: %v", response.Diagnostics)
-	}
-	var got usageDataModel
-	if diags := response.State.Get(context.Background(), &got); diags.HasError() {
-		t.Fatalf("state: %v", diags)
-	}
-	if len(got.Items) != 2 || got.Items[0].EligibleQuantity.ValueString() != "12.3" || got.Items[0].EligibleCostMicros.ValueInt64() != 7 || !got.Items[1].EligibleQuantity.IsNull() || !got.Items[1].EligibleCostMicros.IsNull() {
-		t.Fatalf("items = %#v", got.Items)
 	}
 }
 

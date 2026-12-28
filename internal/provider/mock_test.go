@@ -281,7 +281,7 @@ resource "kixel_auth_endpoint" "test" {
 					resource.TestCheckTypeSetElemAttr("kixel_public_access.test", "subscribe.*", "demo"),
 					resource.TestCheckNoResourceAttr("kixel_session_limits.test", "token"),
 					resource.TestCheckNoResourceAttr("kixel_session_limits.test", "remote"),
-					resource.TestCheckNoResourceAttr("kixel_auth_endpoint.test", "timeout_ms"),
+					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "timeout_ms", "5000"),
 					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "secret", "auth-secret"),
 				),
 			},
