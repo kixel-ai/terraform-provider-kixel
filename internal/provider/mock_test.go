@@ -275,7 +275,7 @@ resource "kixel_auth_endpoint" "test" {
 				),
 			},
 			{
-				Config: strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(config, `publish    = ["live"]`, `publish    = []`), "  token      = 10\n", ""), "  remote     = 100\n", ""), "  timeout_ms = 1000\n", ""),
+				Config: strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(config, "  publish    = [\"live\"]\n", ""), "  token      = 10\n", ""), "  remote     = 100\n", ""), "  timeout_ms = 1000\n", ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_public_access.test", "publish.#", "0"),
 					resource.TestCheckTypeSetElemAttr("kixel_public_access.test", "subscribe.*", "demo"),

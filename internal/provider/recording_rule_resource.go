@@ -137,10 +137,7 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 		if !state.Format.IsNull() && !state.Format.IsUnknown() && !state.Format.Equal(plan.Format) {
 			changed = true
 		}
-		if !state.RetentionDays.IsNull() && !state.RetentionDays.IsUnknown() && !plan.RetentionDays.IsUnknown() && !plan.RetentionDays.IsNull() && !state.RetentionDays.Equal(plan.RetentionDays) {
-			changed = true
-		}
-		if !state.RetentionDays.IsNull() && !state.RetentionDays.IsUnknown() && plan.RetentionDays.IsNull() {
+		if !state.RetentionDays.IsUnknown() && !plan.RetentionDays.IsUnknown() && !state.RetentionDays.Equal(plan.RetentionDays) {
 			changed = true
 		}
 		if changed {

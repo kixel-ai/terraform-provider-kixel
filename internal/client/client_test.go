@@ -538,3 +538,21 @@ func TestPagination(t *testing.T) {
 		})
 	}
 }
+
+func TestPaginationCollectsPages(t *testing.T) {
+	var calls atomic.Int32
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("limit") != "200" {
+			t.Errorf("query: %s", r.URL.RawQuery)
+		}
+		if calls.Add(1) == 1 {
+			_, _ = io.WriteString(w, `{"items":[1],"nextCursor":"next"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"items":[2],"nextCursor":null}`)
+	}))
+	got, err := List[int](t.Context(), c, "/projects", nil)
+	if err != nil || len(got) != 2 || got[0] != 1 || got[1] != 2 || calls.Load() != 2 {
+		t.Fatalf("items = %v, err = %v, calls = %d", got, err, calls.Load())
+	}
+}
