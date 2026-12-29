@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -122,16 +123,58 @@ func (jsonEquivalentPlanModifier) PlanModifyString(_ context.Context, req planmo
 	}
 	state, stateErr := parsePublicJWK(req.StateValue.ValueString())
 	plan, planErr := parsePublicJWK(req.PlanValue.ValueString())
-	if stateErr == nil && planErr == nil && deepEqualJSON(state, plan) {
+	if stateErr == nil && planErr == nil && reflect.DeepEqual(state, plan) {
 		resp.PlanValue = req.StateValue
 		return
 	}
 	resp.RequiresReplace = true
 }
-func deepEqualJSON(a, b any) bool {
-	aj, _ := json.Marshal(a)
-	bj, _ := json.Marshal(b)
-	return string(aj) == string(bj)
+
+// Compare key material after import. The API can add or rewrite metadata, and
+// the caller can omit alg even when the server supplies it.
+func equivalentPublicJWK(configured, returned string) bool {
+	plan, err := parsePublicJWK(configured)
+	if err != nil {
+		return false
+	}
+	server, err := parsePublicJWK(returned)
+	if err != nil || plan["kty"] != server["kty"] {
+		return false
+	}
+	if alg, specified := plan["alg"]; specified {
+		if s, ok := alg.(string); !ok || s == "" || s != server["alg"] {
+			return false
+		}
+	}
+	var fields []string
+	switch plan["kty"] {
+	case "EC":
+		fields = []string{"crv", "x", "y"}
+	case "OKP":
+		fields = []string{"crv", "x"}
+	case "RSA":
+		fields = []string{"n", "e"}
+	default:
+		// For new key types, require all configured non-metadata fields.
+		matched := false
+		for name, value := range plan {
+			switch name {
+			case "kty", "alg", "kid", "scope", "key_ops", "use", "x5u", "x5c", "x5t", "x5t#S256":
+				continue
+			}
+			if value == nil || !reflect.DeepEqual(value, server[name]) {
+				return false
+			}
+			matched = true
+		}
+		return matched
+	}
+	for _, name := range fields {
+		if value, ok := plan[name].(string); !ok || value == "" || value != server[name] {
+			return false
+		}
+	}
+	return true
 }
 
 var _ validator.String = publicJWKValidator{}

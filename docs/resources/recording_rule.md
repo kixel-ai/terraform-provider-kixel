@@ -65,7 +65,7 @@ resource "kixel_recording_rule" "hls" {
 
 - `archive` (Attributes) Managed archive storage. Set `archive = {}` for the default retention. (see [below for nested schema](#nestedatt--archive))
 - `enabled` (Boolean) Whether the rule records new broadcasts. Defaults to `true`.
-- `force_destroy` (Boolean) On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Apply any change to this flag successfully before destroying or replacing the rule (including before changing `prefix`); a same-apply change cannot affect that operation. With a Project token, requires both `write:recording` and `write:recordings`.
+- `force_destroy` (Boolean) On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Changing this flag in the same apply as a `prefix` or `project_id` replacement is refused at plan time. Apply the flag alone first. Destroy and other forms of replacement still use the value from prior state. With a Project token, requires both `write:recording` and `write:recordings`.
 - `hls` (Attributes) HLS recordings in your own bucket. (see [below for nested schema](#nestedatt--hls))
 - `prefix` (String) Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `""`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.
 - `transcribe` (Boolean) Batch-transcribe completed recordings. Defaults to `false`.

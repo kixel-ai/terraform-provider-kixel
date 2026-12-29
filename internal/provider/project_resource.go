@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -56,7 +57,7 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
-				Validators:          []validator.String{trimmedStringValidator{name: "project name"}},
+				Validators:          []validator.String{trimmedStringValidator{name: "project name"}, stringvalidator.LengthAtLeast(1)},
 			},
 			"org": schema.StringAttribute{
 				MarkdownDescription: "The organization that owns the project. API tokens are pinned to one organization, so this is read-only.",
