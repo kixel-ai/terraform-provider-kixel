@@ -113,10 +113,14 @@ runtime OpenAPI dependency in the provider binary, verbatim
 catching unknown JSON/query fields and removed routes, and the `OpenAPI Drift`
 workflow wired into `alert.yml`.
 
-## Waiting
-
-- moq-dev/moq.pro: `/v1` OpenAPI 3.1 specification must be published at `https://doc.kixel.ai/api.json` (on 2026-12-27 from an unrestricted host, `curl` returned DNS NXDOMAIN `Could not resolve host` for both `doc.kixel.ai` and `doc.moq.pro`). Cleared once `curl -sf https://doc.kixel.ai/api.json | jq -e '.openapi and .paths'` exits 0.
-
 ## Required
 
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - ships `v0.1.0` before refactoring `internal/client/` onto OpenAPI codegen and validation
+
+The former publication wait was cleared on 2026-12-28. `curl -sf
+https://doc.kixel.ai/api.json | jq -e '.openapi and .paths'` returned OpenAPI
+3.1.0 with 74 paths.
+
+## Related
+
+- [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - migrates auth endpoint CRUD onto the additive `POST`/`PATCH` routes once published in `api.json`
