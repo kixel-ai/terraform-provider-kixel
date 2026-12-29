@@ -250,6 +250,73 @@ resource "kixel_signing_key" "imported" {
 	})
 }
 
+func TestAccStreamKey(t *testing.T) {
+	const addr = "kixel_stream_key.test"
+	project := testProjectName()
+	expires := time.Now().Add(24 * time.Hour).Truncate(time.Second)
+	utc := expires.UTC().Format(time.RFC3339)
+	offset := expires.In(time.FixedZone("", 3600)).Format(time.RFC3339)
+	config := func(path, label, expires string) string {
+		return fmt.Sprintf(`
+resource "kixel_project" "test" {
+  name = %q
+}
+
+resource "kixel_stream_key" "test" {
+  project_id = kixel_project.test.id
+  path       = %q
+  label      = %q
+  expires_at = %q
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+`, project, path, label, expires)
+	}
+	previous := map[string]string{}
+	check := func(path, label, expires string) resource.TestCheckFunc {
+		checks := []resource.TestCheckFunc{
+			resource.TestCheckResourceAttr(addr, "path", path),
+			resource.TestCheckResourceAttr(addr, "label", label),
+			resource.TestCheckResourceAttr(addr, "expires_at", expires),
+			resource.TestCheckResourceAttrSet(addr, "created_at"),
+		}
+		for attr, prefix := range map[string]string{"id": "mk_", "secret": "mks_", "passphrase": ""} {
+			checks = append(checks, resource.TestCheckResourceAttrWith(addr, attr, func(v string) error {
+				if v == "" || !strings.HasPrefix(v, prefix) || v == previous[attr] {
+					return fmt.Errorf("%s is empty, unchanged, or lacks the %q prefix", attr, prefix)
+				}
+				previous[attr] = v
+				return nil
+			}))
+		}
+		return resource.ComposeAggregateTestCheckFunc(checks...)
+	}
+	replace := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+		plancheck.ExpectResourceAction(addr, plancheck.ResourceActionCreateBeforeDestroy),
+	}}
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { preCheck(t) },
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: config("live/one", "one", utc), Check: check("live/one", "one", utc)},
+			{
+				ResourceName:            addr,
+				ImportState:             true,
+				ImportStateIdFunc:       importID(addr),
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"secret", "passphrase"},
+			},
+			// Another spelling of the same instant changes nothing.
+			{Config: config("live/one", "one", offset), PlanOnly: true},
+			// A configured offset survives the API's UTC answer.
+			{Config: config("live/one", "two", offset), ConfigPlanChecks: replace, Check: check("live/one", "two", offset)},
+			{Config: config("live/two", "two", offset), ConfigPlanChecks: replace, Check: check("live/two", "two", offset)},
+		},
+	})
+}
+
 func TestAccRecordingRule(t *testing.T) {
 	project := testProjectName()
 	config := func(enabled bool, retention int) string {
