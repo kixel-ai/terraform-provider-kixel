@@ -106,6 +106,13 @@
       "ApiError": {
         "description": "The error body every `/v1` operation answers a failure with.",
         "properties": {
+          "billingUrl": {
+            "format": "uri",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "code": {
             "description": "What went wrong, for programs.",
             "examples": [
