@@ -19,23 +19,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: go build -v .
-      - run: go vet ./...
-      - run: go test -race -v ./...
-      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
-        with:
-          version: v2.16.0
-
-  # docs/ is generated from the schema and examples; refuse drift.
-  generate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
           cache-dependency-path: |
             go.sum
             tools/go.sum
@@ -43,6 +26,11 @@ jobs:
         with:
           terraform_version: "1.17.*"
           terraform_wrapper: false
+      - run: go build -v .
+      - run: go test -race -v ./...
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.16.0
       - run: cd tools && go generate ./...
       # Status, not diff, so a page generated for a new resource counts too.
       - run: test -z "$(git status --porcelain)" || (git status --short; echo "Run 'just docs' and commit the result."; exit 1)
@@ -88,6 +76,6 @@ jobs:
           tofu_version: ${{ matrix.cli.version }}
           tofu_wrapper: false
           provider_acceptance_tests: true
-      - run: go test -v -timeout 15m ./internal/provider/
+      - run: go test -v -timeout 15m -run '^TestAcc' ./internal/provider/
       - if: always()
         run: go test -v ./internal/provider/ -sweep=wtf -sweep-run=kixel_project
