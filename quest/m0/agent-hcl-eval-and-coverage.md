@@ -81,7 +81,3 @@ Implementation:
 Verification: `just ci` passes on Terraform and OpenTofu with zero drift in
 `llms.txt` and `docs/`; `TestOpenAPICoverage` accounts for 100% of operations
 in `api/openapi.json`; and the eval harness passes its offline fixture suite.
-
-## Related
-
-- [Add fuzz, property, lifecycle simulation, and applied-example proofs](/quest/m0/fuzz-and-lifecycle-proofs.md) - deterministic offline apply + second-plan tests on `examples/`

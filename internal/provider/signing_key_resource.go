@@ -154,12 +154,11 @@ func (r *signingKeyResource) Create(ctx context.Context, req resource.CreateRequ
 	if key.PrivateKey != nil && *key.PrivateKey != "" {
 		plan.PrivateKey = types.StringValue(*key.PrivateKey)
 	}
+	disable := !plan.Enabled.ValueBool()
 	keyState(&plan, &key)
-	if !plan.Enabled.ValueBool() {
-		enabled := plan.Enabled
-		plan.Enabled = types.BoolValue(true)
+	if disable {
+		// Keys are always created enabled. Record this one before disabling it.
 		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-		plan.Enabled = enabled
 		resp.Diagnostics.Append(r.updateKey(ctx, &plan, client.KeyPatch{Enabled: client.Set(false)})...)
 		if resp.Diagnostics.HasError() {
 			return

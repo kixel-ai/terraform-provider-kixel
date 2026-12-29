@@ -11,6 +11,7 @@ Terraform and OpenTofu provider (`kixel-ai/kixel`, Plugin Framework Protocol 6) 
 
 - `just check`: build, vet, `-race` tests on Terraform and OpenTofu, lint, binary dep-boundary check, and dual-CLI `validate-examples` (enters `nix develop` automatically if tools are missing).
 - `just ci`: requires clean `docs/`, `examples/`, and `internal/client/*_gen.go` first (`_committed`), then runs `check` and verifies zero drift on regenerated wire types, docs, and examples. Also run by `.githooks/pre-push` (PRs run no GitHub CI; avoid redundant back-to-back runs right before `git push`).
+- `just fuzz [time]`: run every `Fuzz*` target. `just check` runs only their seeds, plus `TestLifecycleSimulation` with a fixed `KIXEL_SIM_SEED`, which must cover every managed resource.
 - `just sync-spec`: refresh `api/openapi.json` and regenerate `internal/client/*_gen.go`.
 - `just docs`: format `examples/` and regenerate `docs/`.
 - `just acc` / `just sweep`: real-API acceptance tests (`just acc` exports `TF_ACC=1`) and `tfacc-*` cleanup; export `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and a staging `KIXEL_TOKEN` first (both default to production `https://api.kixel.ai/v1`).
