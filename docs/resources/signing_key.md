@@ -3,12 +3,15 @@
 page_title: "kixel_signing_key Resource - kixel"
 subcategory: ""
 description: |-
-  A key that signs the media tokens publishers and viewers present to the relay. Either generate one with algorithm, or register your own with public_key and sign tokens yourself. Changing algorithm or public_key replaces the key and invalidates tokens it signed.
+  A key that signs the media tokens publishers and viewers present to the relay.
+  Generate a key with algorithm, or register your own asymmetric key with public_key and sign tokens yourself. Changing algorithm or public_key replaces the key and invalidates tokens it signed. To rotate without downtime, add a second kixel_signing_key resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
 ---
 
 # kixel_signing_key (Resource)
 
-A key that signs the media tokens publishers and viewers present to the relay. Either generate one with `algorithm`, or register your own with `public_key` and sign tokens yourself. Changing `algorithm` or `public_key` replaces the key and invalidates tokens it signed.
+A key that signs the media tokens publishers and viewers present to the relay.
+
+Generate a key with `algorithm`, or register your own asymmetric key with `public_key` and sign tokens yourself. Changing `algorithm` or `public_key` replaces the key and invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
 
 ## Example Usage
 
@@ -32,21 +35,21 @@ resource "kixel_signing_key" "external" {
 
 ### Required
 
-- `project_id` (String) The project's immutable ID.
+- `project_id` (String) The project's immutable ID. Changing this replaces the key.
 
 ### Optional
 
-- `algorithm` (String) Generate a key for this algorithm. Exactly one of `algorithm` and `public_key` is required.
-- `enabled` (Boolean) Whether the relay accepts tokens signed by this key. Disabling a signing key permanently deletes all stream keys created by its media tokens, even if it is re-enabled later.
-- `label` (String) Human-readable label, trimmed and at most 100 characters.
-- `public_key` (String) Register this public key, as a JWK JSON object or base64url-encoded JWK. Private parameters and symmetric keys are refused.
+- `algorithm` (String) Algorithm for a generated key: `ES256`, `ES384`, or `HS256`. Exactly one of `algorithm` and `public_key` is required. Changing this replaces the key.
+- `enabled` (Boolean) Whether the relay accepts tokens signed by this key. Defaults to `true`. Disabling a signing key permanently deletes all stream keys created by its media tokens, even if re-enabled later.
+- `label` (String) Human-readable label (trimmed, at most 100 characters). Defaults to `""`.
+- `public_key` (String) Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Changing the key replaces the resource; semantically equivalent JSON formatting is preserved.
 
 ### Read-Only
 
 - `created_at` (String) Creation time, RFC 3339.
 - `id` (String) Key ID, the `kid` in tokens it signs.
 - `key_type` (String) `symmetric` or `asymmetric`.
-- `private_key` (String, Sensitive) The generated private key as a serialized JWK. Symmetric keys remain readable after import. Imported asymmetric keys leave this null.
+- `private_key` (String, Sensitive) The generated private key as a serialized JWK. Null when registering `public_key` or after importing an asymmetric key; symmetric keys remain readable after import.
 - `public_jwk` (String) The public JWK returned by the API. The server may add a `kid` and canonicalize fields.
 
 ## Import

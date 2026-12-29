@@ -49,10 +49,10 @@ func (r *signingKeyResource) Metadata(_ context.Context, req resource.MetadataRe
 
 func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "A key that signs the media tokens publishers and viewers present to the relay. Either generate one with `algorithm`, or register your own with `public_key` and sign tokens yourself. Changing `algorithm` or `public_key` replaces the key and invalidates tokens it signed.",
+		MarkdownDescription: "A key that signs the media tokens publishers and viewers present to the relay.\n\nGenerate a key with `algorithm`, or register your own asymmetric key with `public_key` and sign tokens yourself. Changing `algorithm` or `public_key` replaces the key and invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": schema.StringAttribute{
-				MarkdownDescription: "The project's immutable ID.", Required: true,
+				MarkdownDescription: "The project's immutable ID. Changing this replaces the key.", Required: true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 				Validators:    []validator.String{projectIDValidator{}},
 			},
@@ -61,13 +61,13 @@ func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"algorithm": schema.StringAttribute{
-				MarkdownDescription: "Generate a key for this algorithm. Exactly one of `algorithm` and `public_key` is required.",
+				MarkdownDescription: "Algorithm for a generated key: `ES256`, `ES384`, or `HS256`. Exactly one of `algorithm` and `public_key` is required. Changing this replaces the key.",
 				Optional:            true, Computed: true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplace()},
 				Validators:    []validator.String{stringvalidator.OneOf(keyAlgorithms...), stringvalidator.ExactlyOneOf(path.MatchRoot("public_key"))},
 			},
 			"public_key": schema.StringAttribute{
-				MarkdownDescription: "Register this public key, as a JWK JSON object or base64url-encoded JWK. Private parameters and symmetric keys are refused.",
+				MarkdownDescription: "Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Changing the key replaces the resource; semantically equivalent JSON formatting is preserved.",
 				Optional:            true,
 				PlanModifiers:       []planmodifier.String{jsonEquivalentPlanModifier{}},
 				Validators:          []validator.String{publicJWKValidator{}, stringvalidator.ExactlyOneOf(path.MatchRoot("algorithm"))},
@@ -78,17 +78,17 @@ func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"label": schema.StringAttribute{
-				MarkdownDescription: "Human-readable label, trimmed and at most 100 characters.",
+				MarkdownDescription: "Human-readable label (trimmed, at most 100 characters). Defaults to `\"\"`.",
 				Optional:            true, Computed: true, Default: stringdefault.StaticString(""),
 				Validators: []validator.String{trimmedStringValidator{name: "label"}, stringvalidator.UTF8LengthAtMost(100)},
 			},
 			"key_type": schema.StringAttribute{MarkdownDescription: "`symmetric` or `asymmetric`.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"enabled": schema.BoolAttribute{
-				MarkdownDescription: "Whether the relay accepts tokens signed by this key. Disabling a signing key permanently deletes all stream keys created by its media tokens, even if it is re-enabled later.",
+				MarkdownDescription: "Whether the relay accepts tokens signed by this key. Defaults to `true`. Disabling a signing key permanently deletes all stream keys created by its media tokens, even if re-enabled later.",
 				Optional:            true, Computed: true, Default: booldefault.StaticBool(true),
 			},
 			"private_key": schema.StringAttribute{
-				MarkdownDescription: "The generated private key as a serialized JWK. Symmetric keys remain readable after import. Imported asymmetric keys leave this null.",
+				MarkdownDescription: "The generated private key as a serialized JWK. Null when registering `public_key` or after importing an asymmetric key; symmetric keys remain readable after import.",
 				Computed:            true, Sensitive: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"created_at": schema.StringAttribute{MarkdownDescription: "Creation time, RFC 3339.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},

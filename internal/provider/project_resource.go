@@ -41,17 +41,17 @@ func (r *projectResource) Metadata(_ context.Context, req resource.MetadataReque
 
 func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "A MoQ Pro project, a namespace for broadcasts with its own keys, recordings, usage, and bill.",
+		MarkdownDescription: "A project namespace for broadcasts with its own keys, buckets, recording rules, and webhooks.\n\nDeleting a project requires the `owner` role (use an Organization token rather than a write-role Account token) and fails if the project is banned.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
-				MarkdownDescription: "Immutable project ID, used in API paths and relay URLs. The API generates one when omitted.",
+				MarkdownDescription: "Immutable project ID used in API paths and relay URLs (4 to 32 lowercase letters, digits, and inner hyphens; cannot match the generated ID format). The API generates one when omitted. Changing this replaces the project.",
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplace()},
 				Validators:          []validator.String{customProjectIDValidator{}},
 			},
 			"name": schema.StringAttribute{
-				MarkdownDescription: "Display name. The API uses `Project` when omitted.",
+				MarkdownDescription: "Display name (1 to 100 trimmed characters, non-blank). Defaults to `Project` when omitted.",
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},

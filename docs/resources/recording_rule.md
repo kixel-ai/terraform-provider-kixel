@@ -3,12 +3,15 @@
 page_title: "kixel_recording_rule Resource - kixel"
 subcategory: ""
 description: |-
-  Record broadcasts matching a path prefix into managed archive storage or a first-class kixel_bucket. Changing prefix or project_id replaces the rule. With force_destroy = true, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.
+  Record broadcasts matching a path prefix into managed archive storage or a kixel_bucket.
+  Changing prefix or project_id replaces the rule. With force_destroy = true, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.
 ---
 
 # kixel_recording_rule (Resource)
 
-Record broadcasts matching a path prefix into managed archive storage or a first-class `kixel_bucket`. Changing `prefix` or `project_id` replaces the rule. With `force_destroy = true`, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.
+Record broadcasts matching a path prefix into managed archive storage or a `kixel_bucket`.
+
+Changing `prefix` or `project_id` replaces the rule. With `force_destroy = true`, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.
 
 ## Example Usage
 
@@ -20,7 +23,7 @@ resource "kixel_recording_rule" "live" {
   retention_days = 30
 }
 
-# HLS recordings in a first-class customer bucket.
+# HLS recordings in a customer bucket.
 resource "kixel_bucket" "recordings" {
   project_id        = kixel_project.example.id
   endpoint          = "https://s3.us-east-1.amazonaws.com"
@@ -43,16 +46,16 @@ resource "kixel_recording_rule" "hls" {
 
 ### Required
 
-- `project_id` (String) The project's immutable ID.
+- `project_id` (String) The project's immutable ID. Changing this replaces the rule.
 
 ### Optional
 
 - `bucket_id` (String) A `kixel_bucket` ID for HLS recordings, or null for managed archive storage.
-- `enabled` (Boolean) Whether the rule records new broadcasts.
-- `force_destroy` (Boolean) On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to false, which refuses while recordings remain. Apply any change to this flag successfully before destroying or replacing the rule, including before changing `prefix`; a same-apply change cannot affect that operation.
-- `prefix` (String) Broadcast path prefix relative to the project. Empty matches every path. Changing the prefix replaces the rule and deletes its recordings when `force_destroy = true`.
-- `retention_days` (Number) Managed archive retention is 1, 7, 30, 90, 180, or 365 days. HLS accepts 1 to 3650 days or null to keep recordings until deleted.
-- `transcribe` (Boolean) Batch-transcribe completed recordings.
+- `enabled` (Boolean) Whether the rule records new broadcasts. Defaults to `true`.
+- `force_destroy` (Boolean) On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Apply any change to this flag successfully before destroying or replacing the rule (including before changing `prefix`); a same-apply change cannot affect that operation.
+- `prefix` (String) Broadcast path prefix relative to the project (up to 200 characters, no leading or trailing `/`). Defaults to `""`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.
+- `retention_days` (Number) Retention window in days. Managed archive accepts `1`, `7`, `30`, `90`, `180`, or `365` (defaults to `7`). HLS accepts `1` to `3650` or `null` to keep recordings until deleted (defaults to `null`).
+- `transcribe` (Boolean) Batch-transcribe completed recordings. Defaults to `false`.
 
 ### Read-Only
 

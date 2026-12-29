@@ -3,18 +3,18 @@
 page_title: "kixel_public_access Resource - kixel"
 subcategory: ""
 description: |-
-  Anonymous publish and subscribe access for a project. Each prefix covers itself and its subtree. This is a per-project singleton.
+  Anonymous publish and subscribe access for a project. Each prefix covers itself and its subtree. This is a per-project singleton; destroying it clears all public access prefixes.
 ---
 
 # kixel_public_access (Resource)
 
-Anonymous publish and subscribe access for a project. Each prefix covers itself and its subtree. This is a per-project singleton.
+Anonymous publish and subscribe access for a project. Each prefix covers itself and its subtree. This is a per-project singleton; destroying it clears all public access prefixes.
 
 ## Example Usage
 
 ```terraform
 resource "kixel_public_access" "example" {
-  project_id = "p123example"
+  project_id = kixel_project.example.id
   publish    = ["live"]
   subscribe  = ["live", "demo"]
 }
@@ -25,12 +25,12 @@ resource "kixel_public_access" "example" {
 
 ### Required
 
-- `project_id` (String) The project's immutable ID.
+- `project_id` (String) The project's immutable ID. Changing this replaces the resource.
 
 ### Optional
 
-- `publish` (Set of String) Prefixes anyone may publish to. An empty set clears public publishing.
-- `subscribe` (Set of String) Prefixes anyone may subscribe to. An empty set clears public subscriptions.
+- `publish` (Set of String) Prefixes anyone may publish to (at most 20; each up to 256 bytes without leading/trailing `/`, empty segments, `*` wildcards, or control characters). Defaults to `[]`.
+- `subscribe` (Set of String) Prefixes anyone may subscribe to (at most 20; each up to 256 bytes without leading/trailing `/`, empty segments, `*` wildcards, or control characters). Defaults to `[]`.
 
 ## Import
 

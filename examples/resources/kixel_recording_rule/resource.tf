@@ -5,7 +5,7 @@ resource "kixel_recording_rule" "live" {
   retention_days = 30
 }
 
-# HLS recordings in a first-class customer bucket.
+# HLS recordings in a customer bucket.
 resource "kixel_bucket" "recordings" {
   project_id        = kixel_project.example.id
   endpoint          = "https://s3.us-east-1.amazonaws.com"

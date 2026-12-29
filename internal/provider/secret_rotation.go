@@ -42,7 +42,7 @@ func addSecretRotation(attrs map[string]schema.Attribute) {
 		PlanModifiers:       []planmodifier.String{useStateUnlessRotating{}},
 	}
 	attrs["previous_secret_expires_at"] = schema.StringAttribute{
-		MarkdownDescription: "When the previous secret stops signing, or null if there is no overlap.",
+		MarkdownDescription: "When the previous secret stops signing, RFC 3339, or null if there is no overlap.",
 		Computed:            true,
 		PlanModifiers:       []planmodifier.String{useStateUnlessRotating{}},
 	}
