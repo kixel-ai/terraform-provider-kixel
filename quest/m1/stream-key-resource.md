@@ -87,4 +87,3 @@ live staging `TestAccStreamKey` passes.
 ## Related
 
 - [Add kixel_project_token, kixel_org_token, and data.kixel_org resources](/quest/m1/api-token-resources.md) - shares canonical RFC 3339 `expires_at` semantic-equality helper
-- [Add kixel_org_billing_settings resource](/quest/m1/org-billing-settings-resource.md) - sibling `m1` zero-dashboard resource

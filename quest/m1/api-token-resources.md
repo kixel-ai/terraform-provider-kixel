@@ -9,8 +9,7 @@ CI/automation tokens (`kixel_org_token`), and organization metadata lookups
 
 Non-goals: managing personal account tokens (`/v1/security/tokens`),
 interactive email invitations (`/v1/orgs/{oid}/invites`), org billing settings
-(tracked separately in
-[org-billing-settings-resource.md](/quest/m1/org-billing-settings-resource.md)),
+(`kixel_org_billing_settings`, whose `orgIDValidator` these resources reuse),
 or media/AI pipeline rules (wait for `moq-dev/moq.pro`'s
 `quest/m2/pipelines-spike.md` to settle `/v1` route shapes).
 
@@ -142,5 +141,4 @@ against `https://api.kixel.wtf/v1` with a staging Owner-role token holding
 
 - [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - sibling `m1` improvement
 - [Add kixel_stream_key resource](/quest/m1/stream-key-resource.md) - shares canonical RFC 3339 `expires_at` semantic-equality helper
-- [Add kixel_org_billing_settings resource](/quest/m1/org-billing-settings-resource.md) - shares `orgIDValidator` and org-level scope
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - decoupled release milestone

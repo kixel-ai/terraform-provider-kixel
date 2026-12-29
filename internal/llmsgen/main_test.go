@@ -25,14 +25,15 @@ func TestRender(t *testing.T) {
 		importID string
 		replaces []string
 	}{
-		"project":        {"<id>", []string{"id"}},
-		"public_access":  {"<project_id>", []string{"project_id"}},
-		"session_limits": {"<project_id>", []string{"project_id"}},
-		"auth_endpoint":  {"<project_id>", []string{"project_id"}},
-		"signing_key":    {"<project_id>/<id>", []string{"algorithm", "project_id", "public_key"}},
-		"recording_rule": {"<project_id>/<id>", []string{"prefix", "project_id"}},
-		"bucket":         {"<project_id>/<id>", []string{"bucket", "endpoint", "project_id", "region"}},
-		"webhook":        {"<project_id>/<id>", []string{"project_id"}},
+		"project":              {"<id>", []string{"id"}},
+		"public_access":        {"<project_id>", []string{"project_id"}},
+		"session_limits":       {"<project_id>", []string{"project_id"}},
+		"auth_endpoint":        {"<project_id>", []string{"project_id"}},
+		"signing_key":          {"<project_id>/<id>", []string{"algorithm", "project_id", "public_key"}},
+		"recording_rule":       {"<project_id>/<id>", []string{"prefix", "project_id"}},
+		"bucket":               {"<project_id>/<id>", []string{"bucket", "endpoint", "project_id", "region"}},
+		"webhook":              {"<project_id>/<id>", []string{"project_id"}},
+		"org_billing_settings": {"<org_id>", []string{"org_id"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, rest, ok := strings.Cut(out, "\n### kixel_"+name+"\n")

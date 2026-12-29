@@ -45,6 +45,7 @@ type mockV1 struct {
 	hook        client.Webhook
 	bucket      client.Bucket
 	rule        client.RecordingRule
+	billing     client.BillingSettings
 	calls       []mockCall
 	faults      map[string][]mockReply
 	replay      map[string]mockReply
@@ -333,6 +334,15 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 		return jsonReply(200, m.bucket)
 	case "deleteBucket":
 		m.bucket = client.Bucket{}
+	case "getOrgBillingSettings", "updateOrgBillingSettings":
+		if op == "updateOrgBillingSettings" {
+			decode(&m.billing)
+		}
+		out := m.billing
+		if out.BillingRecipient = out.BillingContact; out.BillingRecipient == nil {
+			out.BillingRecipient = new("owner@example.com")
+		}
+		return jsonReply(200, out)
 	case "createRecordingRule":
 		m.rule = client.RecordingRule{ID: "r", CreatedAt: createdAt, UpdatedAt: createdAt}
 		decode(&m.rule)
@@ -606,22 +616,26 @@ func TestContractValidators(t *testing.T) {
 
 	// Future server enums and expanded limits must work without a provider release.
 	for kind, fields := range map[string]map[string]any{
-		"project":        {},
-		"public_access":  {},
-		"session_limits": {"token": 1_000_001},
-		"auth_endpoint":  {"url": "https://auth.example.com", "timeout_ms": 10_001, "secret_rotation_version": "v1", "secret_rotation_overlap_seconds": 604_801},
-		"signing_key":    {"algorithm": "FUTURE"},
-		"webhook":        {"url": "https://hooks.example.com", "events": []tftypes.Value{tftypes.NewValue(tftypes.String, "future.event")}},
-		"bucket":         {"endpoint": "https://s3.example.com", "bucket": "recordings", "access_key_id": "key", "secret_access_key": "secret"},
+		"project":              {},
+		"public_access":        {},
+		"session_limits":       {"token": 1_000_001},
+		"auth_endpoint":        {"url": "https://auth.example.com", "timeout_ms": 10_001, "secret_rotation_version": "v1", "secret_rotation_overlap_seconds": 604_801},
+		"signing_key":          {"algorithm": "FUTURE"},
+		"webhook":              {"url": "https://hooks.example.com", "events": []tftypes.Value{tftypes.NewValue(tftypes.String, "future.event")}},
+		"bucket":               {"endpoint": "https://s3.example.com", "bucket": "recordings", "access_key_id": "key", "secret_access_key": "secret"},
+		"org_billing_settings": {"billing_contact": "not-an-email"},
 		"recording_rule": {"hls": map[string]tftypes.Value{
 			"bucket_id":      tftypes.NewValue(tftypes.String, "b"),
 			"retention_days": tftypes.NewValue(tftypes.Number, 3651),
 		}},
 	} {
 		t.Run(kind, func(t *testing.T) {
-			id := "project_id"
-			if kind == "project" {
+			id, name := "project_id", "project ID"
+			switch kind {
+			case "project":
 				id = "id"
+			case "org_billing_settings":
+				id, name = "org_id", "organization ID"
 			}
 			fields[id] = "p"
 			validate(t, kind, fields, "")
@@ -660,13 +674,20 @@ func TestContractValidators(t *testing.T) {
 			}
 			for _, invalid := range []string{"", "a/b"} {
 				fields[id] = invalid
-				validate(t, kind, fields, "Invalid project ID")
+				validate(t, kind, fields, "Invalid "+name)
 			}
 		})
 	}
 	validate(t, "project", map[string]any{"name": ""}, "length must be at least 1")
 	for _, name := range []string{"   ", " project", "project "} {
 		validate(t, "project", map[string]any{"name": name}, "Invalid project name")
+	}
+	for contact, want := range map[string]string{
+		"": "length must be at least 1", " ops@example.com": "Invalid billing contact",
+		"Ops@example.com": "must be lowercase", "ops@EXAMPLE.com": "must be lowercase",
+		"ops@bücher.example": "ASCII (punycode)", "ops@xn--bcher-kva.example": "",
+	} {
+		validate(t, "org_billing_settings", map[string]any{"org_id": "o", "billing_contact": contact}, want)
 	}
 	validate(t, "signing_key", map[string]any{"project_id": "p", "algorithm": "ES256", "label": "key "}, "Invalid label")
 	validate(t, "signing_key", map[string]any{"project_id": "p", "public_key": `{"kty":"EC","d":"secret"}`}, "Invalid public key")

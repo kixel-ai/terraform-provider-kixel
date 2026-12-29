@@ -1,6 +1,6 @@
 # Kixel Terraform and OpenTofu provider
 
-> Manage [Kixel](https://kixel.ai) CDN projects, public access, session limits, auth endpoints, signing keys, customer buckets, recording rules, and webhooks through the `/v1` management API.
+> Manage [Kixel](https://kixel.ai) CDN projects, public access, session limits, auth endpoints, signing keys, customer buckets, recording rules, webhooks, and organization billing settings through the `/v1` management API.
 
 Generated from the provider schema by `just docs`. Do not edit.
 
@@ -30,8 +30,8 @@ provider "kixel" {}
 
 Export an API token (`kixel_...`) as `KIXEL_TOKEN`, or set the `token` attribute:
 
-- **Organization token** (**Organization → API tokens** in [Kixel](https://kixel.ai/project)): recommended for Terraform and CI. Its `Owner` role is required to destroy `kixel_project`; `write:projects` permits creating and managing projects and their sub-resources. It outlives individual members.
-- **Project token** (**Settings → API tokens** inside a project): scoped to one existing project. Cannot create or delete `kixel_project` resources. Using `force_destroy = true` on `kixel_recording_rule` requires both `write:recording` and `write:recordings` (otherwise the rule is disabled before recording deletion fails with `403`).
+- **Organization token** (**Organization → API tokens** in [Kixel](https://kixel.ai/project)): recommended for Terraform and CI. Its `Owner` role is required to destroy `kixel_project`; `write:projects` permits creating and managing projects and their sub-resources, and `write:orgs/<org_id>/billing` permits managing `kixel_org_billing_settings`. It outlives individual members.
+- **Project token** (**Settings → API tokens** inside a project): scoped to one existing project. Cannot create or delete `kixel_project` resources or manage `kixel_org_billing_settings`. Using `force_destroy = true` on `kixel_recording_rule` requires both `write:recording` and `write:recordings` (otherwise the rule is disabled before recording deletion fails with `403`).
 
 [Personal Account tokens](https://kixel.ai/settings/tokens) tie CI to one member's access. They cannot delete projects unless the member has the `owner` role. See [API tokens](https://doc.kixel.ai/tokens#api-tokens) for permissions.
 
@@ -230,6 +230,21 @@ Import: `terraform import kixel_webhook.<name> <project_id>/<id>`
 | `origin` | string | computed | The URL origin returned by the API. |
 | `previous_secret_expires_at` | string | computed | When the previous secret stops signing, RFC 3339, or null if there is no overlap. |
 | `secret` | string | computed, sensitive | The signing secret returned on creation or in-place rotation. After import it remains null until you set `secret_rotation_version` to rotate it. |
+
+### kixel_org_billing_settings
+
+Where an organization's invoices and receipts are sent. This is a per-organization singleton: creating it overwrites any existing billing contact, and destroying it resets the contact to the organization's first owner.
+
+Requires the `owner` role and the `write:orgs/<org_id>/billing` grant. Use an Organization token with that grant, or an Account token of an organization owner. Project tokens cannot manage billing. Payment methods stay in the [Kixel dashboard](https://kixel.ai/project).
+
+Docs: [docs/resources/org_billing_settings.md](docs/resources/org_billing_settings.md)
+
+Import: `terraform import kixel_org_billing_settings.<name> <org_id>`
+
+| Attribute | Type | Use | Description |
+| --- | --- | --- | --- |
+| `org_id` | string | required, replaces | The organization's immutable ID, such as the `org` attribute of a `kixel_project`. Changing this replaces the resource. |
+| `billing_contact` | string | optional | Email address that receives invoices and receipts, in lowercase with an ASCII (punycode) domain. Omit it or set it to null to use the organization's first owner. |
 
 ## Data sources
 

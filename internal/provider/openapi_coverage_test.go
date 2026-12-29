@@ -57,11 +57,13 @@ var implementedRoutes = map[string]string{
 	"PATCH /v1/projects/{pid}/webhooks/{id}":       "kixel_webhook",
 	"DELETE /v1/projects/{pid}/webhooks/{id}":      "kixel_webhook",
 	"POST /v1/projects/{pid}/webhooks/{id}/rotate": "kixel_webhook",
+
+	"GET /v1/orgs/{oid}/billing/settings":   "kixel_org_billing_settings",
+	"PATCH /v1/orgs/{oid}/billing/settings": "kixel_org_billing_settings",
 }
 
 const (
 	tokensQuest     = "/quest/m1/api-token-resources.md"
-	billingQuest    = "/quest/m1/org-billing-settings-resource.md"
 	streamKeysQuest = "/quest/m1/stream-key-resource.md"
 )
 
@@ -75,8 +77,6 @@ var plannedRoutes = map[string]string{
 	"POST /v1/projects/{pid}/tokens":             tokensQuest,
 	"GET /v1/projects/{pid}/tokens/{id}":         tokensQuest,
 	"DELETE /v1/projects/{pid}/tokens/{id}":      tokensQuest,
-	"GET /v1/orgs/{oid}/billing/settings":        billingQuest,
-	"PATCH /v1/orgs/{oid}/billing/settings":      billingQuest,
 	"POST /v1/projects/{pid}/stream-keys":        streamKeysQuest,
 	"GET /v1/projects/{pid}/stream-keys/{id}":    streamKeysQuest,
 	"DELETE /v1/projects/{pid}/stream-keys/{id}": streamKeysQuest,

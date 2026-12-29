@@ -35,6 +35,7 @@ Not yet published to the Terraform or OpenTofu registries (pre-1.0). See [docs/i
 | [`kixel_bucket`](docs/resources/bucket.md) | Resource | Customer S3-compatible bucket for HLS recordings |
 | [`kixel_recording_rule`](docs/resources/recording_rule.md) | Resource | Path-prefix recording rules (managed archive or HLS bucket) |
 | [`kixel_webhook`](docs/resources/webhook.md) | Resource | Signed event delivery endpoints |
+| [`kixel_org_billing_settings`](docs/resources/org_billing_settings.md) | Resource | Invoice and receipt contact (organization singleton) |
 | [`kixel_project`](docs/data-sources/project.md) | Data Source | Read an existing project |
 
 ## Local Installation
@@ -86,6 +87,8 @@ The offline tests validate the fake API against [api/openapi.json](api/openapi.j
 `just eval-hcl` makes paid model calls and defaults to the `claude` CLI. Set `KIXEL_EVAL_HCL_CMD` to any shell command that reads a prompt on stdin and prints the reply.
 
 Acceptance tests create and destroy real projects named `tfacc-*`. Before running `just acc` or `just sweep`, set `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and set `KIXEL_TOKEN` to a dedicated staging Organization token with `write:projects`.
+
+`TestAccOrgBillingSettings` changes the token's own organization, so it is opt-in. Run it with `KIXEL_ACC_ORG_BILLING=1 just acc -run '^TestAccOrgBillingSettings$'` and a token that also has `write:orgs/<org_id>/billing`. It restores the previous billing contact when it finishes.
 
 On pushes to `main` and manual runs on `main`, [Tests](.github/workflows/test.yml) runs acceptance tests on staging with Terraform and OpenTofu using the `acceptance` environment's `KIXEL_WTF_TOKEN`. Bucket tests use a local HTTP server and need no S3 credentials.
 
