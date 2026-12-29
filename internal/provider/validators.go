@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"unicode"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -39,21 +40,52 @@ func (v trimmedStringValidator) ValidateString(_ context.Context, req validator.
 	}
 }
 
-type projectIDValidator struct{}
+// idValidator rejects IDs that would change the shape of a request path.
+type idValidator struct{ name string }
 
-func (projectIDValidator) Description(context.Context) string {
-	return "a non-empty project ID without slash"
+var (
+	projectIDValidator = idValidator{name: "project ID"}
+	orgIDValidator     = idValidator{name: "organization ID"}
+)
+
+func (v idValidator) Description(context.Context) string {
+	return "a non-empty " + v.name + " without slash"
 }
-func (projectIDValidator) MarkdownDescription(ctx context.Context) string {
-	return "A non-empty project ID without slash."
+func (v idValidator) MarkdownDescription(context.Context) string {
+	return "A non-empty " + v.name + " without slash."
 }
-func (projectIDValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+func (v idValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
 	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
 		return
 	}
 	s := req.ConfigValue.ValueString()
 	if s == "" || strings.Contains(s, "/") {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid project ID", "The project ID must be non-empty and must not contain '/'.")
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid "+v.name, "The "+v.name+" must be non-empty and must not contain '/'.")
+	}
+}
+
+// canonicalEmailValidator rejects addresses that the API would rewrite by
+// lowercasing them or converting the domain to punycode. The API decides
+// whether the address is valid.
+type canonicalEmailValidator struct{}
+
+func (canonicalEmailValidator) Description(context.Context) string {
+	return "email address must be lowercase with an ASCII domain"
+}
+func (v canonicalEmailValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+func (canonicalEmailValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	value := req.ConfigValue.ValueString()
+	if value != strings.ToLower(value) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid email address", "The email address must be lowercase because the API stores it that way. Use lower(...) to convert it.")
+	}
+	domain := value[strings.LastIndex(value, "@")+1:]
+	if strings.ContainsFunc(domain, func(r rune) bool { return r > unicode.MaxASCII }) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid email address", "The email domain must be in ASCII (punycode) form, such as xn--bcher-kva.example, because the API stores it that way.")
 	}
 }
 
