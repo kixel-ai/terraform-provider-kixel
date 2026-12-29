@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/objectvalidator"
-	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -63,9 +61,9 @@ func (r *recordingRuleResource) Schema(_ context.Context, _ resource.SchemaReque
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Record broadcasts matching a path prefix into managed archive storage or a `kixel_bucket`. Set exactly one of `archive` or `hls`. Switching between them updates the rule in place.\n\nChanging `prefix` or `project_id` replaces the rule. With `force_destroy = true`, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.",
 		Attributes: map[string]schema.Attribute{
-			"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID. Changing this replaces the rule.", Required: true, PlanModifiers: replace},
+			"project_id": projectIDAttribute(),
 			"id":         schema.StringAttribute{MarkdownDescription: "Rule ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"prefix":     schema.StringAttribute{MarkdownDescription: "Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `\"\"`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace, Validators: []validator.String{stringvalidator.LengthAtMost(200), stringvalidator.RegexMatches(regexp.MustCompile(`^(|[^/](?:.*[^/])?)$`), "must be empty or must not begin or end with `/")}},
+			"prefix":     schema.StringAttribute{MarkdownDescription: "Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `\"\"`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace},
 			"archive": schema.SingleNestedAttribute{
 				MarkdownDescription: "Managed archive storage. Set `archive = {}` for the default retention.",
 				Optional:            true,

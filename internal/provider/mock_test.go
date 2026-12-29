@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
-	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
@@ -323,35 +322,6 @@ resource "kixel_auth_endpoint" "test" {
 	})
 }
 
-func TestContractValidators(t *testing.T) {
-	for _, raw := range []string{"http://auth.example.com", "https://127.0.0.1", " https://auth.example.com", "https://auth.example.com#fragment", "https://auth.localhost"} {
-		if err := validateAuthEndpointURL(raw); err == nil {
-			t.Errorf("validateAuthEndpointURL(%q) accepted an invalid URL", raw)
-		}
-	}
-	for _, raw := range []string{"https://auth.example.com/path", "https://auth.example.com:8443/path?token=x"} {
-		if err := validateAuthEndpointURL(raw); err != nil {
-			t.Errorf("validateAuthEndpointURL(%q) rejected a valid URL: %v", raw, err)
-		}
-	}
-	for _, tc := range []struct {
-		name  string
-		check validator.String
-		value string
-	}{
-		{"generated project ID", customProjectIDValidator{}, "p123456789abc"},
-		{"blank project name", projectNameValidator{}, "   "},
-		{"wildcard prefix", publicPrefixValidator{}, "live/**"},
-		{"leading slash prefix", publicPrefixValidator{}, "/live"},
-	} {
-		var response validator.StringResponse
-		tc.check.ValidateString(context.Background(), validator.StringRequest{ConfigValue: types.StringValue(tc.value)}, &response)
-		if !response.Diagnostics.HasError() {
-			t.Errorf("%s accepted %q", tc.name, tc.value)
-		}
-	}
-}
-
 func TestMockV1RefreshFailures(t *testing.T) {
 	mock, server := newMockV1()
 	defer server.Close()
@@ -433,4 +403,86 @@ resource "kixel_project" "test" {
 			})
 		})
 	}
+}
+
+// Validate through the provider protocol without configuring an API client.
+func TestContractValidators(t *testing.T) {
+	server, err := factories["kixel"]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemas, err := server.GetProviderSchema(t.Context(), &tfprotov6.GetProviderSchemaRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	validate := func(t *testing.T, kind string, fields map[string]any, want string) {
+		t.Helper()
+		s := schemas.ResourceSchemas["kixel_"+kind]
+		values := map[string]tftypes.Value{}
+		for _, a := range s.Block.Attributes {
+			values[a.Name] = tftypes.NewValue(a.ValueType(), fields[a.Name])
+		}
+		config, err := tfprotov6.NewDynamicValue(s.ValueType(), tftypes.NewValue(s.ValueType(), values))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := server.ValidateResourceConfig(t.Context(), &tfprotov6.ValidateResourceConfigRequest{TypeName: "kixel_" + kind, Config: &config})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var errors string
+		for _, d := range resp.Diagnostics {
+			if d.Severity == tfprotov6.DiagnosticSeverityError {
+				errors += d.Summary + " " + d.Detail
+			}
+		}
+		if (want == "" && errors != "") || !strings.Contains(errors, want) {
+			t.Fatalf("%s: want %q, got %q", kind, want, errors)
+		}
+	}
+
+	// Future server enums and expanded limits must work without a provider release.
+	for kind, fields := range map[string]map[string]any{
+		"project":        {},
+		"public_access":  {},
+		"session_limits": {"token": 1_000_001},
+		"auth_endpoint":  {"url": "https://auth.example.com", "timeout_ms": 10_001, "secret_rotation_version": "v1", "secret_rotation_overlap_seconds": 604_801},
+		"signing_key":    {"algorithm": "FUTURE"},
+		"webhook":        {"url": "https://hooks.example.com", "events": []tftypes.Value{tftypes.NewValue(tftypes.String, "future.event")}},
+		"bucket":         {"endpoint": "https://s3.example.com", "bucket": "recordings", "access_key_id": "key", "secret_access_key": "secret"},
+		"recording_rule": {"bucket_id": "b", "retention_days": 3651},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			id := "project_id"
+			if kind == "project" {
+				id = "id"
+			}
+			fields[id] = "p"
+			validate(t, kind, fields, "")
+			for _, attr := range []string{"url", "endpoint"} {
+				if raw, ok := fields[attr].(string); ok {
+					for _, invalid := range []string{raw + "\n", strings.Replace(raw, ".", ".\t", 1)} {
+						fields[attr] = invalid
+						validate(t, kind, fields, "Invalid URL")
+					}
+					fields[attr] = raw
+				}
+			}
+			if kind == "bucket" {
+				for _, prefix := range []string{"live", "/live/", "live//", "/"} {
+					fields["prefix"] = prefix
+					validate(t, kind, fields, "exactly one trailing /")
+				}
+				fields["prefix"] = "live/"
+				validate(t, kind, fields, "")
+			}
+			for _, invalid := range []string{"", "a/b"} {
+				fields[id] = invalid
+				validate(t, kind, fields, "Invalid project ID")
+			}
+		})
+	}
+	validate(t, "project", map[string]any{"name": " project"}, "Invalid project name")
+	validate(t, "signing_key", map[string]any{"project_id": "p", "algorithm": "ES256", "label": "key "}, "Invalid label")
+	validate(t, "signing_key", map[string]any{"project_id": "p", "public_key": `{"kty":"EC","d":"secret"}`}, "Invalid public key")
 }

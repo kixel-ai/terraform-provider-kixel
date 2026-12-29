@@ -68,7 +68,6 @@ and `docs/` regenerate via `just docs` with zero diff.
 
 - [Switch provider defaults and acceptance CI to kixel.ai / kixel.wtf](/quest/m0/v2-contract-sync/kixel-cutover.md) - finalize settled `v0.1.0` `/v1` schemas, env vars, and `kixel.ai` URLs before generating final Registry docs
 - [Move bucket credentials to WriteOnly and fix auth endpoint Update retry](/quest/m0/write-only-bucket-secrets.md) - settle write-only `kixel_bucket` credentials and `credentials_version` before validating final examples and docs
-- [Prune policy and enum validators to drift traps only](/quest/m0/prune-policy-validators.md) - settle drift-trap validators and schema descriptions before generating final Registry docs
 
 ## Related
 

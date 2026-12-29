@@ -35,7 +35,7 @@ resource "kixel_signing_key" "external" {
 
 ### Required
 
-- `project_id` (String) The project's immutable ID. Changing this replaces the key.
+- `project_id` (String) The project's immutable ID. Changing this replaces the resource.
 
 ### Optional
 
