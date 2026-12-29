@@ -72,10 +72,9 @@ Implementation:
       permission reachability, non-empty checks, and typo rejection per
       `VISION.md`.
     - `expires_at`: Optional, String, `RequiresReplace` using the shared
-      canonical RFC 3339 semantic-equality type + plan modifier
-      (`internal/provider/rfc3339.go`, reusing `time.Parse(time.RFC3339Nano, ...)`;
-      create if absent or reuse from
-      [stream-key-resource.md](/quest/m1/stream-key-resource.md)) so equivalent
+      existing RFC 3339 semantic-equality type + plan modifier
+      (`rfc3339Type` and `rfc3339RequiresReplace` in
+      `internal/provider/rfc3339.go`) so equivalent
       UTC offsets or trailing fractional zeros (`+00:00` vs `Z`, `.000Z`) do
       not trigger spurious replacement against PostgreSQL's canonical UTC
       serialization.
@@ -140,5 +139,4 @@ against `https://api.kixel.wtf/v1` with a staging Owner-role token holding
 ## Related
 
 - [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - sibling `m1` improvement
-- [Add kixel_stream_key resource](/quest/m1/stream-key-resource.md) - shares canonical RFC 3339 `expires_at` semantic-equality helper
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - decoupled release milestone

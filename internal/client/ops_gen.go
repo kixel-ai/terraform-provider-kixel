@@ -371,3 +371,31 @@ func (c *Client) RotateWebhook(ctx context.Context, pid string, id string, body 
 		IdempotencyKey: newIdempotencyKey(),
 	}, out)
 }
+
+// CreateStreamKey calls POST /v1/projects/{pid}/stream-keys.
+func (c *Client) CreateStreamKey(ctx context.Context, pid string, body StreamKeyInput, out *RevealedStreamKey) error {
+	return call(ctx, c, request{
+		Method:         http.MethodPost,
+		Path:           "/projects/" + url.PathEscape(pid) + "/stream-keys",
+		Body:           body,
+		IdempotencyKey: newIdempotencyKey(),
+	}, out)
+}
+
+// GetStreamKey calls GET /v1/projects/{pid}/stream-keys/{id}.
+func (c *Client) GetStreamKey(ctx context.Context, pid string, id string, out *StreamKey) error {
+	return call(ctx, c, request{
+		Method: http.MethodGet,
+		Path:   "/projects/" + url.PathEscape(pid) + "/stream-keys/" + url.PathEscape(id),
+		Safe:   true,
+	}, out)
+}
+
+// DeleteStreamKey calls DELETE /v1/projects/{pid}/stream-keys/{id}.
+func (c *Client) DeleteStreamKey(ctx context.Context, pid string, id string) error {
+	return c.do(ctx, request{
+		Method: http.MethodDelete,
+		Path:   "/projects/" + url.PathEscape(pid) + "/stream-keys/" + url.PathEscape(id),
+		Safe:   true,
+	})
+}

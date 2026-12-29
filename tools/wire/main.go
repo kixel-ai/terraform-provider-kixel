@@ -34,6 +34,7 @@ var operations = []string{
 	"createBucket", "getBucket", "updateBucket", "deleteBucket", "setBucketCredentials",
 	"createRecordingRule", "getRecordingRule", "updateRecordingRule", "deleteRecordingRule", "deleteRuleRecordings",
 	"createWebhook", "getWebhook", "updateWebhook", "deleteWebhook", "rotateWebhook",
+	"createStreamKey", "getStreamKey", "deleteStreamKey",
 }
 
 // readOnlyPosts change nothing, so they can be repeated without an

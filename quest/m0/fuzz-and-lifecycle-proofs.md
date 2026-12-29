@@ -70,7 +70,7 @@ Implementation:
     exercising sequences of `Create`, `Refresh`, `Update`, in-place secret /
     credential rotation, `ImportState`, drift/out-of-band delete, and `Destroy`
     across `kixel_project`, `kixel_public_access`, `kixel_session_limits`,
-    `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_bucket`,
+    `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_stream_key`, `kixel_bucket`,
     `kixel_recording_rule`, and `kixel_webhook` against `mockV1`.
   - Inject transient and partial faults (mid-body EOF, `409 held`,
     `503 unavailable`, failed rotation after metadata `PATCH`, missing create

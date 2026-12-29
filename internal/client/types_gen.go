@@ -166,6 +166,17 @@ type RecordingRulePatch struct {
 	Transcribe    Patch[bool]   `json:"transcribe,omitzero"`
 }
 
+type RevealedStreamKey struct {
+	CreatedAt    string  `json:"createdAt"`
+	ExpiresAt    *string `json:"expiresAt"`
+	ID           string  `json:"id"`
+	Label        string  `json:"label"`
+	Path         string  `json:"path"`
+	SigningKeyID *string `json:"signingKeyId"`
+	Passphrase   string  `json:"passphrase"`
+	Secret       string  `json:"secret"`
+}
+
 type RotateInput struct {
 	OverlapSeconds *int64 `json:"overlapSeconds,omitzero"`
 }
@@ -195,6 +206,21 @@ type SigningKey struct {
 	PrivateKey *string         `json:"privateKey"`
 	PublicKey  json.RawMessage `json:"publicKey"`
 	RevokedAt  *string         `json:"revokedAt"`
+}
+
+type StreamKey struct {
+	CreatedAt    string  `json:"createdAt"`
+	ExpiresAt    *string `json:"expiresAt"`
+	ID           string  `json:"id"`
+	Label        string  `json:"label"`
+	Path         string  `json:"path"`
+	SigningKeyID *string `json:"signingKeyId"`
+}
+
+type StreamKeyInput struct {
+	ExpiresAt *string `json:"expiresAt,omitzero"`
+	Label     *string `json:"label,omitzero"`
+	Path      string  `json:"path"`
 }
 
 type Webhook struct {
