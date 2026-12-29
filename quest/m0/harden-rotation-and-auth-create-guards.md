@@ -91,7 +91,7 @@ Implementation:
 - **Tests & docs (`internal/provider/secret_rotation_test.go`, `internal/provider/bucket_resource_test.go`, `internal/provider/keys_webhooks_test.go`, `internal/provider/mock_test.go`, `docs/`):**
   - Update the mock webhook create response in
     `internal/provider/keys_webhooks_test.go` to return a non-empty `secret`,
-    and update `TestAuthEndpointRecreatedDuringUpdate` in
+    and update `TestAuthEndpointRecreatedDuringUpdateRetry` in
     `internal/provider/secret_rotation_test.go` so `GET /auth/endpoint` returns
     `origin: null` before the initial `PUT`.
   - Add tests covering: empty/whitespace `secret_rotation_version` and
@@ -106,10 +106,6 @@ Implementation:
 
 Verification: `just ci` passes with zero `docs/` or `examples/` drift, and all
 new offline Terraform CLI and protocol validation tests pass.
-
-## Required
-
-- [Move bucket credentials to WriteOnly and fix auth endpoint Update retry](/quest/m0/write-only-bucket-secrets.md) - adds `credentials_version` on `kixel_bucket` and edits `secret_rotation.go` and `access_resources.go`
 
 ## Related
 

@@ -15,7 +15,9 @@ Export an API token (`kixel_...`) as `KIXEL_TOKEN`, or set the `token` attribute
 - **Organization token** (**Organization → API tokens** in [Kixel](https://kixel.ai/project)): recommended for Terraform and CI. Acts with the `owner` role within its permissions (granting `write:projects` covers creating and deleting `kixel_project` resources as well as all project sub-resources) and outlives individual members.
 - **Project token** (**Settings → API tokens** inside a project): scoped to one existing project. Cannot create or delete `kixel_project` resources. Using `force_destroy = true` on `kixel_recording_rule` requires both `write:recording` and `write:recordings` (otherwise the rule is disabled before recording deletion fails with `403`).
 
-See [API tokens](https://doc.kixel.ai/tokens#api-tokens) for permission paths. Set `KIXEL_ENDPOINT` (or `endpoint`) to target a non-default `/v1` base URL.
+[Personal Account tokens](https://kixel.ai/settings/tokens) tie CI to one member's access. They cannot delete projects unless the member has the `owner` role. See [API tokens](https://doc.kixel.ai/tokens#api-tokens) for permissions.
+
+The provider defaults to `https://api.kixel.ai/v1`. For staging, set `KIXEL_ENDPOINT` (or `endpoint`) to `https://api.kixel.wtf/v1` and use a staging token.
 
 ## Example Usage
 
@@ -28,8 +30,8 @@ terraform {
   }
 }
 
-# Reads the API token from KIXEL_TOKEN. Set KIXEL_ENDPOINT, or endpoint here,
-# for anything other than the default /v1 endpoint.
+# Reads KIXEL_TOKEN and defaults to https://api.kixel.ai/v1.
+# For staging, set KIXEL_ENDPOINT=https://api.kixel.wtf/v1 and use a staging token.
 provider "kixel" {}
 ```
 
@@ -74,9 +76,9 @@ Use `project_id`, `key_id`, and `private_key` to mint media tokens and broadcast
 
 ## Behavior
 
-- **Idempotency:** Creates for `kixel_project`, `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_bucket`, `kixel_recording_rule`, and `kixel_webhook`, as well as endpoint secret rotations, send an `Idempotency-Key` reused across retries within one request's retry loop (`kixel_public_access` and `kixel_session_limits` use unkeyed `PUT`/`PATCH`). A new `terraform apply` generates a fresh key, so if a rotation commits after every response is lost, re-applying can rotate again and shorten the prior overlap window.
+- **Idempotency:** Creates for `kixel_project`, `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_bucket`, `kixel_recording_rule`, and `kixel_webhook`, as well as auth endpoint updates and endpoint secret rotations, send an `Idempotency-Key` reused across retries within one request's retry loop (`kixel_public_access` and `kixel_session_limits` use unkeyed `PUT`/`PATCH`). A new `terraform apply` generates a fresh key, so if a rotation commits after every response is lost, re-applying can rotate again and shorten the prior overlap window.
 - **Retries:** Transient failures (`429`, `409 held`, `503 unavailable`, and timeouts or `5xx` responses on requests safe to repeat) retry up to 6 attempts with capped exponential backoff up to 30 seconds, honoring `Retry-After`. HTTP redirects and permanent errors fail immediately.
-- **Imports and withheld values:** The API returns only the origin of webhook and auth endpoint URLs and never returns bucket credentials. After `terraform import`, the next apply writes the configured URLs and credentials back to state. Endpoint signing secrets (`kixel_webhook`, `kixel_auth_endpoint`) and imported asymmetric signing key `private_key` values remain `null` until rotated or replaced; imported symmetric (`HS256`) signing keys automatically refresh `private_key`.
+- **Imports and withheld values:** The API returns only the origin of webhook and auth endpoint URLs. After `terraform import`, the next apply writes the configured URLs back to state. Bucket credentials are write-only. Omit `credentials_version` on import to keep the existing credentials. Endpoint signing secrets (`kixel_webhook`, `kixel_auth_endpoint`) and imported asymmetric signing key `private_key` values remain `null` until rotated or replaced; imported symmetric (`HS256`) signing keys automatically refresh `private_key`.
 
 ## Secret Rotation
 
@@ -94,12 +96,14 @@ Changing `algorithm` or `public_key` on `kixel_signing_key` replaces the key and
 
 ### Bucket credentials
 
-Updating `access_key_id` or `secret_access_key` on `kixel_bucket` rotates credentials in place without replacing the bucket. If a rotation loses its HTTP response, apply the new credential pair again before revoking the old pair.
+The write-only `access_key_id` and `secret_access_key` arguments on `kixel_bucket` require Terraform >= 1.11 or OpenTofu >= 1.11. Supply them through ephemeral variables to keep the inputs out of saved plans and state.
+
+Creation records the optional `credentials_version` in state. To rotate credentials in place, supply the new pair and set or change this non-secret version. Changing only the keys or removing the version leaves the current credentials in place. If a rotation loses its HTTP response, apply the new credential pair again before revoking the old pair.
 
 <!-- schema generated by tfplugindocs -->
 ## Schema
 
 ### Optional
 
-- `endpoint` (String) API base URL including `/v1`. Defaults to the `KIXEL_ENDPOINT` environment variable, then `https://api.moq.pro/v1`.
-- `token` (String, Sensitive) API token (`kixel_...`) from [Kixel](https://kixel.ai/project). Use an Organization token (**Organization → API tokens**) to create or delete projects and manage all project resources, or a Project token (**Settings → API tokens**) for one existing project. Defaults to the `KIXEL_TOKEN` environment variable.
+- `endpoint` (String) API base URL including `/v1`. Defaults to the `KIXEL_ENDPOINT` environment variable, then `https://api.kixel.ai/v1`.
+- `token` (String, Sensitive) API token (`kixel_...`). Defaults to `KIXEL_TOKEN`. For CI, use an Organization token (**Organization → API tokens** in [Kixel](https://kixel.ai/project)). It outlives individual members and has the `owner` role required to delete projects. Use a Project token (**Settings → API tokens** inside a project) for one existing project without creating or deleting projects. [Personal Account tokens](https://kixel.ai/settings/tokens) depend on one member's access and cannot delete projects without the `owner` role.

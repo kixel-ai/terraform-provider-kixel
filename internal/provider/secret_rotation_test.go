@@ -227,9 +227,10 @@ resource %q "test" {
 
 // The singleton can disappear after a plan. A PUT then returns a new one-time
 // secret even though Terraform planned to keep the old one.
-func TestAuthEndpointRecreatedDuringUpdate(t *testing.T) {
+func TestAuthEndpointRecreatedDuringUpdateRetry(t *testing.T) {
 	var mu sync.Mutex
 	var timeout *int64
+	var updateKeys []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -245,6 +246,19 @@ func TestAuthEndpointRecreatedDuringUpdate(t *testing.T) {
 			timeout = input.TimeoutMs
 			secret = pointer("initial")
 			if timeout != nil && *timeout != 5000 {
+				key := r.Header.Get("Idempotency-Key")
+				updateKeys = append(updateKeys, key)
+				if len(updateKeys) == 1 {
+					// The upsert recreated the endpoint but its response was truncated.
+					w.Header().Set("Content-Length", "100")
+					_, _ = io.WriteString(w, `{"secret":"recre`)
+					return
+				}
+				if key == "" || key != updateKeys[0] {
+					t.Error("retry must replay the original keyed PUT to recover the secret")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
 				secret = pointer("recreated")
 			}
 		case http.MethodGet:
@@ -276,4 +290,9 @@ resource "kixel_auth_endpoint" "test" {
 		{Config: config("timeout_ms = 1000"), ExpectError: regexp.MustCompile("Auth endpoint was recreated")},
 		{Config: config("timeout_ms = 1000"), Check: resource.TestCheckResourceAttr(addr, "secret", "recreated")},
 	}})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(updateKeys) != 2 {
+		t.Fatalf("expected one update and one replay, got %d requests", len(updateKeys))
+	}
 }

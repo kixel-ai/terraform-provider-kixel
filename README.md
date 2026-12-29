@@ -11,7 +11,7 @@ terraform {
   }
 }
 
-provider "kixel" {} # Reads KIXEL_TOKEN, and KIXEL_ENDPOINT for non-default /v1 bases
+provider "kixel" {} # Reads KIXEL_TOKEN and defaults to https://api.kixel.ai/v1
 
 resource "kixel_project" "app" {}
 
@@ -69,7 +69,9 @@ just acc      # run real-API acceptance tests against KIXEL_ENDPOINT (TF_ACC=1)
 just sweep    # delete leftover tfacc-* projects from failed acceptance runs
 ```
 
-Acceptance tests create and destroy real projects named `tfacc-*`. Set `KIXEL_TOKEN` to an **Owner-role Organization token** for a dedicated test account and `KIXEL_ENDPOINT` to a non-production `/v1` base such as `https://api.moq.wtf/v1` or a local `/v1` API.
+Acceptance tests create and destroy real projects named `tfacc-*`. Before running `just acc` or `just sweep`, set `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and set `KIXEL_TOKEN` to a dedicated staging Organization token with `write:projects`.
+
+On pushes to `main` and manual runs on `main`, [Tests](.github/workflows/test.yml) runs acceptance tests on staging with Terraform and OpenTofu using the `acceptance` environment's `KIXEL_WTF_TOKEN`. Bucket tests use a local HTTP server and need no S3 credentials.
 
 ## Releasing
 
