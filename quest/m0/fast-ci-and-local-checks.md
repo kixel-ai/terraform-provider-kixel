@@ -20,10 +20,13 @@ Decided 2026-12-28 (`quest-plan`, audited from CI runs `52421253779` and
   and ~390 MB download — while `generate` spent 18s on duplicate VM/checkout/Go
   setup for a 2s `go generate` check. Rejected: keeping `generate` as a second
   runner after `build` already needs the identical Go + Terraform toolchain.)
-- ✅ Filter `just acc` and CI `acceptance` with `-run '^TestAcc'` and set
-  `cancel-in-progress: true` on `concurrency: acceptance` (rather than letting
-  both Terraform and OpenTofu acceptance legs re-run all 13 offline mock tests
-  while queuing serially behind the global staging lock).
+- ✅ Filter `just acc` and CI `acceptance` with `-run '^TestAcc'` so neither the
+  Terraform nor the OpenTofu acceptance leg re-runs all 13 offline mock tests
+  while holding the global `acceptance` lock, while keeping `concurrency: acceptance`
+  (without `cancel-in-progress: true`) so overlapping two-leg matrix runs cannot
+  cross-cancel each other's legs or abort Terraform mid-apply. (Rejected: adding
+  job-level `cancel-in-progress: true`, which would cause commit A's queued second
+  matrix leg to cancel commit B's first leg.)
 - ✅ Keep `golangci-lint` version-pinned via `tools/go.mod` (`go tool` caches
   the compiled binary in `GOCACHE`) while converting `tfplugindocs` from
   uncached `go run` to a cached `go tool` directive, and cap default local
@@ -48,12 +51,8 @@ Implementation:
     `go test -v -timeout 15m -run '^TestAcc' ./internal/provider/` in both
     `.github/workflows/test.yml` and `justfile`'s `acc` recipe (preserving
     `{{ args }}` in `justfile` so callers can still override or narrow tests).
-  - Replace `concurrency: acceptance` with:
-    ```yaml
-    concurrency:
-      group: acceptance
-      cancel-in-progress: true
-    ```
+  - Keep `concurrency: acceptance` (without `cancel-in-progress: true`) so
+    two-leg matrix runs (`terraform` + `tofu`) never cross-cancel each other.
 - **Local `justfile`, `.githooks/pre-push`, and `tools/` efficiency:**
   - In `.githooks/pre-push`, delete the unconditional `if [ -f flake.nix ]; then exec nix develop --command just ci; fi` branch and call `exec just ci`
     directly so pushes from environments that already have `go` and `terraform`
@@ -83,5 +82,5 @@ zero per-test Terraform downloads.
 ## Related
 
 - [Parallelize offline provider tests and fail loud without Terraform](/quest/m0/parallel-offline-provider-tests.md) - builds on `setup-terraform` in `build` and `just check` to parallelize all 13 offline CLI test suites and fail loud in `TestMain` if Terraform is missing
-- [Switch provider defaults and acceptance CI to kixel.ai / kixel.wtf](/quest/m0/v2-contract-sync/kixel-cutover.md) - restores push-triggered `acceptance` runs that benefit from `-run '^TestAcc'` and `cancel-in-progress: true`
+- [Switch provider defaults and acceptance CI to kixel.ai / kixel.wtf](/quest/m0/v2-contract-sync/kixel-cutover.md) - restores push-triggered `acceptance` runs that benefit from `-run '^TestAcc'`
 - [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - adds `examples/` `terraform validate` directly into the consolidated `build` job
