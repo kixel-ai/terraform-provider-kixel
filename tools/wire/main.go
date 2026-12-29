@@ -24,6 +24,8 @@ import (
 // operations lists every operationId the provider calls. Their request and
 // response schemas follow transitively.
 var operations = []string{
+	"getCurrentToken",
+	"getOrgBillingSettings", "updateOrgBillingSettings",
 	"listProjects", "createProject", "getProject", "updateProject", "deleteProject",
 	"getPublicAccess", "setPublicAccess",
 	"getSessionLimits", "setSessionLimits",

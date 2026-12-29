@@ -102,11 +102,10 @@ func TestOpenAPIOperations(t *testing.T) {
 					t.Errorf("%s %s reached %s", r.Method, r.URL, op.OperationID)
 				}
 				// Arguments are numbered in order: path parameters, then queries.
-				if pid, ok := params["pid"]; ok && pid != "arg-1" {
-					t.Errorf("pid = %q", pid)
-				}
-				if id, ok := params["id"]; ok && id != "arg-2" {
-					t.Errorf("id = %q", id)
+				for name, want := range map[string]string{"oid": "arg-1", "pid": "arg-1", "id": "arg-2"} {
+					if got, ok := params[name]; ok && got != want {
+						t.Errorf("%s = %q, want %q", name, got, want)
+					}
 				}
 				query := r.URL.Query()
 				for name := range query {

@@ -4,6 +4,25 @@ package client
 
 import "encoding/json"
 
+type ApiToken struct {
+	Audience    *string             `json:"audience"`
+	CreatedAt   string              `json:"createdAt"`
+	CreatedBy   *string             `json:"createdBy"`
+	ExpiresAt   *string             `json:"expiresAt"`
+	ID          string              `json:"id"`
+	Kind        string              `json:"kind"`
+	LastUsedAt  *string             `json:"lastUsedAt"`
+	Name        string              `json:"name"`
+	Org         string              `json:"org"`
+	Permissions ApiTokenPermissions `json:"permissions"`
+	Project     *string             `json:"project"`
+}
+
+type ApiTokenPermissions struct {
+	Read  []string `json:"read,omitzero"`
+	Write []string `json:"write,omitzero"`
+}
+
 type AuthEndpoint struct {
 	Origin                  *string `json:"origin"`
 	PreviousSecretExpiresAt *string `json:"previousSecretExpiresAt"`
@@ -14,6 +33,15 @@ type AuthEndpoint struct {
 type AuthEndpointInput struct {
 	TimeoutMs *int64 `json:"timeoutMs,omitzero"`
 	URL       string `json:"url"`
+}
+
+type BillingSettings struct {
+	BillingContact   *string `json:"billingContact"`
+	BillingRecipient *string `json:"billingRecipient"`
+}
+
+type BillingSettingsPatch struct {
+	BillingContact Patch[string] `json:"billingContact,omitzero"`
 }
 
 type Bucket struct {

@@ -53,7 +53,7 @@ Implementation:
     1. `implementedRoutes` (mapped to the `kixel_*` resource/data source using
        it),
     2. `plannedRoutes` (pointing to its active `/quest/...` file—e.g. tokens,
-       stream keys, org billing settings),
+       stream keys),
     3. `deferredRoutes` (static `VISION.md` surfaces awaiting `/v1` ergonomics
        or upstream spikes—e.g. `POST`/`PATCH`/`DELETE /v1/orgs`,
        `/v1/orgs/{oid}/members/{accountId}`, and `/v1/projects/{pid}/transcribe/rules`

@@ -76,7 +76,7 @@ func projectIDAttribute() schema.StringAttribute {
 	return schema.StringAttribute{
 		MarkdownDescription: "The project's immutable ID. Changing this replaces the resource.",
 		Required:            true,
-		Validators:          []validator.String{projectIDValidator{}},
+		Validators:          []validator.String{projectIDValidator},
 		PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 	}
 }

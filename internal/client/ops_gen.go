@@ -8,6 +8,34 @@ import (
 	"net/url"
 )
 
+// GetCurrentToken calls GET /v1/security/tokens/current.
+func (c *Client) GetCurrentToken(ctx context.Context, out *ApiToken) error {
+	return call(ctx, c, request{
+		Method: http.MethodGet,
+		Path:   "/security/tokens/current",
+		Safe:   true,
+	}, out)
+}
+
+// GetOrgBillingSettings calls GET /v1/orgs/{oid}/billing/settings.
+func (c *Client) GetOrgBillingSettings(ctx context.Context, oid string, out *BillingSettings) error {
+	return call(ctx, c, request{
+		Method: http.MethodGet,
+		Path:   "/orgs/" + url.PathEscape(oid) + "/billing/settings",
+		Safe:   true,
+	}, out)
+}
+
+// UpdateOrgBillingSettings calls PATCH /v1/orgs/{oid}/billing/settings.
+func (c *Client) UpdateOrgBillingSettings(ctx context.Context, oid string, body BillingSettingsPatch, out *BillingSettings) error {
+	return call(ctx, c, request{
+		Method: http.MethodPatch,
+		Path:   "/orgs/" + url.PathEscape(oid) + "/billing/settings",
+		Body:   body,
+		Safe:   true,
+	}, out)
+}
+
 // ListProjectsQuery holds the optional filters of ListProjects.
 type ListProjectsQuery struct {
 	Org *string
