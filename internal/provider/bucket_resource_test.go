@@ -159,7 +159,8 @@ func TestOfflineBucketAndRuleLifecycle(t *testing.T) {
 	patches := []map[string]any{
 		{"bucketId": nil, "format": "archive", "retentionDays": 30.0},
 		{"retentionDays": 7.0},
-		{"bucketId": "b", "format": "hls", "retentionDays": nil},
+		{"bucketId": "b", "format": "hls", "retentionDays": 7.0},
+		{"retentionDays": nil},
 	}
 	var patched, rotated bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -213,7 +214,7 @@ func TestOfflineBucketAndRuleLifecycle(t *testing.T) {
 			for k, v := range body {
 				rule[k] = v
 			}
-			if len(patches) == 1 {
+			if len(patches) == 2 {
 				rule["refusal"] = map[string]any{"reason": "payment_required", "by": "source", "since": "refused"}
 			}
 			rule["updatedAt"] = fmt.Sprintf("revision-%d", len(patches))
@@ -265,7 +266,7 @@ resource "kixel_recording_rule" "test" {
   prefix = "live/"`
 	const second = patchedConfig + `
   credentials_version = "v2"`
-	const byob = "bucket_id = kixel_bucket.test.id"
+	const byob = "hls = { bucket_id = kixel_bucket.test.id }"
 	noKeys := resource.ComposeAggregateTestCheckFunc(
 		resource.TestCheckNoResourceAttr(bucketAddr, "access_key_id"),
 		resource.TestCheckNoResourceAttr(bucketAddr, "secret_access_key"),
@@ -274,10 +275,11 @@ resource "kixel_recording_rule" "test" {
 		plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("credentials_updated_at"), knownvalue.StringExact("created")),
 	}}
 	hls := resource.ComposeAggregateTestCheckFunc(
-		resource.TestCheckResourceAttr(ruleAddr, "format", "hls"),
-		resource.TestCheckResourceAttrPair(ruleAddr, "bucket_id", bucketAddr, "id"),
-		resource.TestCheckNoResourceAttr(ruleAddr, "retention_days"),
+		resource.TestCheckResourceAttrPair(ruleAddr, "hls.bucket_id", bucketAddr, "id"),
+		resource.TestCheckNoResourceAttr(ruleAddr, "hls.retention_days"),
+		resource.TestCheckNoResourceAttr(ruleAddr, "archive.retention_days"),
 	)
+	importRule := resource.TestStep{ResourceName: ruleAddr, ImportState: true, ImportStateId: "p/r", ImportStateVerify: true}
 	update := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(ruleAddr, plancheck.ResourceActionUpdate)}}
 	steps := []resource.TestStep{
 		{Config: config(first, byob), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
@@ -285,6 +287,7 @@ resource "kixel_recording_rule" "test" {
 			plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("secret_access_key"), knownvalue.Null()),
 		}}, Check: resource.ComposeAggregateTestCheckFunc(hls, noKeys, resource.TestCheckResourceAttr(bucketAddr, "credentials_version", "v1"))},
 		{Config: config(unversioned, byob), ConfigPlanChecks: keepTimestamp, Check: resource.TestCheckNoResourceAttr(bucketAddr, "credentials_version")},
+		importRule,
 		{ResourceName: bucketAddr, ImportState: true, ImportStateId: "p/b", ImportStateVerify: true},
 		{Config: config(unversioned, byob), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
 		{Config: config(patchedConfig, byob), ConfigPlanChecks: keepTimestamp, Check: resource.TestCheckResourceAttr(bucketAddr, "updated_at", "patched")},
@@ -294,11 +297,12 @@ resource "kixel_recording_rule" "test" {
 			plancheck.ExpectUnknownValue(bucketAddr, tfjsonpath.New("credentials_updated_at")),
 			plancheck.ExpectResourceAction(bucketAddr, plancheck.ResourceActionUpdate), plancheck.ExpectResourceAction(ruleAddr, plancheck.ResourceActionNoop),
 		}}, Check: resource.ComposeAggregateTestCheckFunc(noKeys, resource.TestCheckResourceAttr(bucketAddr, "credentials_updated_at", "rotated"), resource.TestCheckResourceAttr(bucketAddr, "credentials_version", "v2"))},
-		{Config: config(second, "retention_days = 30"), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(ruleAddr, "format", "archive")},
-		{Config: config(second, ""), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
-			resource.TestCheckResourceAttr(ruleAddr, "retention_days", "7"),
-			resource.TestCheckResourceAttr(ruleAddr, "refusal.reason", "payment_required"),
+		{Config: config(second, "archive = { retention_days = 30 }"), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(ruleAddr, "archive.retention_days", "30"),
+			resource.TestCheckNoResourceAttr(ruleAddr, "hls.bucket_id"),
 		)},
+		{Config: config(second, "archive = {}"), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(ruleAddr, "archive.retention_days", "7")},
+		{Config: config(second, "hls = { bucket_id = kixel_bucket.test.id, retention_days = 7 }"), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(ruleAddr, "hls.retention_days", "7")},
 		{Config: config(second, byob), ConfigPlanChecks: update, Check: hls},
 		{
 			Config: config(patchedConfig+"\n  credentials_version = terraform_data.version.output", byob) +
@@ -310,6 +314,7 @@ resource "kixel_recording_rule" "test" {
 			}},
 		},
 	}
+
 	for _, edit := range [][2]string{{"s3.example.com", "s3.example.org"}, {`bucket = "recordings"`, `bucket = "other"`}, {`region = "us"`, `region = "eu"`}} {
 		steps = append(steps, resource.TestStep{
 			Config: strings.Replace(config(second, byob), edit[0], edit[1], 1), PlanOnly: true, ExpectNonEmptyPlan: true,

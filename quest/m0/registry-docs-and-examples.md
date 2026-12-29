@@ -67,7 +67,6 @@ and `docs/` regenerate via `just docs` with zero diff.
 ## Required
 
 - [Switch provider defaults and acceptance CI to kixel.ai / kixel.wtf](/quest/m0/v2-contract-sync/kixel-cutover.md) - finalize settled `v0.1.0` `/v1` schemas, env vars, and `kixel.ai` URLs before generating final Registry docs
-- [Simplify kixel_recording_rule schema to archive and hls blocks](/quest/m0/simplify-recording-rule-schema.md) - settle `archive` / `hls` recording rule blocks before validating final examples and docs
 
 ## Related
 

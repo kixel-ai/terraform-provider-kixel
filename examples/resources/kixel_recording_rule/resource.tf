@@ -1,8 +1,8 @@
 # Managed archive storage, kept for 30 days.
 resource "kixel_recording_rule" "live" {
-  project_id     = kixel_project.example.id
-  prefix         = "live"
-  retention_days = 30
+  project_id = kixel_project.example.id
+  prefix     = "live"
+  archive    = { retention_days = 30 }
 }
 
 # HLS recordings in a customer bucket.
@@ -32,5 +32,5 @@ resource "kixel_bucket" "hls" {
 resource "kixel_recording_rule" "hls" {
   project_id = kixel_project.example.id
   prefix     = "events"
-  bucket_id  = kixel_bucket.hls.id
+  hls        = { bucket_id = kixel_bucket.hls.id }
 }
