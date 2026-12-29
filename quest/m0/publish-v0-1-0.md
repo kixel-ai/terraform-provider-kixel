@@ -82,4 +82,3 @@ the public registries with `version = "~> 0.1.0"`.
 - [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - additive wire migration once `moq-dev/moq.pro#7938` deploys
 - [Add kixel_project_token, kixel_org_token, and data.kixel_org resources](/quest/m1/api-token-resources.md) - zero-dashboard app and CI token provisioning
 - [Add kixel_stream_key resource](/quest/m1/stream-key-resource.md) - declarative RTMPS/SRT ingest keys
-- [Add kixel_org_billing_settings resource](/quest/m1/org-billing-settings-resource.md) - declarative org billing contact settings

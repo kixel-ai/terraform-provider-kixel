@@ -190,3 +190,12 @@ type WebhookPatch struct {
 	Events  Patch[[]string] `json:"events,omitzero"`
 	URL     Patch[string]   `json:"url,omitzero"`
 }
+
+type BillingSettings struct {
+	BillingContact   *string `json:"billingContact,omitempty"`
+	BillingRecipient *string `json:"billingRecipient,omitempty"`
+}
+
+type BillingSettingsPatch struct {
+	BillingContact Patch[string] `json:"billingContact,omitzero"`
+}

@@ -33,6 +33,7 @@ func TestMergePatch(t *testing.T) {
 		{SessionLimitsPatch{}, `{}`},
 		{SessionLimitsPatch{Token: SetPtr[int64](nil)}, `{"token":null}`},
 		{SessionLimitsPatch{Token: Set(int64(1))}, `{"token":1}`},
+		{BillingSettingsPatch{BillingContact: SetPtr[string](nil)}, `{"billingContact":null}`},
 		{KeyPatch{Enabled: Set(false)}, `{"enabled":false}`},
 		{BucketPatch{Prefix: Set("")}, `{"prefix":""}`},
 		{WebhookPatch{Events: Set([]string{"recording.ready"})}, `{"events":["recording.ready"]}`},
