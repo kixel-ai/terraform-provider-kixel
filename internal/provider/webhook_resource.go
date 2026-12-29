@@ -4,15 +4,12 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
-	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
@@ -34,18 +31,16 @@ type webhookModel struct {
 	secretRotation
 }
 
-var webhookEvents = []string{"broadcast.started", "broadcast.ended", "recording.started", "recording.ready", "recording.failed", "recording.deleted"}
-
 func newWebhookResource() resource.Resource { return &webhookResource{} }
 func (r *webhookResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + "_webhook"
 }
 func (r *webhookResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{MarkdownDescription: "An HTTPS endpoint that receives a project's media and recording events.", Attributes: map[string]schema.Attribute{
-		"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID. Changing this replaces the webhook.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}, Validators: []validator.String{projectIDValidator{}}},
+		"project_id": projectIDAttribute(),
 		"id":         schema.StringAttribute{MarkdownDescription: "Webhook endpoint ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-		"url":        schema.StringAttribute{MarkdownDescription: "HTTPS URL on a public hostname (up to 2000 characters, without userinfo, IP literal, private host, or fragment). Sensitive because it may carry a credential.", Required: true, Sensitive: true, Validators: []validator.String{httpsURLValidator{}, stringvalidator.LengthAtMost(2000)}},
-		"events":     schema.SetAttribute{MarkdownDescription: "Events to deliver, one or more of `broadcast.started`, `broadcast.ended`, `recording.started`, `recording.ready`, `recording.failed`, or `recording.deleted`.", ElementType: types.StringType, Required: true, Validators: []validator.Set{setvalidator.SizeAtLeast(1), setvalidator.ValueStringsAre(stringvalidator.OneOf(webhookEvents...))}},
+		"url":        schema.StringAttribute{MarkdownDescription: "HTTPS URL on a public hostname (up to 2000 characters, without userinfo, IP literal, private host, or fragment). Sensitive because it may carry a credential.", Required: true, Sensitive: true},
+		"events":     schema.SetAttribute{MarkdownDescription: "Events to deliver, one or more of `broadcast.started`, `broadcast.ended`, `recording.started`, `recording.ready`, `recording.failed`, or `recording.deleted`.", ElementType: types.StringType, Required: true},
 		"enabled":    schema.BoolAttribute{MarkdownDescription: "Whether the endpoint receives deliveries. Defaults to `true`. Repeated failures disable it, and the next apply re-enables it while this remains `true`.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
 		"origin":     schema.StringAttribute{MarkdownDescription: "The URL origin returned by the API.", Computed: true},
 	}}

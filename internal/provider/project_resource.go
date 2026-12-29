@@ -48,14 +48,14 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplace()},
-				Validators:          []validator.String{customProjectIDValidator{}},
+				Validators:          []validator.String{projectIDValidator{}},
 			},
 			"name": schema.StringAttribute{
 				MarkdownDescription: "Display name (1 to 100 characters, non-blank, no leading or trailing whitespace). The API sets `Project` on creation when omitted.",
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
-				Validators:          []validator.String{projectNameValidator{}},
+				Validators:          []validator.String{trimmedStringValidator{name: "project name"}},
 			},
 			"org": schema.StringAttribute{
 				MarkdownDescription: "The organization that owns the project. API tokens are pinned to one organization, so this is read-only.",

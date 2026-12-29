@@ -46,7 +46,7 @@ resource "kixel_recording_rule" "hls" {
 
 ### Required
 
-- `project_id` (String) The project's immutable ID. Changing this replaces the rule.
+- `project_id` (String) The project's immutable ID. Changing this replaces the resource.
 
 ### Optional
 

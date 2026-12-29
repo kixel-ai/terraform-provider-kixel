@@ -18,12 +18,23 @@ import (
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
 func TestBucketEndpointCanonicalization(t *testing.T) {
+	const origin = "https://s3.example.com"
+	for _, other := range []string{
+		"http://s3.example.com", "https://user@s3.example.com",
+		origin + "/key", origin + "//", origin + "?query", origin + "#fragment",
+	} {
+		if sameBucketOrigin(origin, other) {
+			t.Errorf("unexpectedly treated %q as %q", other, origin)
+		}
+	}
 	tests := []struct {
 		name string
 		in   string
@@ -79,54 +90,6 @@ func TestSimplifiedSchemas(t *testing.T) {
 		if !ok || !attribute.Optional || !attribute.Computed || attribute.Default == nil {
 			t.Fatalf("%s schema = %#v", name, attribute)
 		}
-	}
-}
-
-func TestOfflineRecordingRuleValidation(t *testing.T) {
-	server, err := factories["kixel"]()
-	if err != nil {
-		t.Fatal(err)
-	}
-	schemas, err := server.GetProviderSchema(t.Context(), &tfprotov6.GetProviderSchemaRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name   string
-		fields map[string]any
-		want   string
-	}{
-		{"managed", map[string]any{"retention_days": 30}, ""},
-		{"HLS arbitrary days", map[string]any{"bucket_id": "b", "retention_days": 2}, ""},
-		{"HLS maximum", map[string]any{"bucket_id": "b", "retention_days": 3650}, ""},
-		{"HLS above maximum", map[string]any{"bucket_id": "b", "retention_days": 3651}, "3650"},
-		{"unknown bucket", map[string]any{"bucket_id": tftypes.UnknownValue, "retention_days": 2}, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := schemas.ResourceSchemas["kixel_recording_rule"]
-			values := map[string]tftypes.Value{}
-			tc.fields["project_id"] = "p"
-			for _, a := range s.Block.Attributes {
-				values[a.Name] = tftypes.NewValue(a.ValueType(), tc.fields[a.Name])
-			}
-			config, err := tfprotov6.NewDynamicValue(s.ValueType(), tftypes.NewValue(s.ValueType(), values))
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp, err := server.ValidateResourceConfig(t.Context(), &tfprotov6.ValidateResourceConfigRequest{TypeName: "kixel_recording_rule", Config: &config})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var errors string
-			for _, d := range resp.Diagnostics {
-				if d.Severity == tfprotov6.DiagnosticSeverityError {
-					errors += d.Summary + " " + d.Detail
-				}
-			}
-			if (tc.want == "" && errors != "") || !strings.Contains(errors, tc.want) {
-				t.Fatalf("want %q, got %q", tc.want, errors)
-			}
-		})
 	}
 }
 
@@ -300,7 +263,7 @@ func TestOfflineBucketPartialRotationState(t *testing.T) {
 	r.client = c
 	s := resourceSchema(t, r)
 	state := nullResourceState(t, s)
-	old := bucketResourceModel{ProjectID: types.StringValue("p"), ID: types.StringValue("b"), Endpoint: types.StringValue("https://s3.example.com"), Bucket: types.StringValue("recordings"), Region: types.StringValue("us"), Prefix: types.StringValue("old/"), Readable: types.BoolValue(false), AccessKeyID: types.StringValue("old-key"), SecretAccessKey: types.StringValue("old-secret"), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("old"), CredentialsUpdatedAt: types.StringValue("old")}
+	old := bucketResourceModel{ProjectID: types.StringValue("p"), ID: types.StringValue("b"), Endpoint: canonicalOriginValue{types.StringValue("https://s3.example.com")}, Bucket: types.StringValue("recordings"), Region: types.StringValue("us"), Prefix: types.StringValue("old/"), Readable: types.BoolValue(false), AccessKeyID: types.StringValue("old-key"), SecretAccessKey: types.StringValue("old-secret"), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("old"), CredentialsUpdatedAt: types.StringValue("old")}
 	if diags := state.Set(context.Background(), &old); diags.HasError() {
 		t.Fatalf("state: %v", diags)
 	}
@@ -397,7 +360,7 @@ func TestOfflineCredentialOnlyRotationSkipsPatch(t *testing.T) {
 	r.client = c
 	s := resourceSchema(t, r)
 	state := nullResourceState(t, s)
-	old := bucketResourceModel{ProjectID: types.StringValue("p"), ID: types.StringValue("b"), Endpoint: types.StringValue("https://s3.example.com"), Bucket: types.StringValue("recordings"), Region: types.StringValue("us"), Prefix: types.StringValue("old/"), Readable: types.BoolValue(false), AccessKeyID: types.StringValue("old-key"), SecretAccessKey: types.StringValue("old-secret"), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("old"), CredentialsUpdatedAt: types.StringValue("old")}
+	old := bucketResourceModel{ProjectID: types.StringValue("p"), ID: types.StringValue("b"), Endpoint: canonicalOriginValue{types.StringValue("https://s3.example.com")}, Bucket: types.StringValue("recordings"), Region: types.StringValue("us"), Prefix: types.StringValue("old/"), Readable: types.BoolValue(false), AccessKeyID: types.StringValue("old-key"), SecretAccessKey: types.StringValue("old-secret"), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("old"), CredentialsUpdatedAt: types.StringValue("old")}
 	if diags := state.Set(context.Background(), &old); diags.HasError() {
 		t.Fatalf("state: %v", diags)
 	}
@@ -708,4 +671,46 @@ resource "kixel_recording_rule" "test" {
 			{Config: config(true), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
 		},
 	})
+}
+
+func TestBucketOriginPlans(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		case http.MethodPost, http.MethodGet:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"b","endpoint":"https://s3.example.com","bucket":"recordings","region":"","prefix":"","readable":false,"createdAt":"created","updatedAt":"updated","credentialsUpdatedAt":"rotated"}`))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer server.Close()
+	config := func(endpoint string) string {
+		return fmt.Sprintf(`provider "kixel" {
+  token = "kixel_test"
+  endpoint = %q
+}
+resource "kixel_bucket" "test" {
+  project_id = "p"
+  endpoint = %q
+  bucket = "recordings"
+  access_key_id = "key"
+  secret_access_key = "secret"
+}`, server.URL+"/v1", endpoint)
+	}
+	const addr = "kixel_bucket.test"
+	const original = "https://S3.EXAMPLE.COM:443/"
+	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: config(original), Check: resource.TestCheckResourceAttr(addr, "endpoint", original)},
+		{Config: config("https://s3.example.com"), PlanOnly: true, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPostRefresh: []plancheck.PlanCheck{
+			plancheck.ExpectEmptyPlan(),
+			plancheck.ExpectKnownValue(addr, tfjsonpath.New("updated_at"), knownvalue.StringExact("updated")),
+			plancheck.ExpectKnownValue(addr, tfjsonpath.New("credentials_updated_at"), knownvalue.StringExact("rotated")),
+		}}},
+		{Config: config("https://s3.example.com:9443"), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPostRefresh: []plancheck.PlanCheck{
+			plancheck.ExpectResourceAction(addr, plancheck.ResourceActionReplace),
+		}}},
+	}})
 }

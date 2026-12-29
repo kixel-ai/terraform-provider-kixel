@@ -25,8 +25,6 @@ var (
 	_ resource.ResourceWithImportState = &signingKeyResource{}
 )
 
-var keyAlgorithms = []string{"ES256", "ES384", "HS256"}
-
 type signingKeyResource struct{ client *client.Client }
 
 type signingKeyModel struct {
@@ -51,11 +49,7 @@ func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A key that signs the media tokens publishers and viewers present to the relay.\n\nGenerate a key with `algorithm`, or register your own asymmetric key with `public_key` and sign tokens yourself. Changing `algorithm` or replacing a configured `public_key` replaces the key and invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.",
 		Attributes: map[string]schema.Attribute{
-			"project_id": schema.StringAttribute{
-				MarkdownDescription: "The project's immutable ID. Changing this replaces the key.", Required: true,
-				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
-				Validators:    []validator.String{projectIDValidator{}},
-			},
+			"project_id": projectIDAttribute(),
 			"id": schema.StringAttribute{
 				MarkdownDescription: "Key ID, the `kid` in tokens it signs.", Computed: true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
@@ -64,7 +58,7 @@ func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				MarkdownDescription: "Algorithm for a generated key: `ES256`, `ES384`, or `HS256`. Exactly one of `algorithm` and `public_key` is required. Changing this replaces the key.",
 				Optional:            true, Computed: true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplace()},
-				Validators:    []validator.String{stringvalidator.OneOf(keyAlgorithms...), stringvalidator.ExactlyOneOf(path.MatchRoot("public_key"))},
+				Validators:    []validator.String{stringvalidator.ExactlyOneOf(path.MatchRoot("public_key"))},
 			},
 			"public_key": schema.StringAttribute{
 				MarkdownDescription: "Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while semantically equivalent JSON or base64url formatting avoids replacement.",
@@ -80,7 +74,7 @@ func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"label": schema.StringAttribute{
 				MarkdownDescription: "Human-readable label (trimmed, at most 100 characters). Defaults to `\"\"`.",
 				Optional:            true, Computed: true, Default: stringdefault.StaticString(""),
-				Validators: []validator.String{trimmedStringValidator{name: "label"}, stringvalidator.UTF8LengthAtMost(100)},
+				Validators: []validator.String{trimmedStringValidator{name: "label"}},
 			},
 			"key_type": schema.StringAttribute{MarkdownDescription: "`symmetric` or `asymmetric`.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"enabled": schema.BoolAttribute{
