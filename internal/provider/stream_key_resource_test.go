@@ -119,6 +119,28 @@ expires_at = "2030-01-01T00:00:00+00:00"`)
 	}})
 }
 
+// A create whose response is lost must replay, not leave a second live key.
+func TestStreamKeyCreateReplay(t *testing.T) {
+	mock, server := newMockV1(t)
+	const route = "POST /v1/projects/p1/stream-keys"
+	mock.inject(route, mockReply{truncate: true})
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: streamKeyConfig(server.URL, `path = "live"`), Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(streamKeyAddr, "id", "mk_p1_1"),
+			resource.TestCheckResourceAttr(streamKeyAddr, "secret", "mks_p1_1"),
+		)},
+	}})
+	var keys []string
+	for _, call := range mock.requests() {
+		if call.route == route {
+			keys = append(keys, call.key)
+		}
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] || mock.streams != 1 {
+		t.Errorf("idempotency keys = %q, created = %d", keys, mock.streams)
+	}
+}
+
 func TestStreamKeyMissingCreateSecret(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
