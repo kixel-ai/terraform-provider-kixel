@@ -64,12 +64,6 @@ Implementation:
 Verification: `just ci` passes, `examples/` validate cleanly with Terraform,
 and `docs/` regenerate via `just docs` with zero diff.
 
-## Required
-
-- [Move bucket credentials to WriteOnly and fix auth endpoint Update retry](/quest/m0/write-only-bucket-secrets.md) - settle write-only `kixel_bucket` credentials and `credentials_version` before validating final examples and docs
-- [Simplify kixel_recording_rule schema to archive and hls blocks](/quest/m0/simplify-recording-rule-schema.md) - settle `archive` / `hls` recording rule blocks before validating final examples and docs
-- [Prune policy and enum validators to drift traps only](/quest/m0/prune-policy-validators.md) - settle drift-trap validators and schema descriptions before generating final Registry docs
-
 ## Related
 
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - cuts and verifies `v0.1.0` once Registry docs and validated examples land

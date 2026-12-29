@@ -1,17 +1,18 @@
 package provider
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"regexp"
 	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
@@ -71,10 +72,13 @@ func TestKeysWebhooksWireContracts(t *testing.T) {
 }
 
 func TestKeysWebhooksValidationAndOrigins(t *testing.T) {
-	if _, err := parsePublicJWK(`{"kty":"EC","d":"secret"}`); err == nil {
-		t.Fatal("private JWK accepted")
+	for _, param := range []string{"d", "k", "p", "q", "dp", "dq", "qi", "oth"} {
+		raw := fmt.Sprintf(`{"kty":"EC","%s":"secret"}`, param)
+		if _, err := parsePublicJWK(base64.RawURLEncoding.EncodeToString([]byte(raw))); err == nil {
+			t.Errorf("private parameter %q accepted", param)
+		}
 	}
-	if _, err := parsePublicJWK(`{"kty":"oct","k":"secret"}`); err == nil {
+	if _, err := parsePublicJWK(`{"kty":"oct"}`); err == nil {
 		t.Fatal("symmetric JWK accepted")
 	}
 	a, err := parsePublicJWK(`{"alg":"ES256","kty":"EC","x":"x"}`)
@@ -88,8 +92,8 @@ func TestKeysWebhooksValidationAndOrigins(t *testing.T) {
 	if !reflect.DeepEqual(a, b) {
 		t.Fatalf("JSON and base64 JWK differ: %#v %#v", a, b)
 	}
-	if got := normalizeOrigin("HTTPS://Relay.Example.com:443"); got != "https://relay.example.com" {
-		t.Fatalf("origin: %q", got)
+	if !withheld(types.StringValue("HTTPS://Relay.Example.com:443/path"), "https://relay.example.com") {
+		t.Fatal("expected equivalent origins")
 	}
 	known := types.StringValue("https://hooks.example.com/path?token=x")
 	if !withheld(known, "https://hooks.example.com:443") {
@@ -97,50 +101,6 @@ func TestKeysWebhooksValidationAndOrigins(t *testing.T) {
 	}
 	if withheld(known, "https://hooks.example.com/other") {
 		t.Fatal("path should be drift")
-	}
-}
-
-func TestKeysWebhooksHTTPFailures(t *testing.T) {
-	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		switch calls {
-		case 1:
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"code":"not_found","message":"gone"}`))
-		case 2:
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(`{"code":"invalid_state","message":"managed"}`))
-		case 3:
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte(`{"code":"unavailable","message":"try again"}`))
-		default:
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"ok":true}`))
-		}
-	}))
-	defer server.Close()
-	c, err := client.New(server.URL+"/v1", "kixel_test", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: "/projects/p1/keys/k1"})
-	if !client.IsNotFound(err) {
-		t.Fatalf("404 error = %v", err)
-	}
-	err = c.Do(t.Context(), client.Request{Method: http.MethodDelete, Path: "/projects/p1/keys/k1"})
-	if !client.HasCode(err, "invalid_state") {
-		t.Fatalf("409 error = %v", err)
-	}
-	var out map[string]bool
-	if err := c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: "/projects/p1/keys/k1", Safe: true, Out: &out}); err != nil {
-		t.Fatal(err)
-	}
-	if !out["ok"] {
-		t.Fatalf("retry response: %#v", out)
 	}
 }
 
@@ -228,7 +188,7 @@ func TestKeysWebhooksProviderCRUD(t *testing.T) {
 	}))
 	defer server.Close()
 
-	resource.UnitTest(t, resource.TestCase{
+	unitParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
 			{
@@ -291,23 +251,10 @@ resource "kixel_webhook" "hook" {
 	t.Fatalf("webhook PATCH missing changed URL: %#v", state.webhookPatches)
 }
 
-func TestWebhookInvalidConfiguration(t *testing.T) {
-	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
-		{Config: `provider "kixel" {
-  token = "kixel_test"
-  endpoint = "https://example.com/v1"
-}
-resource "kixel_webhook" "bad" {
-  project_id = "p1"
-  url = "https://203.0.113.7/hook"
-  events = ["billing.created"]
-}`, ExpectError: regexp.MustCompile("Invalid")},
-	}})
-}
-
 func pointer(s string) *string { return &s }
 
 type postImportAPI struct {
+	deletes int
 	origin  string
 	missing bool
 	label   string
@@ -343,6 +290,7 @@ func newPostImportServer(t *testing.T, kind string) (*httptest.Server, *postImpo
 			}
 			write(client.Key{ID: "k1", Algorithm: "ES256", Label: api.label, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`), CanSign: false, CreatedAt: "2026-01-01T00:00:00Z"})
 		case "key DELETE /v1/projects/p1/keys/k1":
+			api.deletes++
 			w.WriteHeader(http.StatusNoContent)
 		case "webhook GET /v1/projects/p1/webhooks/h1":
 			write(client.Webhook{ID: "h1", Origin: api.origin, Events: []string{"recording.ready"}, Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"})
@@ -366,6 +314,7 @@ func bodyString(body map[string]any, key string) string {
 }
 
 func TestKeysWebhooksPostImport(t *testing.T) {
+	t.Parallel()
 	t.Run("signing key", func(t *testing.T) {
 		server, api := newPostImportServer(t, "key")
 		defer server.Close()
@@ -380,10 +329,23 @@ resource "kixel_signing_key" "test" {
   label = %q
 }`, server.URL+"/v1", jwk, label)
 		}
-		resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
-			{ResourceName: "kixel_signing_key.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/k1", Config: config("", `{"kty":"EC","alg":"ES256","x":"x"}`)},
-			{Config: config("after-import", `{ "x": "x", "alg": "ES256", "kty": "EC" }`)},
-			{Config: config("after-import", `{ "x": "x", "alg": "ES256", "kty": "EC" }`), PlanOnly: true, PreConfig: func() { api.mu.Lock(); api.missing = true; api.mu.Unlock() }, ExpectNonEmptyPlan: true},
+		const jwk = `{"kty":"EC","alg":"ES256","x":"x"}`
+		const reordered = `{ "x": "x", "alg": "ES256", "kty": "EC" }`
+		unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+			{ResourceName: "kixel_signing_key.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/k1", Config: config("", jwk)},
+			{Config: config("after-import", jwk), Check: resource.TestCheckResourceAttr("kixel_signing_key.test", "public_key", jwk)},
+			{Config: config("after-import", reordered), PlanOnly: true, PreConfig: func() {
+				api.mu.Lock()
+				defer api.mu.Unlock()
+				if api.deletes != 0 {
+					t.Fatalf("first apply after import deleted the signing key %d times", api.deletes)
+				}
+			}},
+			{Config: config("after-import", base64.RawURLEncoding.EncodeToString([]byte(jwk))), PlanOnly: true},
+			{Config: config("after-import", `{"kty":"EC","alg":"ES256","x":"other"}`), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPreRefresh: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction("kixel_signing_key.test", plancheck.ResourceActionReplace),
+			}}},
+			{Config: config("after-import", reordered), PlanOnly: true, PreConfig: func() { api.mu.Lock(); api.missing = true; api.mu.Unlock() }, ExpectNonEmptyPlan: true},
 		}})
 		api.mu.Lock()
 		defer api.mu.Unlock()
@@ -406,7 +368,7 @@ resource "kixel_webhook" "test" {
   events = ["recording.ready"]
 }`, server.URL+"/v1", url)
 		}
-		resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 			{ResourceName: "kixel_webhook.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/h1", Config: config("https://hooks.example.com/path")},
 			{Config: config("https://hooks.example.com/changed")},
 			{Config: config("https://hooks.example.com/changed"), PlanOnly: true, PreConfig: func() { api.mu.Lock(); api.origin = "https://other.example.com"; api.mu.Unlock() }, ExpectNonEmptyPlan: true},

@@ -19,6 +19,7 @@ import (
 )
 
 func TestSecretRotation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		kind, path, create, update string
 	}{
@@ -152,15 +153,7 @@ resource %q "test" {
 					resource.TestCheckResourceAttr(addr, "origin", "https://"+host+".example.com"),
 				)
 			}
-			resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
-				{
-					Config:      config("one", "recording.ready", v1+"\n  secret_rotation_overlap_seconds = -1"),
-					ExpectError: regexp.MustCompile("between 0 and 604800"),
-				},
-				{
-					Config:      config("one", "recording.ready", v1+"\n  secret_rotation_overlap_seconds = 604801"),
-					ExpectError: regexp.MustCompile("between 0 and 604800"),
-				},
+			unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 				{
 					Config:      config("one", "recording.ready", "secret_rotation_overlap_seconds = 0"),
 					ExpectError: regexp.MustCompile(`"secret_rotation_version" must be specified`),
@@ -234,9 +227,10 @@ resource %q "test" {
 
 // The singleton can disappear after a plan. A PUT then returns a new one-time
 // secret even though Terraform planned to keep the old one.
-func TestAuthEndpointRecreatedDuringUpdate(t *testing.T) {
+func TestAuthEndpointRecreatedDuringUpdateRetry(t *testing.T) {
 	var mu sync.Mutex
 	var timeout *int64
+	var updateKeys []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -252,6 +246,19 @@ func TestAuthEndpointRecreatedDuringUpdate(t *testing.T) {
 			timeout = input.TimeoutMs
 			secret = pointer("initial")
 			if timeout != nil && *timeout != 5000 {
+				key := r.Header.Get("Idempotency-Key")
+				updateKeys = append(updateKeys, key)
+				if len(updateKeys) == 1 {
+					// The upsert recreated the endpoint but its response was truncated.
+					w.Header().Set("Content-Length", "100")
+					_, _ = io.WriteString(w, `{"secret":"recre`)
+					return
+				}
+				if key == "" || key != updateKeys[0] {
+					t.Error("retry must replay the original keyed PUT to recover the secret")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
 				secret = pointer("recreated")
 			}
 		case http.MethodGet:
@@ -278,9 +285,14 @@ resource "kixel_auth_endpoint" "test" {
 }`, server.URL+"/v1", settings)
 	}
 	const addr = "kixel_auth_endpoint.test"
-	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 		{Config: config(""), Check: resource.TestCheckResourceAttr(addr, "secret", "initial")},
 		{Config: config("timeout_ms = 1000"), ExpectError: regexp.MustCompile("Auth endpoint was recreated")},
 		{Config: config("timeout_ms = 1000"), Check: resource.TestCheckResourceAttr(addr, "secret", "recreated")},
 	}})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(updateKeys) != 2 {
+		t.Fatalf("expected one update and one replay, got %d requests", len(updateKeys))
+	}
 }

@@ -68,22 +68,14 @@ type Bucket struct {
 }
 
 type RecordingRule struct {
-	ID            string            `json:"id"`
-	Prefix        string            `json:"prefix"`
-	Format        string            `json:"format"`
-	BucketID      *string           `json:"bucketId"`
-	RetentionDays *int64            `json:"retentionDays"`
-	Transcribe    bool              `json:"transcribe"`
-	Enabled       bool              `json:"enabled"`
-	Refusal       *RecordingRefusal `json:"refusal"`
-	CreatedAt     string            `json:"createdAt"`
-	UpdatedAt     string            `json:"updatedAt"`
-}
-
-type RecordingRefusal struct {
-	Reason string `json:"reason"`
-	By     string `json:"by"`
-	Since  string `json:"since"`
+	ID            string  `json:"id"`
+	Prefix        string  `json:"prefix"`
+	BucketID      *string `json:"bucketId"`
+	RetentionDays *int64  `json:"retentionDays"`
+	Transcribe    bool    `json:"transcribe"`
+	Enabled       bool    `json:"enabled"`
+	CreatedAt     string  `json:"createdAt"`
+	UpdatedAt     string  `json:"updatedAt"`
 }
 
 type Webhook struct {

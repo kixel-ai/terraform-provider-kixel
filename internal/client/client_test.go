@@ -57,6 +57,27 @@ func testClient(t *testing.T, s http.Handler) *Client {
 	return c
 }
 
+func TestKeysWebhooksHTTPFailures(t *testing.T) {
+	c := testClient(t, &server{
+		statuses: []int{http.StatusNotFound, http.StatusConflict, http.StatusServiceUnavailable, http.StatusOK},
+		codes:    []string{"not_found", "invalid_state", "unavailable"},
+	})
+	const path = "/projects/p1/keys/k1"
+	if err := c.Do(t.Context(), Request{Method: http.MethodGet, Path: path}); !IsNotFound(err) {
+		t.Fatalf("404 error = %v", err)
+	}
+	if err := c.Do(t.Context(), Request{Method: http.MethodDelete, Path: path}); !HasCode(err, "invalid_state") {
+		t.Fatalf("409 error = %v", err)
+	}
+	var out map[string]string
+	if err := c.Do(t.Context(), Request{Method: http.MethodGet, Path: path, Safe: true, Out: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if out["id"] != "p1" {
+		t.Fatalf("retry response: %#v", out)
+	}
+}
+
 func TestRetries(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -487,17 +508,24 @@ func TestMidBodyEOF(t *testing.T) {
 }
 
 func TestOversizedResponseRejected(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = fmt.Fprint(w, strings.Repeat("x", maxResponseBytes+1))
-	}))
-	t.Cleanup(ts.Close)
-	c, err := New(ts.URL+"/v1", "kixel_test", "test")
+	c, err := New(DefaultEndpoint, "kixel_test", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
-	if err == nil || !strings.Contains(err.Error(), "exceeds 16 MiB") {
+	if c.maxResponseBytes != 16<<20 {
+		t.Fatalf("default response limit = %d, want 16 MiB", c.maxResponseBytes)
+	}
+	c.maxResponseBytes = 256
+	body := strings.Repeat("x", int(c.maxResponseBytes))
+	c.http.Transport = transport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	req := Request{Method: http.MethodGet, Path: "/projects"}
+	if err := c.Do(t.Context(), req); err != nil {
+		t.Fatalf("at limit: %v", err)
+	}
+	body += "x"
+	if err := c.Do(t.Context(), req); err == nil || !strings.Contains(err.Error(), "response body exceeds") {
 		t.Fatalf("err = %v, want oversized body error", err)
 	}
 }
