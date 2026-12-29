@@ -30,6 +30,7 @@ func TestRender(t *testing.T) {
 		"session_limits":       {"<project_id>", []string{"project_id"}},
 		"auth_endpoint":        {"<project_id>", []string{"project_id"}},
 		"signing_key":          {"<project_id>/<id>", []string{"algorithm", "project_id", "public_key"}},
+		"stream_key":           {"<project_id>/<id>", []string{"expires_at", "label", "path", "project_id"}},
 		"recording_rule":       {"<project_id>/<id>", []string{"prefix", "project_id"}},
 		"bucket":               {"<project_id>/<id>", []string{"bucket", "endpoint", "project_id", "region"}},
 		"webhook":              {"<project_id>/<id>", []string{"project_id"}},

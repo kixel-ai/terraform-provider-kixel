@@ -190,6 +190,10 @@ var nonGoalRoutes = map[string]string{
 }
 
 func TestOpenAPICoverage(t *testing.T) {
+	// The maps classify the committed production snapshot, not the staging spec.
+	if os.Getenv("KIXEL_SKIP_OPENAPI_COVERAGE") == "1" {
+		t.Skip("KIXEL_SKIP_OPENAPI_COVERAGE=1")
+	}
 	doc, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.json")
 	if err != nil {
 		t.Fatal(err)

@@ -59,3 +59,6 @@ jobs:
       - name: Check the provider against this contract
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: just check
+        env:
+          # A route only staging has cannot be classified while the snapshot tracks production.
+          KIXEL_SKIP_OPENAPI_COVERAGE: ${{ matrix.spec.name == 'staging' && '1' || '' }}
