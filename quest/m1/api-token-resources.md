@@ -49,10 +49,10 @@ Decided 2026-12-29 (`quest-plan`, delegated maintainer follow-up):
 
 Implementation:
 
-- **Wire types (`api/openapi.json`, `internal/client/types_gen.go`):**
-  - Generate the OpenAPI `ApiToken`, `CreatedApiToken`,
-    `ProjectTokenInput`, `OrgTokenInput`, and `Org` types with
-    `tools/wire` and `just sync-spec`.
+- **Wire types / ops (`tools/wire/main.go`, `internal/client/*_gen.go`):**
+  - Add the token and org operationIds to `operations`, which generates the
+    methods plus `ApiToken`, `CreatedApiToken`, `ProjectTokenInput`,
+    `OrgTokenInput`, and `Org` from `api/openapi.json`.
 - **Shared token resource core (`internal/provider/token_resources.go`):**
   - `/v1` tokens expose `GET`, `POST` (with `Idempotency-Key`), and `DELETE`
     (no `PATCH`), so every configurable attribute carries `RequiresReplace()`.

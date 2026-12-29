@@ -24,14 +24,15 @@ Implementation:
 
 - **`kixel_auth_endpoint` atomic `POST`/`PATCH` (`internal/provider/access_resources.go`):**
   - `Create`: remove the `GET /auth/endpoint` preflight and call
-    `POST /v1/projects/{pid}/auth/endpoint` with
-    `IdempotencyKey: client.NewIdempotencyKey()`. On `409 already_exists`, emit
+    `POST /v1/projects/{pid}/auth/endpoint` through its generated method, which
+    sends an `Idempotency-Key`. On `409 already_exists`, emit
     an actionable diagnostic stating the project already has an auth endpoint
     and showing `terraform import kixel_auth_endpoint.<name> <project_id>`
     (mutating nothing on `/v1` and making `create_before_destroy` on the same
     project fail closed before `Delete` runs).
   - `Update`: send an RFC 7396 merge patch (`application/merge-patch+json`) via
-    `PATCH /v1/projects/{pid}/auth/endpoint` with `Safe: true` containing only
+    `PATCH /v1/projects/{pid}/auth/endpoint` (generated as
+    repeatable) containing only
     changed `url` and/or `timeoutMs` (no `IdempotencyKey`, since `PATCH` never
     mints a secret). Delete the ~30-line recreation-recovery branch and
     `Auth endpoint was recreated` error path; on `404 not_found`, surface a
@@ -39,11 +40,14 @@ Implementation:
     Terraform refreshes and recreates the endpoint cleanly with a planned
     secret.
 - **Tests & docs (`internal/provider/secret_rotation_test.go`, `internal/provider/mock_test.go`, `templates/index.md.tmpl`, `docs/`):**
+  - Replace `setAuthEndpoint` in `operations` (`tools/wire/main.go`) with the new
+    operationIds, teaching the generator and client the
+    `application/merge-patch+json` request body, which generation refuses today.
   - Run `just sync-spec` to pick up the new `POST`/`PATCH` `/auth/endpoint`
     wire types (`AuthEndpointPatch`), and update the OpenAPI-validated fake
     `/v1` server and offline tests to verify `POST` (with `Idempotency-Key`
     replay and `409 already_exists` fail-closed without mutation) and `PATCH`
-    (minimal changed-field body, `Safe: true` retry, and `404 not_found` without
+    (minimal changed-field body, retried when ambiguous, and `404 not_found` without
     silent recreation).
   - Update `templates/index.md.tmpl`'s idempotency note (auth endpoint updates
     now use repeatable `PATCH` rather than keyed `PUT` upsert) and regenerate

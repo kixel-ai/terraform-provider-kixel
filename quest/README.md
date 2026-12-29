@@ -12,8 +12,7 @@ agent docs, and green live staging acceptance on both CLIs.
 
 - `m0`: Ship the mechanically verified `v0.1.0` registry release on the frozen
   `/v1` contract—adding fuzz/property/lifecycle fault-simulation proofs and
-  applied-example tests, compile-time typed OpenAPI wire bindings (pruning the
-  `moqpro_` legacy shim), live `TestAccBucket`/HLS/auth-rotation acceptance +
+  applied-example tests, live `TestAccBucket`/HLS/auth-rotation acceptance +
   gated `release.yml` + dual-env `openapi-drift.yml`, schema-generated
   `llms.txt` + OpenAPI static-route coverage + cold-start HCL evals, pre-freeze
   signing-key alignment (`custody`, `scope`, `jwk`, `enabled`), and the signed

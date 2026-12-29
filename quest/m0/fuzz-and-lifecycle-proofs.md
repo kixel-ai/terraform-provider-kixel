@@ -10,7 +10,7 @@ hand-picked example tests:
    client safety guard (`parsePublicJWK`, `equivalentPublicJWK`,
    `canonicalBucketEndpoint`, `normalizeOrigin`, `withheldURL`,
    `ValidateEndpoint`, `ValidateToken`, `retryAfter`, `sanitizeBillingURL`,
-   `scrubToken`, `truncateDiagnostic`, `client.List`).
+   `scrubToken`, `truncateDiagnostic`, `list`).
 2. Add a deterministic, seeded randomized Terraform lifecycle and
    fault-injection simulator against the OpenAPI 3.1-validated `mockV1`
    proving clean second `plan`, zero-downtime secret rotation under partial
