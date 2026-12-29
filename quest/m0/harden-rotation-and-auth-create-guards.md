@@ -12,7 +12,7 @@ Decided 2026-12-28 (afk, `/quest-afk`):
 
 - ✅ Keep flat `secret_rotation_version` + `secret_rotation_overlap_seconds`
   (matching `kixel_bucket.credentials_version` and Terraform's `*_version`
-  conventions) and enforce non-empty trimmed version validators plus
+  conventions) and enforce non-empty version validators plus
   `ModifyPlan` overlap guards — closes the empty-string accidental-rotation
   trap and silent `overlap_seconds = 0` leak-response no-op without breaking
   HCL ergonomics (alternatives: nesting
@@ -40,13 +40,13 @@ Decided 2026-12-28 (afk, `/quest-afk`):
 
 Implementation:
 
-- **Non-empty, trimmed rotation triggers (`internal/provider/secret_rotation.go`, `internal/provider/bucket_resource.go`):**
-  - Add `stringvalidator.LengthAtLeast(1)` and `trimmedStringValidator` on
-    `secret_rotation_version` (in `addSecretRotation`) and
-    `credentials_version` (on `kixel_bucket`), documenting in
-    `MarkdownDescription` to omit the attribute or set `null` rather than `""`
-    so empty strings or empty default variables never trigger unintended
-    rotations.
+- **Non-empty rotation triggers (`internal/provider/secret_rotation.go`, `internal/provider/bucket_resource.go`):**
+  - Add `stringvalidator.LengthAtLeast(1)` on `secret_rotation_version` (in
+    `addSecretRotation`) and `credentials_version` (on `kixel_bucket`),
+    documenting in `MarkdownDescription` to omit the attribute or set `null`
+    rather than `""` so empty strings or empty default variables never trigger
+    unintended rotations. Do not reject surrounding whitespace because these
+    version markers are compared locally and are never normalized by `/v1`.
 - **Plan-time `secret_rotation_overlap_seconds` guard (`internal/provider/secret_rotation.go`, `internal/provider/access_resources.go`, `internal/provider/webhook_resource.go`):**
   - Add a shared `modifySecretRotationPlan` helper called from `ModifyPlan` on
     `authEndpointResource` and `webhookResource`:
@@ -87,10 +87,12 @@ Implementation:
     a diagnostic naming the existing origin and instructing the caller to run
     `terraform import kixel_auth_endpoint.<name> <project_id>` instead of
     overwriting the live endpoint.
-  - In `webhookResource.Create`, fail loud if
-    `hook.Secret == nil || *hook.Secret == ""` (matching
-    `authEndpointResource.Create` and `applyRotation`), refusing to record an
-    unusable webhook with `secret = null` in state.
+  - In `webhookResource.Create`, if
+    `hook.Secret == nil || *hook.Secret == ""`, issue a compensating `DELETE`
+    for the returned webhook ID before adding the error, refusing to leave an
+    unusable live webhook untracked. If cleanup fails, include that failure and
+    the ID in the diagnostic for manual recovery. Apply the same cleanup-first
+    rule to the generated signing-key create check in the companion quest.
 - **Tests & docs (`internal/provider/secret_rotation_test.go`, `internal/provider/bucket_resource_test.go`, `internal/provider/keys_webhooks_test.go`, `internal/provider/mock_test.go`, `docs/`):**
   - Update the mock webhook create response in
     `internal/provider/keys_webhooks_test.go` to return a non-empty `secret`,
@@ -105,7 +107,9 @@ Implementation:
     removal; `kixel_auth_endpoint.Create` refusing an already-existing endpoint
     without issuing `PUT`; and `kixel_webhook.Create` failing loud when
     `secret` is omitted.
-  - Regenerate `docs/` with `just docs`.
+  - Update `templates/index.md.tmpl` and the `kixel_auth_endpoint` resource
+    description for the overlap-only plan error and create preflight, then
+    regenerate `docs/` with `just docs`.
 
 Verification: `just ci` passes with zero `docs/` or `examples/` drift, and all
 new offline Terraform CLI and protocol validation tests pass.

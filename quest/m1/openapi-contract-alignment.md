@@ -117,6 +117,10 @@ workflow wired into `alert.yml`.
 
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - ships `v0.1.0` before refactoring `internal/client/` onto OpenAPI codegen and validation
 
+The former publication wait was cleared on 2026-12-28. `curl -sf
+https://doc.kixel.ai/api.json | jq -e '.openapi and .paths'` returned OpenAPI
+3.1.0 with 74 paths.
+
 ## Related
 
 - [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - migrates auth endpoint CRUD onto the additive `POST`/`PATCH` routes once published in `api.json`

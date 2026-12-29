@@ -59,3 +59,7 @@ passes once deployed.
 
 - [Harden rotation version/overlap guards, origin stability, and auth-endpoint create safety](/quest/m0/harden-rotation-and-auth-create-guards.md) - ships the `v0.1.0` `GET` preflight guard that atomic `POST` supersedes
 - [Anchor internal/client and mock tests to the /v1 OpenAPI 3.1 spec](/quest/m1/openapi-contract-alignment.md) - OpenAPI codegen and validated fake `/v1` server cover the new `POST`/`PATCH` routes
+
+## Required
+
+- [Harden rotation version/overlap guards, origin stability, and auth-endpoint create safety](/quest/m0/harden-rotation-and-auth-create-guards.md) - removes the `GET` preflight that this atomic migration supersedes

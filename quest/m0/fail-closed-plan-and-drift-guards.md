@@ -55,11 +55,10 @@ Implementation:
         `kty`, `alg` (when present in `plan.PublicKey`), key-type-specific
         public parameters (`crv`/`x`/`y` for `EC`, `crv`/`x` for `OKP`,
         `n`/`e` for `RSA`, or all configured fields for any future `kty`), and
-        every optional metadata field explicitly specified in `plan.PublicKey`
-        (such as `kid`, `scope`, `key_ops`, or `use`), while ignoring
-        server-populated defaults (such as synthesized `kid` or `key_ops`) when
-        omitted in `plan.PublicKey`, JSON key order, whitespace, and base64url
-        encoding. Adopt in place only when equivalent; append
+        the public key material and algorithm only. Ignore caller or
+        server metadata such as `kid`, `scope`, `key_ops`, and `use`, because
+        the API may canonicalize or synthesize those fields. Ignore JSON key
+        order, whitespace, and base64url encoding. Adopt in place only when equivalent; append
         `path.Root("public_key")` to `resp.RequiresReplace` on any mismatch,
         missing `state.PublicJWK`, or unknown `plan.PublicKey`.
   - In `signingKeyResource.Create`, fail loud if a generated key
@@ -84,6 +83,11 @@ Implementation:
     rather than `resp.RequiresReplace`, because `terraform-plugin-framework`
     passes an empty `resp.RequiresReplace` into `ModifyPlan` and merges
     attribute-level replacements only afterwards):
+    - Read `prefix`, `project_id`, and `force_destroy` individually with
+      `req.Plan.GetAttribute` and `req.State.GetAttribute`, using `types.Object`
+      for `archive` and `hls` if the model needs to inspect them. Do not decode
+      the whole model in `ModifyPlan`, because unknown object values must remain
+      valid during planning.
     - When `!req.State.Raw.IsNull() && !req.Plan.Raw.IsNull()`,
       `!plan.Prefix.Equal(state.Prefix) || !plan.ProjectID.Equal(state.ProjectID)`,
       and (`plan.ForceDestroy.IsUnknown()` or
@@ -98,7 +102,9 @@ Implementation:
       restore `plan.UpdatedAt = state.UpdatedAt` so local-only toggles do not
       plan spurious `(known after apply)` diffs.
   - Update `force_destroy`'s `MarkdownDescription` to state that changing
-    `force_destroy` in the same apply as a replacement is refused at plan time.
+    `force_destroy` in the same apply as a `prefix` or `project_id` replacement
+    is refused at plan time. Keep the existing warning that replacement via
+    other Terraform mechanisms still uses the prior state's value.
   - Add offline tests in `internal/provider/recording_rule_resource_test.go`
     and `internal/provider/mock_test.go` for `prefix` slash rejection
     (`"live/"`, `"/live"`, `"/"`), plan-time errors on both `true -> false` and

@@ -13,7 +13,7 @@ Decided 2026-12-28 (afk, `/quest-afk`):
 - ✅ Restrict `http://` in `client.ValidateEndpoint` strictly to exact
   lowercase `localhost` or a loopback IP literal (`127.0.0.1`, `::1`, or any
   `netip.Addr.IsLoopback()`) and require `https://` for all other hosts
-  with no opt-out, as confirmed by the maintainer on PR #60 —
+  with no opt-out —
   fails closed at `terraform validate`/`Configure` before a typo like
   `http://api.kixel.ai/v1` (or a proxy-routed `LOCALHOST` / `localhost.`)
   transmits `Authorization: Bearer kixel_...` in cleartext on the wire
