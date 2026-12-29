@@ -1,19 +1,20 @@
 # Vision
 
-Kill click-ops for live media and real-time AI.
+Kill click-ops for live media and real-time AI—completely, and ship fast.
 
 Live video, audio, and voice-AI platforms are stuck in web consoles—almost nobody outside Cloudflare ships Terraform. Real-time media should be as boring to provision as DNS: one `tofu apply` or `terraform apply`, written by a human or cold-start agent, stands up `dev`/`staging`/`prod` beside your buckets, DNS, and secrets with zero dashboard clicks.
 
 ## North star
 
-- **Org-to-project topology, zero dashboard.** Ship a tight project-scoped `v0.1.0` on frozen `/v1` contracts (projects, access, auth, signing keys, BYOB buckets, recording rules, webhooks), then add settled media/AI rules (transcode, transcribe, dubbing, voice AI), on-demand ceilings, app tokens, and org RBAC/CI tokens. Payment cards stay in the browser; any other static click-ops is a `/v1` bug to fix upstream.
-- **Agent-first HCL.** Cold-start LLMs write valid HCL on the first try and get a clean second `plan`: minimal schemas, split singletons, no volatile or caller-dependent state, and errors naming the exact grant or fix.
-- **Zero-downtime rotation.** Every secret rotates in place or with overlap—never destructive replacement of live endpoints.
-- **Hand-written HCL, OpenAPI-generated wire.** One small Go Protocol 6 provider verified against live staging on OpenTofu and Terraform: hand-written HCL over `api.json`-generated client types, not mock guesswork.
+- **Full org-to-project topology, zero dashboard.** Own every static Kixel resource in `kixel-ai/kixel`: orgs, RBAC/members, billing settings, org/project API tokens, projects, public access, session limits, auth endpoints, signing keys, stream keys, BYOB buckets, webhooks, and standing media/AI pipeline rules (recording, transcode, transcribe, dubbing, voice AI). Payment cards stay in the browser; any other static click-ops or Terraform-hostile `/v1` shape is an upstream `/v1` bug to fix immediately—co-evolve `/v1` and this provider instead of waiting passively for freezes.
+- **Agent-first HCL, proven mechanically.** Cold-start LLMs write valid HCL on the first try and get a clean second `plan`: minimal schemas, split singletons, no volatile or caller-dependent state, actionable errors naming the exact grant or fix, machine-readable schema docs (`llms.txt` + `tfplugindocs`), and automated cold-start HCL + apply/re-plan evals.
+- **Zero-downtime & small blast radius.** Every secret rotates in place or with overlap, credentials stay write-only, unsafe state transitions fail closed at `plan`, and release/publish pipelines are mechanically gated on full verification.
+- **OpenAPI-compiled wire, proved end-to-end.** Hand-written HCL over OpenAPI 3.1-generated wire bindings—zero local spec patches or unverified mocks. Push verification as far as possible: fuzzing and property tests on every parser/normalizer, seeded fault-injected lifecycle simulations proving idempotence and rotation invariants, and parallel live staging acceptance across Terraform and OpenTofu for every resource.
+- **Ruthless pruning & bold rewrites.** Ship the cleanest long-term schema and internals as fast as possible. Delete temporary upstream workarounds, legacy crutches, and weak generator/test layers outright instead of bolting onto them.
+- **Multiply from Protocol 6.** Keep one lean Go Protocol 6 provider as the canonical engine; once shipping, mechanically bridge to other IaC ecosystems (Pulumi, CDKTF, Crossplane) rather than maintaining hand-written forks.
 
 ## Anti-goals
 
-- **Not a 1:1 `/v1` mirror.** Terraform owns static topology, credentials, and ceilings—drop `usage`/`recordings` data sources and leave ephemeral broadcasts, media JWTs, and on-demand triggers to the CLI, MCP, and MoQ. Defer stream keys until post-`v0.1.0` demand proves them.
-- **No chasing `/v1` drafts.** Wait for endpoints to freeze and dogfood `v0.1.0` first.
-- **No over-hardening.** Skip pre-1.0 migration shims, speculative dual attributes, CRUD/mock frameworks, and custom `llms.txt`/AST tooling (`tfplugindocs` + `terraform validate` suffice). Validate only drift traps; let `/v1` own policy and enums.
-- **No IaC sprawl.** No Pulumi, CDKTF, or Crossplane providers unless real demand justifies bridging this one.
+- **No runtime/ephemeral state in `tfstate`.** Terraform owns static topology, credentials, and ceilings—never active broadcasts, media JWTs, on-demand triggers, usage metrics, or recording-asset browsing (those belong in the Kixel CLI, MCP, and MoQ).
+- **No legacy shims or speculative abstractions.** No pre-1.0 compatibility aliases, dual attributes, or generic CRUD frameworks—and never build provider-side hacks to paper over fixable `/v1` defects.
+- **No separate hand-maintained IaC providers.** Bridge from this Protocol 6 provider instead of duplicating schemas across tools.

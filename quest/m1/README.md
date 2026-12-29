@@ -1,11 +1,12 @@
-# m1: Post-`v0.1.0` token provisioning and atomic auth endpoint writes
+# m1: Zero-dashboard topology expansion and atomic auth endpoint writes
 
 ## Goal
 
-Expand the published provider toward `VISION.md`'s zero-dashboard topology once
-`v0.1.0` ships: migrate `kixel_auth_endpoint` to atomic `POST`/`PATCH` when
-upstream `moq-dev/moq.pro#7938` deploys, and add least-privilege project and
-organization API token management (`kixel_project_token`, `kixel_org_token`,
-`data.kixel_org`). Media/AI compute pipeline resources (`transcode`,
-`transcribe`, `dubbing`, `voice`, `container`) wait for `moq-dev/moq.pro`'s
-`quest/m2/pipelines-spike.md` to settle `/v1` route shapes before scoping.
+Expand the provider toward `VISION.md`'s full zero-dashboard org-to-project
+topology (decoupled from `v0.1.0` publish): add `kixel_stream_key`,
+`kixel_org_billing_settings`, least-privilege project and organization API
+tokens (`kixel_project_token`, `kixel_org_token`, `data.kixel_org`), and switch
+`kixel_auth_endpoint` to atomic `POST`/`PATCH` when `moq-dev/moq.pro#7938`
+deploys. Media/AI compute pipeline resources (`transcode`, `transcribe`,
+`dubbing`, `voice`, `container`) co-evolve as `moq-dev/moq.pro`'s
+`quest/m2/pipelines-spike.md` settles the `/v1` route shape.

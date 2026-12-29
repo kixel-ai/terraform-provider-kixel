@@ -2,9 +2,10 @@
 
 ## Goal
 
-Migrate `kixel_signing_key` onto `moq-dev/moq.pro`'s pre-freeze signing-key
-contract (`quest/m2/signing-key-contract-hardening.md` and
-`quest/m2/pre-publish-contract-cut.md`) before `v0.1.0` ships:
+Migrate `kixel_signing_key` onto `moq-dev/moq.pro`'s single-stage pre-freeze
+signing-key contract (`quest/m2/signing-key-contract-hardening.md`, tracked in
+[moq-dev/moq.pro#8003](https://github.com/moq-dev/moq.pro/pull/8003)) before
+`v0.1.0` ships:
 
 1. Require explicit `custody` (`"api"` or `"client"`) on generated keys
    (`algorithm`), eliminating private-key leakage into Terraform state for
@@ -30,10 +31,11 @@ Decided 2026-12-29 (`quest-plan`, delegated maintainer follow-up):
 
 - ✅ Land this migration in `m0` gating `publish-v0-1-0.md` rather than
   shipping `v0.1.0` against the retiring pre-cut `/v1` signing-key contract.
-  Upstream `moq-dev/moq.pro/quest/m2/pre-publish-contract-cut.md` makes
-  `KeyInput.custody` required, drops `ImportInput.publicKey` in favor of `jwk`,
-  and drops `SigningKey.revokedAt` in favor of `enabled`/`disabledAt` before
-  `@kixel/api` freezes `/v1`—shipping `v0.1.0` beforehand would break
+  Upstream `moq-dev/moq.pro` PR #7985 folded the cut into single-stage
+  `quest/m2/signing-key-contract-hardening.md` (PR #8003), making
+  `KeyInput.custody` required, dropping `ImportInput.publicKey` in favor of
+  `jwk`, and dropping `SigningKey.revokedAt` in favor of `enabled`/`disabledAt`
+  before `@kixel/api` freezes `/v1`—shipping `v0.1.0` beforehand would break
   `kixel_signing_key` completely and force an immediate breaking `v0.2.0`.
   (Rejected: tagging `v0.1.0` first and shipping a breaking `v0.2.0` days later.)
 - ✅ Require explicit `custody` (`"api"` or `"client"`) whenever `algorithm` is
@@ -54,11 +56,15 @@ Decided 2026-12-29 (`quest-plan`, delegated maintainer follow-up):
 
 Implementation:
 
-- **Sync OpenAPI snapshot & wire types (`api/openapi.json`, `internal/client/types_gen.go`):**
-  - Run `just sync-spec` once Stage 1 (`signing-key-contract-hardening.md`) is
-    published in `https://doc.kixel.ai/api.json` so generated wire types include
-    `KeyInput.custody`, `KeyInput.scope`, `ImportInput.jwk`, and
-    `SigningKey.enabled`.
+- **Sync OpenAPI snapshot & wire types (`api/openapi.json`, `justfile`, `internal/client/*_gen.go`):**
+  - Remove the temporary local `jq` patch injecting `ApiError.billingUrl` from
+    `just sync-spec` (`justfile`) (staging `https://doc.kixel.wtf/api.json`
+    already publishes `ApiError.billingUrl` natively, and the same upstream
+    deploy brings it to `https://doc.kixel.ai/api.json`).
+  - Run `just sync-spec` once `signing-key-contract-hardening.md` (PR #8003) is
+    published in `https://doc.kixel.ai/api.json` so generated wire types/ops
+    include `KeyInput.custody`, `KeyInput.scope`, `ImportInput.jwk`,
+    `SigningKey.enabled`, and native `ApiError.billingUrl`.
 - **Update `kixel_signing_key` schema & CRUD (`internal/provider/signing_key_resource.go`):**
   - Update the resource-level `MarkdownDescription` (`signing_key_resource.go:52`)
     so the replacement warning names `algorithm`, `custody`, `scope`, and
@@ -162,18 +168,18 @@ Implementation:
     `custody = "client"` with `scope`, and `public_key`.
 
 Verification: `just ci` passes offline (both Terraform and OpenTofu offline
-tests), generated `docs/` and validated
-`examples/` have zero drift, all outbound requests/responses conform to the
-post-cut Stage 2 contract (sending `custody` and `jwk`, reading `enabled`, and
-never sending `publicKey` or reading `revokedAt`), and live staging acceptance
-(`Tests` on `main` across Terraform and OpenTofu) passes `TestAccSigningKey`
-against Stage 1 `/v1` (live Stage 2 `pre-publish-contract-cut.md` verification
-is gated in [publish-v0-1-0.md](/quest/m0/publish-v0-1-0.md)).
+tests), `justfile` no longer patches `api/openapi.json` with `jq`, generated
+`docs/` and validated `examples/` have zero drift, all outbound
+requests/responses conform to the single-stage frozen contract (sending
+`custody` and `jwk`, reading `enabled`, and never sending `publicKey` or
+reading `revokedAt`), and live staging acceptance (`Tests` on `main` across
+Terraform and OpenTofu) passes `TestAccSigningKey`.
 
 ## Waiting
 
-- moq-dev/moq.pro: Stage 1 signing-key contract hardening (`quest/m2/signing-key-contract-hardening.md`) must be deployed to `api.kixel.wtf` and published in `https://doc.kixel.ai/api.json`. Cleared once `curl -sf https://doc.kixel.ai/api.json | jq -e '(.components.schemas.KeyInput.properties | has("custody") and has("scope")) and (.components.schemas.ImportInput.properties | has("jwk")) and (.components.schemas.SigningKey.properties | has("enabled"))'` exits 0.
+- moq-dev/moq.pro: single-stage signing-key contract hardening (`quest/m2/signing-key-contract-hardening.md`, [moq-dev/moq.pro#8003](https://github.com/moq-dev/moq.pro/pull/8003)) and native `ApiError.billingUrl` must be merged, deployed to `api.kixel.wtf` and `api.kixel.ai`, and published in `https://doc.kixel.ai/api.json`. Cleared once `curl -sf https://doc.kixel.ai/api.json | jq -e '(.components.schemas.KeyInput.required | index("custody") != null) and (.components.schemas.KeyInput.properties | has("scope")) and (.components.schemas.ImportInput.properties | has("jwk") and (has("publicKey") | not)) and (.components.schemas.SigningKey.properties | has("enabled") and (has("revokedAt") | not)) and (.components.schemas.ApiError.properties | has("billingUrl"))'` exits 0.
 
 ## Related
 
-- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - gated on this quest so `v0.1.0` ships on the hardened signing-key contract and survives `pre-publish-contract-cut.md`
+- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - gated on this quest so `v0.1.0` ships on the frozen signing-key contract
+- [Compile-time typed OpenAPI wire client and legacy cleanup](/quest/m0/typed-openapi-client-and-cleanup.md) - sibling wire-contract cleanup quest
