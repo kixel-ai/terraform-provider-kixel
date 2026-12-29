@@ -61,9 +61,11 @@ Implementation:
         order, whitespace, and base64url encoding. Adopt in place only when equivalent; append
         `path.Root("public_key")` to `resp.RequiresReplace` on any mismatch,
         missing `state.PublicJWK`, or unknown `plan.PublicKey`.
-  - In `signingKeyResource.Create`, fail loud if a generated key
-    (`plan.PublicKey.IsNull()`) returns an empty `key.PrivateKey` instead of
-    recording `private_key = null` in state.
+  - In `signingKeyResource.Create`, if a generated key
+    (`plan.PublicKey.IsNull()`) returns an empty `key.PrivateKey`, issue a
+    compensating `DELETE` for the returned key ID before adding the error. If
+    cleanup fails, include that failure and the ID in the diagnostic rather
+    than leaving an unusable key untracked.
   - Add defense-in-depth in `signingKeyResource.Update` so a non-equivalent
     `public_key` change can never silently succeed without an API call.
   - Fix the `TestKeysWebhooksPostImport` fixture in

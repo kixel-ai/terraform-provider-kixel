@@ -99,7 +99,7 @@ Implementation:
     and update `TestAuthEndpointRecreatedDuringUpdateRetry` in
     `internal/provider/secret_rotation_test.go` so `GET /auth/endpoint` returns
     `origin: null` before the initial `PUT`.
-  - Add tests covering: empty/whitespace `secret_rotation_version` and
+  - Add tests covering: empty `secret_rotation_version` and
     `credentials_version` rejection; `overlap_seconds = 0` error on create and
     on update without a version bump; warning on non-zero overlap-only update;
     clean `overlap_seconds = null` removal; stable known `origin` on non-URL
