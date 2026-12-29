@@ -191,6 +191,32 @@ type WebhookPatch struct {
 	URL     Patch[string]   `json:"url,omitzero"`
 }
 
+type StreamKey struct {
+	CreatedAt    string  `json:"createdAt"`
+	ExpiresAt    *string `json:"expiresAt,omitempty"`
+	ID           string  `json:"id"`
+	Label        string  `json:"label"`
+	Path         string  `json:"path"`
+	SigningKeyID *string `json:"signingKeyId,omitempty"`
+}
+
+type StreamKeyInput struct {
+	ExpiresAt *string `json:"expiresAt,omitempty"`
+	Label     string  `json:"label"`
+	Path      string  `json:"path"`
+}
+
+type RevealedStreamKey struct {
+	CreatedAt    string  `json:"createdAt"`
+	ExpiresAt    *string `json:"expiresAt,omitempty"`
+	ID           string  `json:"id"`
+	Label        string  `json:"label"`
+	Path         string  `json:"path"`
+	SigningKeyID *string `json:"signingKeyId,omitempty"`
+	Passphrase   string  `json:"passphrase"`
+	Secret       string  `json:"secret"`
+}
+
 type BillingSettings struct {
 	BillingContact   *string `json:"billingContact,omitempty"`
 	BillingRecipient *string `json:"billingRecipient,omitempty"`
