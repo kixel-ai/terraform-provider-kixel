@@ -18,8 +18,8 @@ Decided 2026-12-27 (`quest-plan`, maintainer + `VISION.md`), refined 2026-12-28
 (`quest-plan`, maintainer), and promoted from `m1` to `m0` on 2026-12-29
 (`quest-plan`, delegated maintainer follow-up):
 
-- ✅ Move OpenAPI wire alignment from `m1` into `m0` (unblocked as soon as
-  `fix-recording-rule-and-acceptance-drift.md` merges) and add OpenTofu offline
+- ✅ Move OpenAPI wire alignment from `m1` into `m0` (unblocked now that PR #66
+  landed) and add OpenTofu offline
   test/example parity in CI `build`. `https://doc.kixel.ai/api.json` is already
   live, and upstream `/v1` is actively moving through pre-freeze contract
   hardening (`signing-key-contract-hardening.md`, `pre-publish-contract-cut.md`,
@@ -147,10 +147,6 @@ OpenTofu, `go list -deps .` confirming no runtime OpenAPI dependency in the
 provider binary, verbatim `PublicKey`/timestamp round-trip tests passing,
 negative contract tests catching unknown JSON/query fields and removed routes,
 and the `OpenAPI Drift` workflow wired into `alert.yml`.
-
-## Required
-
-- [Fix recording-rule format/drain bugs, rotation acceptance, and README drift](/quest/m0/fix-recording-rule-and-acceptance-drift.md) - avoids merge conflicts on `internal/client/types.go` and test files while PR #66 lands
 
 ## Related
 

@@ -67,15 +67,16 @@ provider_installation {
 
 ## Development
 
-Requires Go and [just](https://just.systems) (`just ci`, `just docs`, and `just acc` require Terraform). When Go or Terraform is missing from `PATH`, `just ci` enters the pinned [Nix](https://nixos.org) development shell defined in `flake.nix`.
+Requires Go and [just](https://just.systems) (`just check`, `just ci`, `just docs`, `just validate-examples`, and `just acc` require Terraform). When Go or Terraform is missing from `PATH`, `just check` and `just ci` enter the pinned [Nix](https://nixos.org) development shell defined in `flake.nix`.
 
 ```sh
-just check    # build, vet, race tests, lint
-just ci       # run check, regenerate docs/ and examples/, and fail on drift (used by .githooks/pre-push)
-just docs     # format examples/ and regenerate docs/ from schemas, templates/, and examples/
-just install  # install the provider binary into GOBIN for dev_overrides
-just acc      # run real-API acceptance tests against KIXEL_ENDPOINT (TF_ACC=1)
-just sweep    # delete leftover tfacc-* projects from failed acceptance runs
+just check              # build, vet, race tests, lint
+just ci                 # run check, regenerate docs/ and examples/, validate examples, and fail on drift (used by .githooks/pre-push)
+just docs               # format examples/ and regenerate docs/ from schemas, templates/, and examples/
+just validate-examples  # validate the quickstart and resource/data-source snippets against the built provider
+just install            # install the provider binary into GOBIN for dev_overrides
+just acc                # run real-API acceptance tests against KIXEL_ENDPOINT (TF_ACC=1)
+just sweep              # delete leftover tfacc-* projects from failed acceptance runs
 ```
 
 Acceptance tests create and destroy real projects named `tfacc-*`. Before running `just acc` or `just sweep`, set `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and set `KIXEL_TOKEN` to a dedicated staging Organization token with `write:projects`.

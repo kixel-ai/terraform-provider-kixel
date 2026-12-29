@@ -59,7 +59,6 @@ the public registries with `version = "~> 0.1.0"`.
 
 ## Required
 
-- [Fix recording-rule format/drain bugs, rotation acceptance, and README drift](/quest/m0/fix-recording-rule-and-acceptance-drift.md) - fixes recording-rule wire/delete bugs, adds live rotation `ImportStateVerify` coverage, and resolves #56 before tagging `v0.1.0`
 - [Anchor internal/client and mock tests to the /v1 OpenAPI 3.1 spec](/quest/m0/openapi-contract-alignment.md) - lands OpenAPI-generated wire types, unified validated fake `/v1` server, `Client.Do` update cleanups, and OpenTofu offline CI parity before `v0.1.0`
 - [Align kixel_signing_key with pre-freeze /v1 custody, scope, jwk, and enabled contracts](/quest/m0/align-signing-keys-pre-freeze.md) - migrates `kixel_signing_key` off legacy `publicKey`/`revokedAt`/implicit-custody before upstream `pre-publish-contract-cut.md` drops them
 

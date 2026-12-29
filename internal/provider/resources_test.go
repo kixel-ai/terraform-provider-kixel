@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
@@ -281,19 +283,29 @@ resource "kixel_recording_rule" "test" {
 
 func TestAccWebhook(t *testing.T) {
 	project := testProjectName()
-	config := func(enabled bool, events string) string {
+	var initialSecret string
+	config := func(enabled bool, events, version string) string {
 		return fmt.Sprintf(`
 resource "kixel_project" "test" {
   name = %q
 }
 
 resource "kixel_webhook" "test" {
-  project_id = kixel_project.test.id
-  url        = "https://hooks.example.com/acceptance?token=secret"
-  events     = [%s]
-  enabled    = %t
+  project_id                      = kixel_project.test.id
+  url                             = "https://hooks.example.com/acceptance?token=secret"
+  events                          = [%s]
+  enabled                         = %t
+  secret_rotation_version         = %q
+  secret_rotation_overlap_seconds = 3600
 }
-`, project, events, enabled)
+`, project, events, enabled, version)
+	}
+	verifyImport := resource.TestStep{
+		ResourceName:            "kixel_webhook.test",
+		ImportState:             true,
+		ImportStateIdFunc:       importID("kixel_webhook.test"),
+		ImportStateVerify:       true,
+		ImportStateVerifyIgnore: []string{"url", "secret", "secret_rotation_version", "secret_rotation_overlap_seconds"},
 	}
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { preCheck(t) },
@@ -301,7 +313,7 @@ resource "kixel_webhook" "test" {
 		Steps: []resource.TestStep{
 			{
 				// Created disabled directly through the API.
-				Config: config(false, `"broadcast.started", "recording.ready"`),
+				Config: config(false, `"broadcast.started", "recording.ready"`, "v1"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_webhook.test", "origin", "https://hooks.example.com"),
 					resource.TestCheckResourceAttr("kixel_webhook.test", "enabled", "false"),
@@ -310,27 +322,56 @@ resource "kixel_webhook" "test" {
 						if !strings.HasPrefix(v, "whsec_") {
 							return fmt.Errorf("webhook secret lacks the whsec_ prefix")
 						}
+						initialSecret = v
+						return nil
+					}),
+				),
+			},
+			verifyImport,
+			{
+				Config: config(true, `"recording.failed"`, "v1"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("kixel_webhook.test", "enabled", "true"),
+					resource.TestCheckTypeSetElemAttr("kixel_webhook.test", "events.*", "recording.failed"),
+					resource.TestCheckResourceAttr("kixel_webhook.test", "events.#", "1"),
+					resource.TestCheckResourceAttrWith("kixel_webhook.test", "secret", func(v string) error {
+						if v != initialSecret {
+							return fmt.Errorf("webhook secret changed without rotation")
+						}
 						return nil
 					}),
 				),
 			},
 			{
-				// GET returns only the origin, never the full URL or one-time secret.
-				ResourceName:            "kixel_webhook.test",
-				ImportState:             true,
-				ImportStateIdFunc:       importID("kixel_webhook.test"),
-				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"url", "secret"},
-			},
-			{
-				Config: config(true, `"recording.failed"`),
+				Config: config(true, `"recording.failed"`, "v2"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("kixel_webhook.test", plancheck.ResourceActionUpdate),
+				}},
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("kixel_webhook.test", "enabled", "true"),
-					resource.TestCheckTypeSetElemAttr("kixel_webhook.test", "events.*", "recording.failed"),
-					resource.TestCheckResourceAttr("kixel_webhook.test", "events.#", "1"),
-					resource.TestCheckResourceAttrSet("kixel_webhook.test", "secret"),
+					resource.TestCheckResourceAttrWith("kixel_webhook.test", "secret", func(v string) error {
+						if !strings.HasPrefix(v, "whsec_") || v == initialSecret {
+							return fmt.Errorf("webhook secret did not change during rotation")
+						}
+						return nil
+					}),
+					resource.TestCheckResourceAttrWith("kixel_webhook.test", "previous_secret_expires_at", func(v string) error {
+						expires, err := time.Parse(time.RFC3339Nano, v)
+						if err != nil {
+							return fmt.Errorf("previous secret expiry is not RFC 3339: %w", err)
+						}
+						remaining := time.Until(expires)
+						// Allow the full 15-minute acceptance test budget (just acc and Tests)
+						// for elapsed time and clock skew, well clear of the API's 24-hour default.
+						const tolerance = 15 * time.Minute
+						if remaining < time.Hour-tolerance || remaining > time.Hour+tolerance {
+							return fmt.Errorf("previous secret expiry is %s from now, want about one hour", remaining)
+						}
+						return nil
+					}),
 				),
 			},
+			// Import must reproduce the expiry from the rotation response verbatim.
+			verifyImport,
 		},
 	})
 }
