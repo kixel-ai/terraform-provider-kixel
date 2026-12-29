@@ -49,7 +49,7 @@ func testClient(t *testing.T, s http.Handler) *Client {
 	t.Helper()
 	ts := httptest.NewServer(s)
 	t.Cleanup(ts.Close)
-	c, err := New(ts.URL+"/v1", "moqpro_test", "test")
+	c, err := New(ts.URL+"/v1", "kixel_test", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestRetryAfterBeyondBudgetIsReturned(t *testing.T) {
 		_, _ = w.Write([]byte(`{"code":"rate_limited","message":"slow down"}`))
 	}))
 	t.Cleanup(ts.Close)
-	c, err := New(ts.URL+"/v1", "moqpro_test", "test")
+	c, err := New(ts.URL+"/v1", "kixel_test", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestErrorWithoutEnvelope(t *testing.T) {
 		_, _ = w.Write([]byte("blocked by proxy"))
 	}))
 	t.Cleanup(ts.Close)
-	c, err := New(ts.URL+"/v1", "moqpro_test", "test")
+	c, err := New(ts.URL+"/v1", "kixel_test", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,8 +257,8 @@ func TestErrorDiagnosticsScrubAndTruncateToken(t *testing.T) {
 }
 
 func TestEndpointMustIncludeVersion(t *testing.T) {
-	if _, err := New("https://api.moq.pro", "moqpro_test", "test"); err == nil {
-		t.Fatal("accepted an endpoint without /v1")
+	if _, err := New("https://api.kixel.ai", "kixel_test", "test"); err == nil || !strings.Contains(err.Error(), "https://api.kixel.ai/v1") {
+		t.Fatalf("expected a versioned Kixel endpoint hint, got %v", err)
 	}
 }
 

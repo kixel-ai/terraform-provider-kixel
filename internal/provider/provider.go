@@ -41,7 +41,7 @@ func (p *kixelProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp
 		MarkdownDescription: "Manage [Kixel](https://kixel.ai) CDN projects, public access, session limits, auth endpoints, signing keys, customer buckets, recording rules, and webhooks through the `/v1` management API.",
 		Attributes: map[string]schema.Attribute{
 			"token": schema.StringAttribute{
-				MarkdownDescription: "API token (`kixel_...`) from [Kixel](https://kixel.ai/project). Use an Organization token (**Organization → API tokens**) to create or delete projects and manage all project resources, or a Project token (**Settings → API tokens**) for one existing project. Defaults to the `KIXEL_TOKEN` environment variable.",
+				MarkdownDescription: "API token (`kixel_...`). Defaults to `KIXEL_TOKEN`. For CI, use an Organization token (**Organization → API tokens** in [Kixel](https://kixel.ai/project)). It outlives individual members and has the `owner` role required to delete projects. Use a Project token (**Settings → API tokens** inside a project) for one existing project without creating or deleting projects. [Personal Account tokens](https://kixel.ai/settings/tokens) depend on one member's access and cannot delete projects without the `owner` role.",
 				Optional:            true,
 				Sensitive:           true,
 			},
@@ -104,7 +104,7 @@ func (p *kixelProvider) Configure(ctx context.Context, req provider.ConfigureReq
 	token := config.Token.ValueString()
 	if token == "" {
 		resp.Diagnostics.AddAttributeError(path.Root("token"), "Missing API token",
-			"Set the provider's token or the KIXEL_TOKEN environment variable to an Organization or Project API token from https://kixel.ai/project.")
+			"Set token or KIXEL_TOKEN to a kixel_... token from https://kixel.ai/project. Use Organization → API tokens for CI and project deletion (owner role required), or Settings → API tokens inside one existing project.")
 		return
 	}
 

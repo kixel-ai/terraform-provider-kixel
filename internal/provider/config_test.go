@@ -4,9 +4,32 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
+
+func TestResolveEndpoint(t *testing.T) {
+	const staging = "https://api.kixel.wtf/v1"
+	for _, tc := range []struct {
+		name, env string
+		endpoint  types.String
+		want      string
+	}{
+		{"production", "", types.StringNull(), "https://api.kixel.ai/v1"},
+		{"staging", staging, types.StringNull(), staging},
+		{"explicit", staging, types.StringValue("http://localhost/v1"), "http://localhost/v1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("KIXEL_ENDPOINT", tc.env)
+			config := providerModel{Endpoint: tc.endpoint}
+			resolveConfig(&config)
+			if got := config.Endpoint.ValueString(); got != tc.want {
+				t.Fatalf("endpoint = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestValidateProviderConfig(t *testing.T) {
 	for _, tc := range []struct {

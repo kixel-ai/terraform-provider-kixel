@@ -2,7 +2,7 @@ package client
 
 import "encoding/json"
 
-// The /v1 shapes this provider reads, from https://doc.moq.pro/api.json.
+// The /v1 shapes this provider reads, from https://doc.kixel.ai/api.json.
 // Unknown response fields are ignored, so additive API changes are safe.
 
 type Project struct {

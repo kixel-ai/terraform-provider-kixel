@@ -82,5 +82,4 @@ zero per-test Terraform downloads.
 ## Related
 
 - [Parallelize offline provider tests and fail loud without Terraform](/quest/m0/parallel-offline-provider-tests.md) - builds on `setup-terraform` in `build` and `just check` to parallelize all 13 offline CLI test suites and fail loud in `TestMain` if Terraform is missing
-- [Switch provider defaults and acceptance CI to kixel.ai / kixel.wtf](/quest/m0/v2-contract-sync/kixel-cutover.md) - restores push-triggered `acceptance` runs that benefit from `-run '^TestAcc'`
 - [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - adds `examples/` `terraform validate` directly into the consolidated `build` job
