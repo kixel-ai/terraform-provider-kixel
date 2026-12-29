@@ -17,7 +17,7 @@ Requires the `owner` role and the `write:orgs/<org_id>/billing` grant. Use an Or
 
 ```terraform
 resource "kixel_org_billing_settings" "example" {
-  org_id          = kixel_project.example.org
+  org_id          = "o123example"
   billing_contact = "billing@example.com"
 }
 ```

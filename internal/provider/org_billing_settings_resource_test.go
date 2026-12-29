@@ -179,6 +179,8 @@ func TestAccOrgBillingSettings(t *testing.T) {
 	if err := c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: settings, Out: &prior}); err != nil {
 		t.Fatal(err)
 	}
+	// Cleanup does not run after an interrupt or a test timeout.
+	t.Logf("prior billing contact of organization %s, to restore by hand if this run is interrupted: %q", token.Org, optionalString(prior.BillingContact).ValueString())
 	t.Cleanup(func() {
 		// t.Context is already canceled during cleanup.
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

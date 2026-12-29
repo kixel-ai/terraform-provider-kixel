@@ -65,7 +65,8 @@ func (v idValidator) ValidateString(_ context.Context, req validator.StringReque
 }
 
 // canonicalEmailValidator rejects addresses that the API would rewrite by
-// lowercasing them or converting the domain to punycode. The API decides
+// lowercasing them or converting the domain to punycode (moq.pro's
+// account::normalize, undocumented in the OpenAPI schema). The API decides
 // whether the address is valid.
 type canonicalEmailValidator struct{}
 
