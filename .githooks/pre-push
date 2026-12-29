@@ -13,7 +13,4 @@ if ! grep -Eq '^ci([[:space:]]|:)' justfile 2>/dev/null; then
 	echo "pre-push: this checkout has no just ci recipe; merge the default branch to check pushes here" >&2
 	exit 0
 fi
-if [ -f flake.nix ]; then
-	exec nix develop --command just ci
-fi
 exec just ci

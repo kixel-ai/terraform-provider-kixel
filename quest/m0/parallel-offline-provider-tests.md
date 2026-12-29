@@ -85,10 +85,6 @@ shows all offline CLI tests executing concurrently (`=== PAUSE` / `=== CONT`),
 `<0.01s`, and running `env PATH=/usr/bin:/bin go test ./internal/provider/`
 fails immediately in `TestMain` without downloading Terraform.
 
-## Required
-
-- [Eliminate redundant CI/local check work and bound agent concurrency](/quest/m0/fast-ci-and-local-checks.md) - installs Terraform in CI `build` and `just check` before `TestMain` fails loud on missing `terraform`
-
 ## Related
 
 - [Move bucket credentials to WriteOnly and fix auth endpoint Update retry](/quest/m0/write-only-bucket-secrets.md) - benefits from splitting `buckets_recordings_usage_test.go` into `bucket_resource_test.go`
