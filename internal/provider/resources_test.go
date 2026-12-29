@@ -140,7 +140,7 @@ resource "kixel_auth_endpoint" "test" {
 					resource.TestCheckNoResourceAttr("kixel_session_limits.test", "token"),
 					resource.TestCheckResourceAttr("kixel_session_limits.test", "remote", "100"),
 					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "timeout_ms", "2000"),
-					resource.TestCheckResourceAttrPtr("kixel_auth_endpoint.test", "secret", &initialSecret),
+					checkUnchanged("kixel_auth_endpoint.test", &initialSecret),
 				),
 			},
 			{
@@ -408,7 +408,7 @@ resource "kixel_webhook" "test" {
 					resource.TestCheckResourceAttr("kixel_webhook.test", "enabled", "true"),
 					resource.TestCheckTypeSetElemAttr("kixel_webhook.test", "events.*", "recording.failed"),
 					resource.TestCheckResourceAttr("kixel_webhook.test", "events.#", "1"),
-					resource.TestCheckResourceAttrPtr("kixel_webhook.test", "secret", &initialSecret),
+					checkUnchanged("kixel_webhook.test", &initialSecret),
 				),
 			},
 			{
@@ -431,6 +431,17 @@ func checkSecret(address string, secret *string) resource.TestCheckFunc {
 			return fmt.Errorf("signing secret lacks the whsec_ prefix")
 		}
 		*secret = v
+		return nil
+	})
+}
+
+// checkUnchanged compares without printing either secret, as
+// TestCheckResourceAttrPtr would.
+func checkUnchanged(address string, initial *string) resource.TestCheckFunc {
+	return resource.TestCheckResourceAttrWith(address, "secret", func(v string) error {
+		if v != *initial {
+			return fmt.Errorf("signing secret changed without rotation")
+		}
 		return nil
 	})
 }
