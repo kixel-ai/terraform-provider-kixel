@@ -39,10 +39,12 @@ Implementation:
     Terraform refreshes and recreates the endpoint cleanly with a planned
     secret.
 - **Tests & docs (`internal/provider/secret_rotation_test.go`, `internal/provider/mock_test.go`, `templates/index.md.tmpl`, `docs/`):**
-  - Update offline tests to verify `POST` (with `Idempotency-Key` replay and
-    `409 already_exists` fail-closed without mutation) and `PATCH` (minimal
-    changed-field body, `Safe: true` retry, and `404 not_found` without silent
-    recreation).
+  - Run `just sync-spec` to pick up the new `POST`/`PATCH` `/auth/endpoint`
+    wire types (`AuthEndpointPatch`), and update the OpenAPI-validated fake
+    `/v1` server and offline tests to verify `POST` (with `Idempotency-Key`
+    replay and `409 already_exists` fail-closed without mutation) and `PATCH`
+    (minimal changed-field body, `Safe: true` retry, and `404 not_found` without
+    silent recreation).
   - Update `templates/index.md.tmpl`'s idempotency note (auth endpoint updates
     now use repeatable `PATCH` rather than keyed `PUT` upsert) and regenerate
     `docs/` with `just docs`.
@@ -57,4 +59,5 @@ passes once deployed.
 
 ## Related
 
-- [Anchor internal/client and mock tests to the /v1 OpenAPI 3.1 spec](/quest/m1/openapi-contract-alignment.md) - OpenAPI codegen and validated fake `/v1` server cover the new `POST`/`PATCH` routes
+- [Anchor internal/client and mock tests to the /v1 OpenAPI 3.1 spec](/quest/m0/openapi-contract-alignment.md) - OpenAPI codegen and validated fake `/v1` server cover the new `POST`/`PATCH` routes
+- [Add kixel_project_token, kixel_org_token, and data.kixel_org resources](/quest/m1/api-token-resources.md) - sibling post-`v0.1.0` improvement

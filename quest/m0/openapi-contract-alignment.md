@@ -3,24 +3,32 @@
 ## Goal
 
 Eliminate silent wire-contract drift between `moq-dev/moq.pro`'s `/v1` OpenAPI
-3.1 API and `kixel-ai/terraform-provider-kixel` by generating typed response,
-create, and RFC 7396 merge-patch structs from a checked-in `api/openapi.json`
-snapshot, consolidating the scattered hand-rolled test mocks into one
-OpenAPI-validated fake `/v1` server, cleaning up inconsistent `Client.Do`
-update calls, and running a scheduled upstream drift check in CI—while keeping
-the Terraform Plugin Framework resource layer (`internal/provider/`)
-hand-written.
+3.1 API and `kixel-ai/terraform-provider-kixel` before `v0.1.0` by generating
+typed response, create, and RFC 7396 merge-patch structs from a checked-in
+`api/openapi.json` snapshot, consolidating the scattered hand-rolled test mocks
+into one OpenAPI-validated fake `/v1` server, cleaning up inconsistent
+`Client.Do` update calls, verifying offline provider tests and example
+validation on both Terraform and OpenTofu in CI, and running a scheduled
+upstream drift check—while keeping the Terraform Plugin Framework resource
+layer (`internal/provider/`) hand-written.
 
 ## Plan
 
-Decided 2026-12-27 (`quest-plan`, maintainer + `VISION.md`) and refined
-2026-12-28 (`quest-plan`, maintainer):
+Decided 2026-12-27 (`quest-plan`, maintainer + `VISION.md`), refined 2026-12-28
+(`quest-plan`, maintainer), and promoted from `m1` to `m0` on 2026-12-29
+(`quest-plan`, delegated maintainer follow-up):
 
-- ✅ Keep the hand-written `internal/client/` for `v0.1.0`, then anchor wire
-  contracts to `/v1`'s published OpenAPI 3.1 specification post-release once
-  `https://doc.kixel.ai/api.json` is live. (Rejected: blocking `v0.1.0` on
-  OpenAPI work before `api.json` is published, or relying indefinitely on
-  manual Rust-to-Go transcription.)
+- ✅ Move OpenAPI wire alignment from `m1` into `m0` (unblocked as soon as
+  `fix-recording-rule-and-acceptance-drift.md` merges) and add OpenTofu offline
+  test/example parity in CI `build`. `https://doc.kixel.ai/api.json` is already
+  live, and upstream `/v1` is actively moving through pre-freeze contract
+  hardening (`signing-key-contract-hardening.md`, `pre-publish-contract-cut.md`,
+  `pipelines-spike.md`, `#7970`); anchoring `internal/client/` and test mocks to
+  OpenAPI 3.1 now gives compile-time drift detection for every pre-`v0.1.0`
+  sync, ships the `Client.Do` update fixes in `v0.1.0`, and verifies write-only
+  `kixel_bucket` credentials on OpenTofu in CI. (Rejected: keeping OpenAPI
+  alignment deferred to `m1` while manually tracking upstream `/v1` pre-freeze
+  changes across scattered mocks.)
 - ✅ Generate `internal/client/types_gen.go` from a checked-in
   `api/openapi.json` snapshot (for response, create, AND typed 3-state
   `Patch[T]` / `OptNil[T]` RFC 7396 merge-patch bodies, eliminating untyped
@@ -106,6 +114,17 @@ Implementation:
     is non-empty.
   - Add `OpenAPI Drift` to `.github/workflows/alert.yml`'s `workflows:` list so
     upstream `/v1` contract drift alerts maintainers automatically.
+- **OpenTofu offline test & example-validation parity (`.github/workflows/test.yml`, `tools/validate-examples.sh`):**
+  - Parameterize `tools/validate-examples.sh` with `TERRAFORM_BIN="${TERRAFORM_BIN:-terraform}"`
+    so the same validation script runs cleanly against both `terraform` and
+    `tofu`.
+  - In `.github/workflows/test.yml`'s `build` job, install OpenTofu (`1.13.*`,
+    `tofu_wrapper: false`) alongside Terraform (`1.17.*`) and run offline
+    provider tests (`TF_ACC_TERRAFORM_PATH=$(command -v tofu) go test -race ./internal/provider`)
+    plus `TERRAFORM_BIN=tofu bash tools/validate-examples.sh` (verifying
+    `tofu validate` with `TF_CLI_CONFIG_FILE` `dev_overrides` locally) so
+    Protocol 6 `WriteOnly` `kixel_bucket` tests and all offline suites are
+    verified on both Terraform and OpenTofu on every `main` push.
 
 Note: the former OpenAPI publication wait was cleared on 2026-12-28
 (`https://doc.kixel.ai/api.json` serves OpenAPI 3.1.0).
@@ -113,16 +132,19 @@ Note: the former OpenAPI publication wait was cleared on 2026-12-28
 Verification: `just ci` passes offline with generated `types_gen.go` drift
 checked, no untyped `map[string]any` request bodies remaining in
 `internal/provider/`, all offline provider tests routed through the single
-OpenAPI 3.1-validated fake `/v1` server, `go list -deps .` confirming no
-runtime OpenAPI dependency in the provider binary, verbatim
-`PublicKey`/timestamp round-trip tests passing, negative contract tests
-catching unknown JSON/query fields and removed routes, and the `OpenAPI Drift`
-workflow wired into `alert.yml`.
+OpenAPI 3.1-validated fake `/v1` server and passing under both Terraform and
+OpenTofu, `go list -deps .` confirming no runtime OpenAPI dependency in the
+provider binary, verbatim `PublicKey`/timestamp round-trip tests passing,
+negative contract tests catching unknown JSON/query fields and removed routes,
+and the `OpenAPI Drift` workflow wired into `alert.yml`.
 
 ## Required
 
-- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - ships `v0.1.0` before refactoring `internal/client/` onto OpenAPI codegen and validation
+- [Fix recording-rule format/drain bugs, rotation acceptance, and README drift](/quest/m0/fix-recording-rule-and-acceptance-drift.md) - avoids merge conflicts on `internal/client/types.go` and test files while PR #66 lands
 
 ## Related
 
+- [Align kixel_signing_key with pre-freeze /v1 custody, scope, jwk, and enabled contracts](/quest/m0/align-signing-keys-pre-freeze.md) - uses `just sync-spec` and the validated fake `/v1` server to adopt the hardened signing-key contract before `v0.1.0`
+- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - ships `v0.1.0` backed by OpenAPI-generated wire types and dual-CLI offline coverage
 - [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - migrates auth endpoint CRUD onto the additive `POST`/`PATCH` routes once published in `api.json`
+- [Add kixel_project_token, kixel_org_token, and data.kixel_org resources](/quest/m1/api-token-resources.md) - reuses generated `ApiToken`/`Org` wire types and the validated fake `/v1` server
