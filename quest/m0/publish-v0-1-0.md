@@ -47,10 +47,6 @@ Verification: `just ci` passes with zero `docs/` or `examples/` drift, and both
 `terraform init` and `tofu init` resolve `kixel-ai/kixel` `0.1.0` cleanly from
 the public registries with `version = "~> 0.1.0"`.
 
-## Required
-
-- [Fix recording-rule format/drain bugs, rotation acceptance, and README drift](/quest/m0/fix-recording-rule-and-acceptance-drift.md) - fixes recording-rule wire/delete bugs, adds live rotation `ImportStateVerify` coverage, and resolves #56 before tagging `v0.1.0`
-
 ## Waiting
 
 - moq-dev/moq.pro: [moq-dev/moq.pro#7970](https://github.com/moq-dev/moq.pro/issues/7970) (Postgres-canonical microsecond timestamps and `jsonb` `publicKey` order on `POST` responses) must be closed and deployed to both `api.kixel.wtf` (staging) and `api.kixel.ai` (production) so `Tests` on `main` passes both `Acceptance: terraform` and `Acceptance: tofu` (resolving alerts [#59](https://github.com/kixel-ai/terraform-provider-kixel/issues/59) and [#61](https://github.com/kixel-ai/terraform-provider-kixel/issues/61)) and the default production endpoint matches `POST` and `GET`. Verify: `gh issue view 7970 --repo moq-dev/moq.pro --json state --jq .state` prints `CLOSED`, the `moq-dev/moq.pro` production deployment including `#7970`'s fix has succeeded on `api.kixel.ai` (or a live `POST /v1/projects` + `GET /v1/projects/{pid}` against `https://api.kixel.ai/v1` returns identical `createdAt`), and `gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success`.

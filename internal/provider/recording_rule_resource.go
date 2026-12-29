@@ -147,9 +147,13 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 	}
 }
 
-func (m recordingRuleModel) destination() (format string, bucketID types.String, retentionDays types.Int64) {
+func (m recordingRuleModel) destination(diags *diag.Diagnostics) (format string, bucketID types.String, retentionDays types.Int64) {
 	if m.HLS != nil {
 		return "hls", m.HLS.BucketID, m.HLS.RetentionDays
+	}
+	if m.Archive == nil {
+		diags.AddError("Missing recording rule destination", "Set exactly one of archive or hls.")
+		return "", types.StringNull(), types.Int64Null()
 	}
 	return "archive", types.StringNull(), m.Archive.RetentionDays
 }
@@ -160,7 +164,10 @@ func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	format, bucketID, retention := plan.destination()
+	format, bucketID, retention := plan.destination(&resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	body := map[string]any{"prefix": plan.Prefix.ValueString(), "format": format, "transcribe": plan.Transcribe.ValueBool(), "enabled": plan.Enabled.ValueBool()}
 	if !bucketID.IsNull() {
 		body["bucketId"] = bucketID.ValueString()
@@ -174,7 +181,20 @@ func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateR
 		addRuleAPIError(&resp.Diagnostics, "Creating recording rule", err, plan.Transcribe.ValueBool())
 		return
 	}
-	ruleState(&plan, &out)
+	if diags := ruleState(&plan, &out); diags.HasError() {
+		detail := diags[0].Detail()
+		if out.ID == "" {
+			resp.Diagnostics.AddError("Creating recording rule", detail+" The API omitted the rule ID. Check the project's recording rules and remove the new rule manually.")
+			return
+		}
+		err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(plan.ProjectID.ValueString(), "recording", "rules", out.ID)})
+		if err != nil && !client.IsNotFound(err) {
+			resp.Diagnostics.AddError("Creating recording rule", detail+fmt.Sprintf(" Cleanup failed for rule %q. Delete it manually before retrying. API error: %s", out.ID, err))
+			return
+		}
+		resp.Diagnostics.AddError("Creating recording rule", detail+fmt.Sprintf(" Rule %q was removed during cleanup.", out.ID))
+		return
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -194,7 +214,10 @@ func (r *recordingRuleResource) Read(ctx context.Context, req resource.ReadReque
 		resp.Diagnostics.AddError("Reading recording rule", err.Error())
 		return
 	}
-	ruleState(&state, &out)
+	if diags := ruleState(&state, &out); diags.HasError() {
+		resp.Diagnostics.AddError("Reading recording rule", diags[0].Detail()+" Switch the rule back to a supported destination outside Terraform, upgrade to a provider that supports it, or remove the resource from state with terraform state rm <resource-address>.")
+		return
+	}
 	if state.ForceDestroy.IsNull() {
 		state.ForceDestroy = types.BoolValue(false)
 	}
@@ -208,8 +231,11 @@ func (r *recordingRuleResource) Update(ctx context.Context, req resource.UpdateR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	format, bucketID, retention := plan.destination()
-	oldFormat, oldBucketID, oldRetention := state.destination()
+	format, bucketID, retention := plan.destination(&resp.Diagnostics)
+	oldFormat, oldBucketID, oldRetention := state.destination(&resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	patch := map[string]any{}
 	if format != oldFormat {
 		patch["format"] = format
@@ -240,7 +266,10 @@ func (r *recordingRuleResource) Update(ctx context.Context, req resource.UpdateR
 		addRuleAPIError(&resp.Diagnostics, "Updating recording rule", err, plan.Transcribe.ValueBool())
 		return
 	}
-	ruleState(&plan, &out)
+	resp.Diagnostics.Append(ruleState(&plan, &out)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -266,19 +295,15 @@ func (r *recordingRuleResource) Delete(ctx context.Context, req resource.DeleteR
 			if client.IsNotFound(err) {
 				return
 			}
-			if client.HasCode(err, "forbidden") {
-				resp.Diagnostics.AddError("Deleting recordings", fmt.Sprintf("The rule was disabled before recording deletion failed. For force_destroy, use a Project token with both write:recording and write:recordings or an Organization token. API error: %s", err))
-				return
-			}
 			if err != nil {
-				addRuleDeleteError(&resp.Diagnostics, err, true)
+				addRuleDeleteError(&resp.Diagnostics, "Deleting recordings", err, true)
 				return
 			}
 			if !deleted.More {
 				break
 			}
 			if deleted.Pending == 0 {
-				resp.Diagnostics.AddError("Deleting recording rule recordings", "The API reported more recordings but made no progress. Re-run terraform destroy after checking for a concurrent broadcast.")
+				resp.Diagnostics.AddError("Deleting recordings", ruleDisabled+"The API reported more recordings but made no progress. Re-run terraform destroy after checking for a concurrent broadcast.")
 				return
 			}
 		}
@@ -288,7 +313,7 @@ func (r *recordingRuleResource) Delete(ctx context.Context, req resource.DeleteR
 		return
 	}
 	if err != nil {
-		addRuleDeleteError(&resp.Diagnostics, err, state.ForceDestroy.ValueBool())
+		addRuleDeleteError(&resp.Diagnostics, "Deleting recording rule", err, state.ForceDestroy.ValueBool())
 	}
 }
 
@@ -302,21 +327,30 @@ func (r *recordingRuleResource) ImportState(ctx context.Context, req resource.Im
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), parts[1])...)
 }
 
-func ruleState(m *recordingRuleModel, rule *client.RecordingRule) {
-	m.ID = types.StringValue(rule.ID)
-	m.Prefix = types.StringValue(rule.Prefix)
+func ruleState(m *recordingRuleModel, rule *client.RecordingRule) diag.Diagnostics {
 	retention := types.Int64PointerValue(rule.RetentionDays)
-	if rule.BucketID == nil {
+	switch {
+	case rule.Format == "archive" && rule.BucketID == nil:
 		m.Archive = &recordingArchiveModel{RetentionDays: retention}
 		m.HLS = nil
-	} else {
+	case rule.Format == "hls" && rule.BucketID != nil:
 		m.Archive = nil
 		m.HLS = &recordingHLSModel{BucketID: types.StringValue(*rule.BucketID), RetentionDays: retention}
+	default:
+		bucket := "null"
+		if rule.BucketID != nil {
+			bucket = fmt.Sprintf("%q", *rule.BucketID)
+		}
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Unsupported recording rule destination",
+			fmt.Sprintf("The provider does not support format %q with bucketId %s. Use archive without a bucket or hls with a bucket.", rule.Format, bucket))}
 	}
+	m.ID = types.StringValue(rule.ID)
+	m.Prefix = types.StringValue(rule.Prefix)
 	m.Transcribe = types.BoolValue(rule.Transcribe)
 	m.Enabled = types.BoolValue(rule.Enabled)
 	m.CreatedAt = types.StringValue(rule.CreatedAt)
 	m.UpdatedAt = types.StringValue(rule.UpdatedAt)
+	return nil
 }
 
 func addRuleAPIError(diags *diag.Diagnostics, summary string, err error, transcribe bool) {
@@ -332,14 +366,21 @@ func addRuleAPIError(diags *diag.Diagnostics, summary string, err error, transcr
 	diags.AddError(summary, err.Error())
 }
 
-func addRuleDeleteError(diags *diag.Diagnostics, err error, force bool) {
-	if client.HasCode(err, "invalid_state") {
-		if force {
-			diags.AddError("Deleting recording rule", fmt.Sprintf("A concurrent broadcast created a recording while force_destroy was draining. Re-run terraform destroy. API error: %s", err))
-		} else {
-			diags.AddError("Deleting recording rule", fmt.Sprintf("The rule still holds recordings. Remove them first, or apply force_destroy = true successfully before retrying destroy or changing prefix. A same-apply change cannot affect this operation. API error: %s", err))
+const ruleDisabled = "The rule was disabled. Recording deletion may already be in progress. "
+
+func addRuleDeleteError(diags *diag.Diagnostics, summary string, err error, disabled bool) {
+	detail := ""
+	if disabled {
+		detail = ruleDisabled
+		var apiErr *client.Error
+		switch {
+		case errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden:
+			detail += "For force_destroy, use a Project token with both write:recording and write:recordings or an Organization token. "
+		case client.HasCode(err, "invalid_state"):
+			detail += "Check for a concurrent broadcast and re-run terraform destroy. "
 		}
-		return
+	} else if client.HasCode(err, "invalid_state") {
+		detail = "The rule still holds recordings. Remove them first, or apply force_destroy = true successfully before retrying destroy or changing prefix. A same-apply change cannot affect this operation. "
 	}
-	diags.AddError("Deleting recording rule", err.Error())
+	diags.AddError(summary, fmt.Sprintf("%sAPI error: %s", detail, err))
 }
