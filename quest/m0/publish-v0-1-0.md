@@ -53,7 +53,6 @@ the public registries with `version = "~> 0.1.0"`.
 
 ## Required
 
-- [Fail closed on recording-rule replacement, signing-key mode switches, and prefix/name drift](/quest/m0/fail-closed-plan-and-drift-guards.md)
 - [Harden rotation version/overlap guards, origin stability, and auth-endpoint create safety](/quest/m0/harden-rotation-and-auth-create-guards.md)
 - [Require HTTPS for non-loopback endpoints and surface billingUrl and grant errors](/quest/m0/harden-client-tls-and-error-contracts.md)
 

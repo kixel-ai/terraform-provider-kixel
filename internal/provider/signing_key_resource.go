@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -23,6 +24,7 @@ import (
 var (
 	_ resource.ResourceWithConfigure   = &signingKeyResource{}
 	_ resource.ResourceWithImportState = &signingKeyResource{}
+	_ resource.ResourceWithModifyPlan  = &signingKeyResource{}
 )
 
 type signingKeyResource struct{ client *client.Client }
@@ -61,7 +63,7 @@ func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Validators:    []validator.String{stringvalidator.ExactlyOneOf(path.MatchRoot("public_key"))},
 			},
 			"public_key": schema.StringAttribute{
-				MarkdownDescription: "Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while semantically equivalent JSON or base64url formatting avoids replacement.",
+				MarkdownDescription: "Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Switching from a generated key replaces it. After import, only a JWK matching the existing asymmetric key can be adopted in place. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while semantically equivalent JSON or base64url formatting avoids replacement.",
 				Optional:            true,
 				PlanModifiers:       []planmodifier.String{jsonEquivalentPlanModifier{}},
 				Validators:          []validator.String{publicJWKValidator{}, stringvalidator.ExactlyOneOf(path.MatchRoot("algorithm"))},
@@ -94,6 +96,29 @@ func (r *signingKeyResource) Configure(_ context.Context, req resource.Configure
 	r.client = clientFrom(req.ProviderData, &resp.Diagnostics)
 }
 
+func (r *signingKeyResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+	var plan, state signingKeyModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if state.PublicKey.IsNull() && !plan.PublicKey.IsNull() && !state.canAdopt(plan.PublicKey) {
+		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("public_key"))
+	}
+}
+
+// Only imported asymmetric keys lack both a configured public key and a
+// generated private key. Switching away from a generated key always replaces it.
+func (state signingKeyModel) canAdopt(publicKey types.String) bool {
+	return state.PublicKey.IsNull() && state.PrivateKey.IsNull() && state.KeyType.ValueString() == "asymmetric" &&
+		!publicKey.IsUnknown() && !state.PublicJWK.IsNull() && !state.PublicJWK.IsUnknown() &&
+		equivalentPublicJWK(publicKey.ValueString(), state.PublicJWK.ValueString())
+}
+
 func (r *signingKeyResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan signingKeyModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -114,7 +139,18 @@ func (r *signingKeyResource) Create(ctx context.Context, req resource.CreateRequ
 		resp.Diagnostics.AddError("Creating signing key", err.Error())
 		return
 	}
-	plan.ID = types.StringValue(key.ID)
+	if plan.PublicKey.IsNull() && key.PrivateKey == "" {
+		detail := fmt.Sprintf("The API returned an empty private key for generated signing key %q.", key.ID)
+		if key.ID == "" {
+			detail += " The API also omitted the key ID, so cleanup was impossible."
+		} else if err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(pid, "keys", key.ID)}); err != nil && !client.IsNotFound(err) {
+			detail += fmt.Sprintf(" Cleanup failed. Delete the key manually. API error: %v", err)
+		} else {
+			detail += " The key was deleted."
+		}
+		resp.Diagnostics.AddError("Creating signing key", detail)
+		return
+	}
 	plan.PrivateKey = types.StringNull()
 	if key.PrivateKey != "" {
 		plan.PrivateKey = types.StringValue(key.PrivateKey)
@@ -171,6 +207,10 @@ func (r *signingKeyResource) Update(ctx context.Context, req resource.UpdateRequ
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !plan.PublicKey.Equal(state.PublicKey) && !state.canAdopt(plan.PublicKey) {
+		resp.Diagnostics.AddAttributeError(path.Root("public_key"), "Signing key replacement required", "The public key cannot be changed in place. Re-plan to replace the signing key.")
 		return
 	}
 	patch := map[string]any{}
