@@ -116,11 +116,19 @@ Implementation:
 
 Verification: `just ci` passes offline (including OpenAPI-validated tests on
 Terraform and OpenTofu, `tools/validate-examples.sh`, and zero `docs/` drift),
-and `Tests` on `main` passes staging acceptance on Terraform and OpenTofu.
+`Tests` on `main` passes staging acceptance (`TestAccProjectToken`) on
+Terraform and OpenTofu, and a one-time live staging verification run
+(`KIXEL_ACC_ORG_TOKENS=1 just acc -run '^TestAcc(OrgToken|OrgDataSource)$'`)
+against `https://api.kixel.wtf/v1` with a staging Owner-role token holding
+`write:orgs/<org_id>/tokens` passes `TestAccOrgToken` and `TestAccOrgDataSource`.
 
 ## Required
 
-- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - ships the lean `v0.1.0` release and ensures `/v1`'s pre-publish freeze (including `api-token-permission-validation.md`) and `m0/openapi-contract-alignment.md` have landed first
+- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - ships the lean `v0.1.0` release and ensures `/v1`'s pre-publish freeze and `m0/openapi-contract-alignment.md` have landed first
+
+## Waiting
+
+- moq-dev/moq.pro: API token permission validation (`quest/m2/api-token-permission-validation.md`) must be merged and deployed to both `api.kixel.wtf` (staging) and `api.kixel.ai` (production) so `/v1` enforces non-empty and reachable token permissions server-side. Verify: confirm the merged `moq-dev/moq.pro` PR closing `api-token-permission-validation.md` is deployed to staging and production, and a live `POST /v1/projects/{pid}/tokens` with `{"name":"probe","read":[],"write":[]}` fails with `400 invalid_request`.
 
 ## Related
 

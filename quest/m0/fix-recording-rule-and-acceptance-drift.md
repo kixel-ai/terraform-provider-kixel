@@ -115,7 +115,7 @@ deployed to `api.kixel.wtf`.
 ## Related
 
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - gated on this quest and green staging acceptance on `main`
-- [Anchor internal/client and mock tests to the /v1 OpenAPI 3.1 spec](/quest/m0/openapi-contract-alignment.md) - post-`v0.1.0` mock consolidation and OpenAPI validation
+- [Anchor internal/client and mock tests to the /v1 OpenAPI 3.1 spec](/quest/m0/openapi-contract-alignment.md) - pre-`v0.1.0` mock consolidation and OpenAPI validation
 - [moq-dev/moq.pro#7970](https://github.com/moq-dev/moq.pro/issues/7970) - upstream Postgres-canonical timestamp and `publicKey` fix unblocking green staging acceptance
 - [#59](https://github.com/kixel-ai/terraform-provider-kixel/issues/59) - `main` `Tests` failure alert caused by upstream timestamp/JWK drift
 - [#61](https://github.com/kixel-ai/terraform-provider-kixel/issues/61) - `main` `Tests` failure alert caused by upstream timestamp/JWK drift

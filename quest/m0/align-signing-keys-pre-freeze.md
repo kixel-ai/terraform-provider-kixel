@@ -60,6 +60,10 @@ Implementation:
     `KeyInput.custody`, `KeyInput.scope`, `ImportInput.jwk`, and
     `SigningKey.enabled`.
 - **Update `kixel_signing_key` schema & CRUD (`internal/provider/signing_key_resource.go`):**
+  - Update the resource-level `MarkdownDescription` (`signing_key_resource.go:52`)
+    so the replacement warning names `algorithm`, `custody`, `scope`, and
+    `public_key`, and notes that `custody = "api"` keeps private key material
+    on Kixel while `custody = "client"` returns it once for local signing.
   - `algorithm`: add `stringvalidator.AlsoRequires(path.MatchRoot("custody"))`
     alongside `ExactlyOneOf(path.MatchRoot("public_key"))`.
   - `custody`: `Optional`, String, `RequiresReplace`, validators
@@ -76,6 +80,10 @@ Implementation:
     matches `Read` with zero drift). Omit `scope` from `POST /keys` when null
     and let `/v1` reject an empty `scope = {}`.
   - `can_sign`: `Computed`, Bool, `boolplanmodifier.UseStateForUnknown()`.
+  - `private_key`: update `MarkdownDescription` (`signing_key_resource.go:87`)
+    to state that it is populated only once on creation when
+    `custody = "client"`, and is null for `custody = "api"`, `public_key`
+    imports, and after `terraform import`.
   - `Create`:
     - When `public_key` is set, send `ImportInput` with `jwk` (not `publicKey`)
       and `label`.
@@ -89,22 +97,43 @@ Implementation:
       `m.CanSign = types.BoolValue(key.CanSign)`.
     - Delete `signingKeyResource.secret` (`POST /keys/{id}/private`) so `Read`
       never fetches symmetric private material into state.
-    - Populate `m.Custody` on import (`m.Custody.IsNull() && m.PublicKey.IsNull()`):
-      if `key.CanSign && !key.Managed`, set `m.Custody = types.StringValue("api")`
-      so importing an API-custody key converges with zero diff against
-      `algorithm = "...", custody = "api"`. When `!key.CanSign`, leave both
-      `m.Custody` and `m.PublicKey` null so verify-only / client-custody keys
-      adopt cleanly in place via `public_key = <matching JWK>`. If `m.Custody`
-      is already set in state and `key.CanSign` contradicts it (e.g., out-of-band
-      mismatch), update `m.Custody` so `RequiresReplace` surfaces the drift.
-    - Tighten `canAdopt` to require `state.Custody.IsNull() && !state.CanSign.ValueBool()`
-      so an imported API-custody key cannot be adopted silently as `public_key`.
-    - Decode embedded `scope` from `key.PublicKey` JWK into `m.Scope` when
-      present (`scope.publish`/`put` and `scope.subscribe`/`get`, normalizing
-      `"**"` to `""` and stripping trailing `"/**"` suffixes to match
-      `moq-dev/moq.pro`'s `rs/common/src/grant.rs` so `Read` and `terraform import`
-      match configured bare prefixes with zero drift). When `public_key` is
-      configured (or `publicKey` has no `scope` claim), keep `m.Scope` null.
+    - Compute `apiCustody := key.CanSign || key.Managed` (the managed Dashboard
+      previews key holds an API-sealed private key even though `/v1` reports
+      `canSign: false, managed: true` in `rs/api/src/v1/keys.rs:226`):
+      - On import (`m.Custody.IsNull() && m.PublicKey.IsNull()`): if
+        `apiCustody`, set `m.Custody = types.StringValue("api")` so importing
+        an API-custody key—or the managed Dashboard previews key—converges in
+        place with zero replacement (allowing `enabled = false` or `label`
+        updates on the managed key instead of attempting a `DELETE` that fails
+        with `invalid_state`). When `!apiCustody` (`!key.CanSign && !key.Managed`),
+        leave `m.Custody`, `m.PublicKey`, and `m.Scope` all null so verify-only
+        and client-custody keys (including scoped ones) adopt cleanly in place
+        via `public_key = <matching JWK>` without triggering `scope`
+        `RequiresReplace`.
+      - When `m.Custody` is already set in state (`!m.Custody.IsNull()`): check
+        consistency against `apiCustody` (not bare `key.CanSign`, so refreshing
+        an imported managed key never flips `custody` to `"client"`), updating
+        `m.Custody` only on a genuine contradiction (`"api"` with `!apiCustody`
+        or `"client"` with `apiCustody`) so `RequiresReplace` surfaces drift.
+    - Tighten `canAdopt` to require
+      `state.Custody.IsNull() && !state.CanSign.ValueBool()` so neither an
+      imported API-custody key nor an imported managed key (both of which have
+      `state.Custody = "api"`) can be adopted silently as `public_key`.
+    - Decode embedded `scope` from `key.PublicKey` JWK into `m.Scope` **only
+      when `!m.Custody.IsNull()`** (after resolving `m.Custody` above). Both
+      asymmetric and `HS256` keys return a non-null `publicKey` JWK (`HS256`
+      is redacted by stripping `"k"` in `rs/api/src/v1/keys.rs`) carrying the
+      embedded `scope` claim when scoped; in `moq_auth::Scope`, `scope.root`
+      holds `{pid}` separately while `scope.publish`/`put` and
+      `scope.subscribe`/`get` already carry project-relative prefixes (so only
+      normalize `"**"` to `""` and strip trailing `"/**"` suffixes per
+      `rs/common/src/grant.rs`, with no `{pid}/` prefix stripping). Note that
+      the managed Dashboard previews key is seeded with
+      `scope = { publish = [], subscribe = [""] }`, so decoding `m.Scope` when
+      `!m.Custody.IsNull()` reflects its real scope on import and avoids drift.
+      When `m.Custody.IsNull()` (`public_key` configured or unadopted
+      verify-only/client-custody import) or `publicKey` has no `scope` claim,
+      keep `m.Scope` null.
 - **Examples, docs, and tests (`examples/`, `README.md`, `templates/index.md.tmpl`, `docs/`, `internal/provider/`):**
   - Update `examples/quickstart/main.tf` (`algorithm = "ES256"`,
     `custody = "client"` since it outputs `private_key` for local signing),
@@ -112,22 +141,34 @@ Implementation:
     top snippet), and `examples/resources/kixel_signing_key/resource.tf`
     (demonstrating `custody = "api"` with `scope`, `custody = "client"`, and
     `public_key`).
-  - Update `templates/index.md.tmpl` (drop the note claiming imported symmetric
-    keys auto-refresh `private_key`, and note that imported client-custody keys
-    adopt via `public_key` as verify-only keys) and regenerate `docs/` via
-    `just docs`.
+  - Update `templates/index.md.tmpl`—change the `## Quickstart` lead-in
+    (`templates/index.md.tmpl:28`) from `HS256` to `ES256` (`custody = "client"`)
+    to match `examples/quickstart/main.tf`, drop the note claiming imported
+    symmetric keys auto-refresh `private_key` (`templates/index.md.tmpl:40`),
+    note that imported client-custody keys adopt via `public_key` as
+    verify-only keys, and update `### Signing keys` (`templates/index.md.tmpl:56`)
+    to list `algorithm`, `custody`, `scope`, and `public_key` as replacing the
+    key—then regenerate `docs/` via `just docs`.
   - Update the OpenAPI-validated fake `/v1` server, offline tests (testing
-    `custody = "api"`, `custody = "client"`, `scope` round-trip and import,
-    `jwk` import, `enabled` toggle without `revokedAt`, `custody` switch
-    replacement, and `HS256` + `custody = "client"` refusal), and
-    `TestAccSigningKey` (`internal/provider/resources_test.go`) to cover
-    `custody = "api"`, `custody = "client"` with `scope`, and `public_key`.
+    `custody = "api"`, `custody = "client"`, `scope` round-trip and import for
+    both asymmetric and redacted `HS256` keys, importing a scoped
+    client-custody key and a scoped BYO JWK and adopting both via `public_key`
+    with zero replacement, importing the managed Dashboard previews key
+    `managed: true, canSign: false, scope: subscribe=[""]` and toggling
+    `enabled = false` in place with zero replacement, `jwk` import, `enabled`
+    toggle without `revokedAt`, `custody` switch replacement, and `HS256` +
+    `custody = "client"` refusal), and `TestAccSigningKey`
+    (`internal/provider/resources_test.go`) to cover `custody = "api"`,
+    `custody = "client"` with `scope`, and `public_key`.
 
 Verification: `just ci` passes offline (both Terraform and OpenTofu offline
 tests via `m0/openapi-contract-alignment.md`), generated `docs/` and validated
-`examples/` have zero drift, and live staging acceptance (`Tests` on `main`
-across Terraform and OpenTofu) passes `TestAccSigningKey` against Stage 1 and
-Stage 2 `/v1`.
+`examples/` have zero drift, all outbound requests/responses conform to the
+post-cut Stage 2 contract (sending `custody` and `jwk`, reading `enabled`, and
+never sending `publicKey` or reading `revokedAt`), and live staging acceptance
+(`Tests` on `main` across Terraform and OpenTofu) passes `TestAccSigningKey`
+against Stage 1 `/v1` (live Stage 2 `pre-publish-contract-cut.md` verification
+is gated in [publish-v0-1-0.md](/quest/m0/publish-v0-1-0.md)).
 
 ## Required
 

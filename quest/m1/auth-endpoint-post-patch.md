@@ -53,11 +53,14 @@ Verification: `just ci` passes with zero `docs/` or `examples/` drift, offline
 tests verify `POST`/`PATCH` wire behavior, and staging acceptance (`just acc`)
 passes once deployed.
 
+## Required
+
+- [Anchor internal/client and mock tests to the /v1 OpenAPI 3.1 spec](/quest/m0/openapi-contract-alignment.md) - provides `just sync-spec`, OpenAPI-generated wire types (`AuthEndpointPatch`), and the OpenAPI-validated fake `/v1` server
+
 ## Waiting
 
 - moq-dev/moq.pro: `POST` and `PATCH` on `/v1/projects/{pid}/auth/endpoint` (tracked in [moq-dev/moq.pro#7938](https://github.com/moq-dev/moq.pro/issues/7938) / `quest/m2/auth-endpoint-post-patch.md`) must be live on `api.kixel.ai` and `api.kixel.wtf` and published in `https://doc.kixel.ai/api.json`. Cleared once `curl -sf https://doc.kixel.ai/api.json | jq -e '.paths["/v1/projects/{pid}/auth/endpoint"] | has("post") and has("patch")'` exits 0.
 
 ## Related
 
-- [Anchor internal/client and mock tests to the /v1 OpenAPI 3.1 spec](/quest/m0/openapi-contract-alignment.md) - OpenAPI codegen and validated fake `/v1` server cover the new `POST`/`PATCH` routes
 - [Add kixel_project_token, kixel_org_token, and data.kixel_org resources](/quest/m1/api-token-resources.md) - sibling post-`v0.1.0` improvement

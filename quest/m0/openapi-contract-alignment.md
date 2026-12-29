@@ -114,17 +114,27 @@ Implementation:
     is non-empty.
   - Add `OpenAPI Drift` to `.github/workflows/alert.yml`'s `workflows:` list so
     upstream `/v1` contract drift alerts maintainers automatically.
-- **OpenTofu offline test & example-validation parity (`.github/workflows/test.yml`, `tools/validate-examples.sh`):**
+- **OpenTofu offline test & example-validation parity (`flake.nix`, `justfile`, `.github/workflows/test.yml`, `tools/validate-examples.sh`):**
   - Parameterize `tools/validate-examples.sh` with `TERRAFORM_BIN="${TERRAFORM_BIN:-terraform}"`
     so the same validation script runs cleanly against both `terraform` and
     `tofu`.
+  - Add `pkgs.opentofu` to `flake.nix`'s default `devShell`, update `justfile`'s
+    `_offline` check to require `tofu` alongside `go` and `terraform` (updating
+    `README.md`'s local prerequisite note to match), and run
+    the OpenTofu offline provider tests
+    (`TF_ACC_PROVIDER_HOST=registry.opentofu.org TF_ACC_PROVIDER_NAMESPACE=hashicorp TF_ACC_TERRAFORM_PATH=$(command -v tofu) go test -race ./internal/provider`,
+    setting those env vars only on the OpenTofu invocation so Terraform tests
+    are unaffected) plus `TERRAFORM_BIN=tofu ./tools/validate-examples.sh` in
+    `just check` / `just ci` so local checks and `.githooks/pre-push` match CI
+    `build` (since PRs run no CI).
   - In `.github/workflows/test.yml`'s `build` job, install OpenTofu (`1.13.*`,
-    `tofu_wrapper: false`) alongside Terraform (`1.17.*`) and run offline
-    provider tests (`TF_ACC_TERRAFORM_PATH=$(command -v tofu) go test -race ./internal/provider`)
+    `tofu_wrapper: false`) alongside Terraform (`1.17.*`) and run the same
+    OpenTofu offline provider tests
+    (`TF_ACC_PROVIDER_HOST=registry.opentofu.org TF_ACC_PROVIDER_NAMESPACE=hashicorp TF_ACC_TERRAFORM_PATH=$(command -v tofu) go test -race ./internal/provider`)
     plus `TERRAFORM_BIN=tofu bash tools/validate-examples.sh` (verifying
     `tofu validate` with `TF_CLI_CONFIG_FILE` `dev_overrides` locally) so
     Protocol 6 `WriteOnly` `kixel_bucket` tests and all offline suites are
-    verified on both Terraform and OpenTofu on every `main` push.
+    verified on both Terraform and OpenTofu locally and on every `main` push.
 
 Note: the former OpenAPI publication wait was cleared on 2026-12-28
 (`https://doc.kixel.ai/api.json` serves OpenAPI 3.1.0).
