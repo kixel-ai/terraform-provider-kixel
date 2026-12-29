@@ -34,8 +34,8 @@ Implementation (runs once `v0.1.0` is tagged and published):
     confirm a follow-up `plan` reports zero diff, and destroy cleanly.
 - **Post-publish repository updates (`README.md`, `AGENTS.md`):**
   - Remove the "Not yet published to the registries" note from `README.md`
-    after the `version = "~> 0.1.0"` example constraint and regenerated `docs/`
-    land before the tag.
+    (the `version = "~> 0.1.0"` example constraints and regenerated `docs/`
+    landed in PR #58).
   - Update `AGENTS.md` to replace "The provider is unpublished (pre-1.0)" with
     the published `0.x` policy: keep `0.1.x` patch releases backwards-compatible
     and reserve breaking schema changes for `0.x` minor bumps until `1.0`.
@@ -47,9 +47,14 @@ Verification: `just ci` passes with zero `docs/` or `examples/` drift, and both
 `terraform init` and `tofu init` resolve `kixel-ai/kixel` `0.1.0` cleanly from
 the public registries with `version = "~> 0.1.0"`.
 
+## Required
+
+- [Fix recording-rule format/plan bugs, rotation acceptance, and README drift](/quest/m0/fix-recording-rule-and-acceptance-drift.md) - fixes recording-rule wire/plan/delete bugs, adds live rotation acceptance coverage, and resolves #56 before tagging `v0.1.0`
+
 ## Waiting
 
-- Maintainer (action): once all required quests and #38 (`kixel_sync_target` removal) have landed and the `Tests` workflow on `main` is green across `build`, `Acceptance: terraform`, and `Acceptance: tofu`, confirm the `release` GitHub environment holds an **RSA** `GPG_PRIVATE_KEY` (not ECC/ed25519, which the Terraform Registry rejects) and `PASSPHRASE`, register the RSA public key on both the Terraform Registry and OpenTofu Registry *before* tagging, then push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
+- moq-dev/moq.pro: [moq-dev/moq.pro#7970](https://github.com/moq-dev/moq.pro/issues/7970) (Postgres-canonical microsecond timestamps and `jsonb` `publicKey` order on `POST` responses) must be deployed to `api.kixel.wtf` and `api.kixel.ai` so `Tests` on `main` passes both `Acceptance: terraform` and `Acceptance: tofu` (resolving alerts [#59](https://github.com/kixel-ai/terraform-provider-kixel/issues/59) and [#61](https://github.com/kixel-ai/terraform-provider-kixel/issues/61)). Verify: `gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success`.
+- Maintainer (action): once all required quests and `moq-dev/moq.pro#7970` have landed and the `Tests` workflow on `main` is green across `build`, `Acceptance: terraform`, and `Acceptance: tofu`, confirm the `release` GitHub environment holds an **RSA** `GPG_PRIVATE_KEY` (not ECC/ed25519, which the Terraform Registry rejects) and `PASSPHRASE`, register the RSA public key on both the Terraform Registry and OpenTofu Registry *before* tagging, then push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
 
 ## Related
 
