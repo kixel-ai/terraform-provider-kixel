@@ -1,5 +1,5 @@
-// Package client implements MoQ Pro /v1 bearer auth, the fleet's retry policy,
-// and idempotency keys for creates, signing secret rotations, and auth endpoint upserts.
+// Package client is a minimal Kixel /v1 client: bearer auth, an
+// Idempotency-Key on every create or rotation, and the fleet's retry policy.
 package client
 
 import (
@@ -23,8 +23,8 @@ import (
 	"unicode/utf8"
 )
 
-// DefaultEndpoint is production; staging is https://api.moq.wtf/v1.
-const DefaultEndpoint = "https://api.moq.pro/v1"
+// DefaultEndpoint is production. Staging uses https://api.kixel.wtf/v1.
+const DefaultEndpoint = "https://api.kixel.ai/v1"
 
 const defaultMaxResponseBytes = 16 << 20
 
@@ -294,8 +294,9 @@ func (e *Error) remediation(token string) string {
 	switch e.Status {
 	case http.StatusUnauthorized:
 		if strings.HasPrefix(token, "moqpro_") {
-			return "Replace the legacy moqpro_ token with a kixel_ Organization or Project token."
+			return "Replace the legacy moqpro_ token with a kixel_ Organization or Project token from https://kixel.ai/project."
 		}
+		return "Check that the provider's token or KIXEL_TOKEN is a valid kixel_... token for the configured endpoint."
 	case http.StatusForbidden:
 		return "Check the token's organization, project access and grants for this operation."
 	case http.StatusConflict:

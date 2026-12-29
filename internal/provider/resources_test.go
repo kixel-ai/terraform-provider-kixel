@@ -70,6 +70,77 @@ resource "kixel_project" "test" {
 	})
 }
 
+func TestAccProjectAccess(t *testing.T) {
+	project := testProjectName()
+	config := func(prefix, token string, timeout int) string {
+		return fmt.Sprintf(`
+resource "kixel_project" "test" {
+  id   = %[1]q
+  name = %[1]q
+}
+
+resource "kixel_public_access" "test" {
+  project_id = kixel_project.test.id
+  subscribe  = [%[2]q]
+}
+
+resource "kixel_session_limits" "test" {
+  project_id = kixel_project.test.id
+  token      = %[3]s
+  remote     = 100
+}
+
+resource "kixel_auth_endpoint" "test" {
+  project_id = kixel_project.test.id
+  url        = "https://auth.example.com/path"
+  timeout_ms = %[4]d
+}
+`, project, prefix, token, timeout)
+	}
+	importSingleton := func(address string, withheld ...string) resource.TestStep {
+		return resource.TestStep{
+			ResourceName:                         address,
+			ImportState:                          true,
+			ImportStateId:                        project,
+			ImportStateVerify:                    true,
+			ImportStateVerifyIdentifierAttribute: "project_id",
+			ImportStateVerifyIgnore:              withheld,
+		}
+	}
+
+	// Run before the parallel cases so this project doesn't raise the staging peak.
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { preCheck(t) },
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: config("live", "10", 1000),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckTypeSetElemAttr("kixel_public_access.test", "subscribe.*", "live"),
+					resource.TestCheckResourceAttr("kixel_session_limits.test", "token", "10"),
+					resource.TestCheckResourceAttr("kixel_session_limits.test", "remote", "100"),
+					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "origin", "https://auth.example.com"),
+					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "timeout_ms", "1000"),
+					resource.TestCheckResourceAttrSet("kixel_auth_endpoint.test", "secret"),
+				),
+			},
+			importSingleton("kixel_public_access.test"),
+			importSingleton("kixel_session_limits.test"),
+			importSingleton("kixel_auth_endpoint.test", "url", "secret"),
+			{
+				Config: config("demo", "null", 2000),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckTypeSetElemAttr("kixel_public_access.test", "subscribe.*", "demo"),
+					resource.TestCheckNoResourceAttr("kixel_session_limits.test", "token"),
+					resource.TestCheckResourceAttr("kixel_session_limits.test", "remote", "100"),
+					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "timeout_ms", "2000"),
+					resource.TestCheckResourceAttrSet("kixel_auth_endpoint.test", "secret"),
+				),
+			},
+		},
+	})
+}
+
 func publicJWK(t *testing.T) string {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -232,24 +303,24 @@ resource "kixel_webhook" "test" {
 				// Created disabled directly through the API.
 				Config: config(false, `"broadcast.started", "recording.ready"`),
 				Check: resource.ComposeAggregateTestCheckFunc(
-
+					resource.TestCheckResourceAttr("kixel_webhook.test", "origin", "https://hooks.example.com"),
 					resource.TestCheckResourceAttr("kixel_webhook.test", "enabled", "false"),
 					resource.TestCheckResourceAttr("kixel_webhook.test", "events.#", "2"),
 					resource.TestCheckResourceAttrWith("kixel_webhook.test", "secret", func(v string) error {
 						if !strings.HasPrefix(v, "whsec_") {
-							return fmt.Errorf("secret %q lacks the whsec_ prefix", v)
+							return fmt.Errorf("webhook secret lacks the whsec_ prefix")
 						}
 						return nil
 					}),
 				),
 			},
 			{
-				// The single-item GET reads everything back but the secret.
+				// GET returns only the origin, never the full URL or one-time secret.
 				ResourceName:            "kixel_webhook.test",
 				ImportState:             true,
 				ImportStateIdFunc:       importID("kixel_webhook.test"),
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"secret"},
+				ImportStateVerifyIgnore: []string{"url", "secret"},
 			},
 			{
 				Config: config(true, `"recording.failed"`),

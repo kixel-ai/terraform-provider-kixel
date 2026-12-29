@@ -64,10 +64,6 @@ Implementation:
 Verification: `just ci` passes, `examples/` validate cleanly with Terraform,
 and `docs/` regenerate via `just docs` with zero diff.
 
-## Required
-
-- [Switch provider defaults and acceptance CI to kixel.ai / kixel.wtf](/quest/m0/v2-contract-sync/kixel-cutover.md) - finalize settled `v0.1.0` `/v1` schemas, env vars, and `kixel.ai` URLs before generating final Registry docs
-
 ## Related
 
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - cuts and verifies `v0.1.0` once Registry docs and validated examples land

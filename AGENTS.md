@@ -1,4 +1,4 @@
-Terraform and OpenTofu provider (`kixel-ai/kixel`, Plugin Framework Protocol 6) for the Kixel / MoQ Pro `/v1` management API.
+Terraform and OpenTofu provider (`kixel-ai/kixel`, Plugin Framework Protocol 6) for the Kixel `/v1` management API.
 
 # Rules
 
