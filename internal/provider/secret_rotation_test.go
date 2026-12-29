@@ -85,6 +85,10 @@ func TestSecretRotation(t *testing.T) {
 			const base = "/v1/projects/p1"
 			mock.inject("POST "+base+tc.path+"/rotate", mockReply{truncate: true}, mockReply{}, failure(403, "forbidden", "rotation refused"))
 			addr := tc.kind + ".test"
+			initial := "initial"
+			if tc.kind == "kixel_auth_endpoint" {
+				initial = "auth-1"
+			}
 			config := func(host, event, rotation string) string {
 				events := ""
 				if tc.kind == "kixel_webhook" {
@@ -132,9 +136,9 @@ resource %q "test" {
 					ExpectError: regexp.MustCompile(`"secret_rotation_version" must be specified`),
 				},
 				{Config: config("one", "recording.ready", v4), ExpectError: regexp.MustCompile("Zero overlap is unsafe on creation")},
-				{Config: config("one", "recording.ready", v1), Check: check("initial", "one")},
+				{Config: config("one", "recording.ready", v1), Check: check(initial, "one")},
 				{Config: config("one", "recording.ready", v1+"\n  secret_rotation_overlap_seconds = 0"), ExpectError: regexp.MustCompile("Zero overlap requires a rotation")},
-				{Config: config("two", "recording.failed", v1), Check: check("initial", "two"),
+				{Config: config("two", "recording.failed", v1), Check: check(initial, "two"),
 					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectUnknownValue(addr, tfjsonpath.New("origin")),
 					}}},
@@ -307,9 +311,9 @@ resource "kixel_auth_endpoint" "test" {
 	}
 	const addr = "kixel_auth_endpoint.test"
 	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
-		{Config: config(""), Check: resource.TestCheckResourceAttr(addr, "secret", "initial")},
+		{Config: config(""), Check: resource.TestCheckResourceAttr(addr, "secret", "auth-1")},
 		{Config: config("timeout_ms = 1000"), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{removeEndpoint{mock}}}, ExpectError: regexp.MustCompile("Auth endpoint was recreated")},
-		{Config: config("timeout_ms = 1000"), Check: resource.TestCheckResourceAttr(addr, "secret", "recreated")},
+		{Config: config("timeout_ms = 1000"), Check: resource.TestCheckResourceAttr(addr, "secret", "auth-2")},
 	}})
 	var keys []string
 	for _, c := range mock.requests() {

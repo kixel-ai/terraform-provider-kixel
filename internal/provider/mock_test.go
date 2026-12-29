@@ -35,20 +35,21 @@ const (
 // Each test owns one project and its resources. Requests may arrive in
 // parallel from Terraform. Only the request log retains write-only inputs.
 type mockV1 struct {
-	t         *testing.T
-	mu        sync.Mutex
-	project   client.Project
-	public    client.PublicAccessResponse
-	limits    client.SessionLimits
-	auth      client.AuthEndpoint
-	keys      map[string]client.Key
-	hook      client.Webhook
-	bucket    client.Bucket
-	rule      client.RecordingRule
-	calls     []mockCall
-	faults    map[string][]mockReply
-	replay    map[string]mockReply
-	rotations int
+	t           *testing.T
+	mu          sync.Mutex
+	project     client.Project
+	public      client.PublicAccessResponse
+	limits      client.SessionLimits
+	auth        client.AuthEndpoint
+	keys        map[string]client.Key
+	hook        client.Webhook
+	bucket      client.Bucket
+	rule        client.RecordingRule
+	calls       []mockCall
+	faults      map[string][]mockReply
+	replay      map[string]mockReply
+	rotations   int
+	authCreates int
 }
 
 type mockCall struct{ route, body, key string }
@@ -228,7 +229,8 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 		m.auth.TimeoutMs = input.TimeoutMs
 		out := m.auth
 		if created {
-			out.Secret = new("initial")
+			m.authCreates++
+			out.Secret = new(fmt.Sprintf("auth-%d", m.authCreates))
 		}
 		return jsonReply(200, out)
 	case "deleteAuthEndpoint":
@@ -408,7 +410,7 @@ resource "kixel_auth_endpoint" "test" {
 					resource.TestCheckTypeSetElemAttr("kixel_public_access.test", "publish.*", "live"),
 					resource.TestCheckResourceAttr("kixel_session_limits.test", "token", "10"),
 					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "timeout_ms", "1000"),
-					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "secret", "initial"),
+					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "secret", "auth-1"),
 				),
 			},
 			{
@@ -419,7 +421,7 @@ resource "kixel_auth_endpoint" "test" {
 					resource.TestCheckNoResourceAttr("kixel_session_limits.test", "token"),
 					resource.TestCheckNoResourceAttr("kixel_session_limits.test", "remote"),
 					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "timeout_ms", "5000"),
-					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "secret", "initial"),
+					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "secret", "auth-1"),
 				),
 			},
 			{
