@@ -1,21 +1,26 @@
-# Build, vet, race-test, and lint.
-check:
+# Bound Go parallelism on shared hosts unless the caller sets it.
+export GOMAXPROCS := env("GOMAXPROCS", "4")
+
+# Build, race-test, and lint (including govet).
+check: (_offline "_check")
+
+_check:
 	go build ./...
-	go vet ./...
 	go test -race ./...
 	go tool -modfile=tools/go.mod golangci-lint run
 
-# Run what CI runs: the checks, then docs/ regenerated, which must match what is committed.
-# Use the pinned dev shell when Go or Terraform is missing from PATH.
-# TF_ACC is cleared so a value left exported from acceptance runs keeps them out, as on CI.
-ci:
+# Run the checks and verify that regenerated docs/ and examples/ match the commit.
+ci: (_offline "_ci")
+
+# Offline tests need Terraform too. Clear TF_ACC left over from acceptance runs.
+_offline recipe:
 	@if command -v go >/dev/null && command -v terraform >/dev/null; then \
-	    env -u TF_ACC "{{ just_executable() }}" _ci; \
+	    env -u TF_ACC "{{ just_executable() }}" {{ recipe }}; \
 	else \
-	    env -u TF_ACC nix develop --command just _ci; \
+	    env -u TF_ACC nix develop --command just {{ recipe }}; \
 	fi
 
-_ci: check _committed docs
+_ci: _check _committed docs
 	@test -z "$(git status --porcelain --untracked-files=all -- docs examples)" || { git status --short --untracked-files=all -- docs examples; echo "Commit the regenerated docs/ and examples/."; exit 1; }
 
 # Regeneration deletes and rewrites docs/, so refuse to start over uncommitted work there.
@@ -27,8 +32,21 @@ docs:
 	cd tools && go generate ./...
 
 # Acceptance tests: create and destroy real projects on KIXEL_ENDPOINT.
+[positional-arguments]
 acc *args:
-	TF_ACC=1 go test -v -timeout 15m ./internal/provider/ {{ args }}
+	#!/bin/sh
+	export TF_ACC=1
+	set -- go test -v -timeout 15m -run '^TestAcc' ./internal/provider/ "$@"
+	# Go ignores -run in -list mode. Filter successful listings only.
+	for arg do
+	    case "${arg%%=*}" in
+	        -list|--list|-test.list|--test.list)
+	            output=$("$@") || { printf '%s\n' "$output" >&2; exit 1; }
+	            printf '%s\n' "$output" | sed -n '/^TestAcc/p'
+	            exit ;;
+	    esac
+	done
+	exec "$@"
 
 # Delete tfacc-* projects a failed acceptance run left behind.
 sweep:
