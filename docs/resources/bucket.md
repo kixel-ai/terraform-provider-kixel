@@ -5,7 +5,7 @@ subcategory: ""
 description: |-
   A customer-owned S3-compatible bucket for HLS recordings.
   Changing project_id, endpoint, bucket, or region replaces the bucket. Deletion fails while any active recording rule or pending transcription references the bucket, so move recording rules first or set lifecycle { create_before_destroy = true }.
-  Credentials rotate in place and are never returned by the API. If a rotation loses its response, apply the new pair again before revoking the old pair.
+  Write-only credentials require Terraform >= 1.11 or OpenTofu >= 1.11. Use ephemeral inputs to keep credentials out of saved plans and state. To rotate in place, supply the new pair and change credentials_version. If a rotation loses its response, apply the new pair again before revoking the old pair.
 ---
 
 # kixel_bucket (Resource)
@@ -14,20 +14,33 @@ A customer-owned S3-compatible bucket for HLS recordings.
 
 Changing `project_id`, `endpoint`, `bucket`, or `region` replaces the bucket. Deletion fails while any active recording rule or pending transcription references the bucket, so move recording rules first or set `lifecycle { create_before_destroy = true }`.
 
-Credentials rotate in place and are never returned by the API. If a rotation loses its response, apply the new pair again before revoking the old pair.
+Write-only credentials require Terraform >= 1.11 or OpenTofu >= 1.11. Use ephemeral inputs to keep credentials out of saved plans and state. To rotate in place, supply the new pair and change `credentials_version`. If a rotation loses its response, apply the new pair again before revoking the old pair.
 
 ## Example Usage
 
 ```terraform
+variable "recording_access_key_id" {
+  type      = string
+  sensitive = true
+  ephemeral = true
+}
+
+variable "recording_secret_access_key" {
+  type      = string
+  sensitive = true
+  ephemeral = true
+}
+
 resource "kixel_bucket" "recordings" {
-  project_id        = kixel_project.example.id
-  endpoint          = "https://s3.us-east-1.amazonaws.com"
-  region            = "us-east-1"
-  bucket            = "example-recordings"
-  access_key_id     = var.recording_access_key_id
-  secret_access_key = var.recording_secret_access_key
-  prefix            = "recordings/"
-  readable          = true
+  project_id          = kixel_project.example.id
+  endpoint            = "https://s3.us-east-1.amazonaws.com"
+  region              = "us-east-1"
+  bucket              = "example-recordings"
+  access_key_id       = var.recording_access_key_id
+  secret_access_key   = var.recording_secret_access_key
+  credentials_version = "v1" # Change this when rotating the key pair.
+  prefix              = "recordings/"
+  readable            = true
 }
 ```
 
@@ -36,14 +49,17 @@ resource "kixel_bucket" "recordings" {
 
 ### Required
 
-- `access_key_id` (String, Sensitive) S3 access key ID (1 to 256 visible ASCII characters). Updates rotate credentials in place.
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `access_key_id` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) S3 access key ID (1 to 256 visible ASCII characters). Set or change `credentials_version` to rotate the key pair.
 - `bucket` (String) Bucket name (3 to 63 lowercase letters, digits, dots, and hyphens). Changing this replaces the bucket.
 - `endpoint` (String) HTTPS S3 origin on a public ASCII/punycode hostname (up to 2000 characters, without credentials, IP literal, path, query, or fragment). Changing the origin replaces the bucket. Hostname case, a trailing `/`, and the default port `:443` make no difference.
 - `project_id` (String) The project's immutable ID. Changing this replaces the resource.
-- `secret_access_key` (String, Sensitive) S3 secret access key (1 to 256 visible ASCII characters). Updates rotate credentials in place.
+- `secret_access_key` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) S3 secret access key (1 to 256 visible ASCII characters). Set or change `credentials_version` to rotate the key pair.
 
 ### Optional
 
+- `credentials_version` (String) A non-secret version stored in state. Creation records the initial version. Set or change it on an existing bucket to rotate both credentials. Removing it or changing the keys alone does not rotate them. Omit it when importing to keep the existing credentials.
 - `prefix` (String) Object key prefix (up to 256 characters, empty or `/`-separated segments of letters, digits, `.`, `_`, `=`, and `-` ending in `/`). Defaults to `""`.
 - `readable` (Boolean) Whether playback may read recordings from this bucket. Defaults to `false`. Cannot be disabled while a recording or transcription still requires read access.
 - `region` (String) S3 region (up to 64 letters, digits, underscores, and hyphens). Defaults to `""` for the provider default. Changing this replaces the bucket.

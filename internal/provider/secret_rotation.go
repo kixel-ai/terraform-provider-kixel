@@ -38,31 +38,31 @@ func addSecretRotation(attrs map[string]schema.Attribute) {
 		MarkdownDescription: "The signing secret returned on creation or in-place rotation. After import it remains null until you set `secret_rotation_version` to rotate it.",
 		Computed:            true,
 		Sensitive:           true,
-		PlanModifiers:       []planmodifier.String{useStateUnlessRotating{}},
+		PlanModifiers:       []planmodifier.String{useStateUnlessRotating("secret_rotation_version")},
 	}
 	attrs["previous_secret_expires_at"] = schema.StringAttribute{
 		MarkdownDescription: "When the previous secret stops signing, RFC 3339, or null if there is no overlap.",
 		Computed:            true,
-		PlanModifiers:       []planmodifier.String{useStateUnlessRotating{}},
+		PlanModifiers:       []planmodifier.String{useStateUnlessRotating("secret_rotation_version")},
 	}
 }
 
-type useStateUnlessRotating struct{}
+type useStateUnlessRotating string
 
 func (useStateUnlessRotating) Description(context.Context) string {
-	return "Keep the prior value unless the signing secret may rotate."
+	return "Keep the prior value unless the secret or credentials may rotate."
 }
 
 func (m useStateUnlessRotating) MarkdownDescription(ctx context.Context) string {
 	return m.Description(ctx)
 }
 
-func (useStateUnlessRotating) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+func (versionAttribute useStateUnlessRotating) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
 	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
 		return
 	}
 	var version, prior types.String
-	p := path.Root("secret_rotation_version")
+	p := path.Root(string(versionAttribute))
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, p, &version)...)
 	resp.Diagnostics.Append(req.State.GetAttribute(ctx, p, &prior)...)
 	if resp.Diagnostics.HasError() {
