@@ -43,9 +43,13 @@ Use `project_id`, `key_id`, and `private_key` to mint media tokens and broadcast
 
 On an existing `kixel_webhook` or `kixel_auth_endpoint`, set or change `secret_rotation_version` and apply. The endpoint keeps its identity and Terraform updates its sensitive `secret` in place. Setting a version at creation establishes the initial value; after import, `secret` stays `null` until rotation.
 
-During the overlap window, requests carry Standard Webhooks signatures from both secrets. Deploy the new secret to your receiver before `previous_secret_expires_at`. The API defaults to 24 hours (`86400` seconds). Set `secret_rotation_overlap_seconds` to choose another window, or `0` with a version change for immediate cutover after a leak. Removing `secret_rotation_version` or changing only the overlap leaves the current secret in place.
+During the overlap window, requests carry Standard Webhooks signatures from both secrets. Deploy the new secret to your receiver before `previous_secret_expires_at`. The API defaults to 24 hours (`86400` seconds). Changing only `secret_rotation_overlap_seconds` to a positive value produces a plan warning because the change applies to the next rotation.
 
-The API retains one previous secret. Deploy the current secret before changing `secret_rotation_version` again, or the older overlap can end sooner than expected. Avoid replacing endpoints to rotate secrets: replacement loses webhook delivery history and can interrupt authentication. Never use `create_before_destroy` on `kixel_auth_endpoint` because the per-project singleton replacement can delete the live endpoint.
+For immediate cutover after a leak, set `secret_rotation_overlap_seconds = 0` and change `secret_rotation_version` in the same apply. Terraform rejects zero on creation and changes to zero without a version change. Remove the overlap setting after cutover to restore the default for future rotations. Removing the overlap or the version leaves the current secret in place.
+
+The API retains one previous secret. Deploy the current secret before changing `secret_rotation_version` again, or the older overlap can end sooner than expected. Replacing an endpoint loses webhook delivery history and can interrupt authentication.
+
+Before creating `kixel_auth_endpoint`, the provider checks for a live endpoint and stops if one exists. Import it with `terraform import kixel_auth_endpoint.<name> <project_id>`. The check and write are separate requests, so avoid concurrent changes. Never use `create_before_destroy` on this per-project singleton because replacement can delete the live endpoint.
 
 ### Signing keys
 

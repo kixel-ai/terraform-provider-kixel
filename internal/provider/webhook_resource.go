@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -19,6 +20,7 @@ import (
 var (
 	_ resource.ResourceWithConfigure   = &webhookResource{}
 	_ resource.ResourceWithImportState = &webhookResource{}
+	_ resource.ResourceWithModifyPlan  = &webhookResource{}
 )
 
 type webhookResource struct{ client *client.Client }
@@ -43,7 +45,7 @@ func (r *webhookResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 		"url":        schema.StringAttribute{MarkdownDescription: "HTTPS URL on a public hostname (up to 2000 characters, without userinfo, IP literal, private host, or fragment). Sensitive because it may carry a credential.", Required: true, Sensitive: true, Validators: []validator.String{trimmedURL}},
 		"events":     schema.SetAttribute{MarkdownDescription: "Events to deliver, one or more of `broadcast.started`, `broadcast.ended`, `recording.started`, `recording.ready`, `recording.failed`, or `recording.deleted`.", ElementType: types.StringType, Required: true},
 		"enabled":    schema.BoolAttribute{MarkdownDescription: "Whether the endpoint receives deliveries. Defaults to `true`. Repeated failures disable it, and the next apply re-enables it while this remains `true`.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
-		"origin":     schema.StringAttribute{MarkdownDescription: "The URL origin returned by the API.", Computed: true},
+		"origin":     schema.StringAttribute{MarkdownDescription: "The URL origin returned by the API.", Computed: true, PlanModifiers: []planmodifier.String{useStateUnlessURLChanged{}}},
 	}}
 	addSecretRotation(resp.Schema.Attributes)
 }
@@ -51,6 +53,11 @@ func (r *webhookResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 func (r *webhookResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	r.client = clientFrom(req.ProviderData, &resp.Diagnostics)
 }
+
+func (r *webhookResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	modifySecretRotationPlan(ctx, req, resp)
+}
+
 func (r *webhookResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan webhookModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -66,11 +73,21 @@ func (r *webhookResource) Create(ctx context.Context, req resource.CreateRequest
 		resp.Diagnostics.AddError("Creating webhook", err.Error())
 		return
 	}
-	if hook.Secret != nil && *hook.Secret != "" {
-		plan.Secret = types.StringValue(*hook.Secret)
-	} else {
-		plan.Secret = types.StringNull()
+	if hook.Secret == nil || *hook.Secret == "" {
+		const missing = "The API response omitted the one-time webhook secret. "
+		if hook.ID == "" {
+			resp.Diagnostics.AddError("Creating webhook", missing+"The response also omitted the webhook ID. Check the project's webhooks and remove the new endpoint manually.")
+			return
+		}
+		err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(plan.ProjectID.ValueString(), "webhooks", hook.ID)})
+		if err != nil && !client.IsNotFound(err) {
+			resp.Diagnostics.AddError("Creating webhook", missing+fmt.Sprintf("Cleanup failed for webhook %q. Delete it manually before retrying. API error: %s", hook.ID, err))
+			return
+		}
+		resp.Diagnostics.AddError("Creating webhook", missing+"The new webhook has been removed. Retry creation.")
+		return
 	}
+	plan.Secret = types.StringValue(*hook.Secret)
 	webhookState(&plan, &hook)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }

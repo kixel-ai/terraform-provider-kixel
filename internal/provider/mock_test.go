@@ -491,6 +491,12 @@ func TestContractValidators(t *testing.T) {
 			}
 			fields[id] = "p"
 			validate(t, kind, fields, "")
+			if version := map[string]string{"bucket": "credentials_version", "auth_endpoint": "secret_rotation_version", "webhook": "secret_rotation_version"}[kind]; version != "" {
+				fields[version] = ""
+				validate(t, kind, fields, "string length must be at least 1")
+				fields[version] = " v1 "
+				validate(t, kind, fields, "")
+			}
 			for _, attr := range []string{"url", "endpoint"} {
 				if raw, ok := fields[attr].(string); ok {
 					for _, invalid := range []string{raw + "\n", strings.Replace(raw, ".", ".\t", 1)} {

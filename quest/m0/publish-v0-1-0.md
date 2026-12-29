@@ -51,10 +51,6 @@ the public registries with `version = "~> 0.1.0"`.
 
 - Maintainer (action): once all required quests and #38 (`kixel_sync_target` removal) have landed and the `Tests` workflow on `main` is green across `build`, `Acceptance: terraform`, and `Acceptance: tofu`, confirm the `release` GitHub environment holds an **RSA** `GPG_PRIVATE_KEY` (not ECC/ed25519, which the Terraform Registry rejects) and `PASSPHRASE`, register the RSA public key on both the Terraform Registry and OpenTofu Registry *before* tagging, then push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
 
-## Required
-
-- [Harden rotation version/overlap guards, origin stability, and auth-endpoint create safety](/quest/m0/harden-rotation-and-auth-create-guards.md)
-
 ## Related
 
 - [Anchor internal/client and mock tests to the /v1 OpenAPI spec](/quest/m1/openapi-contract-alignment.md) - eliminates manual wire-contract drift after `v0.1.0` ships

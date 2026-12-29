@@ -286,7 +286,10 @@ resource "kixel_recording_rule" "test" {
 			plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("access_key_id"), knownvalue.Null()),
 			plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("secret_access_key"), knownvalue.Null()),
 		}}, Check: resource.ComposeAggregateTestCheckFunc(hls, noKeys, resource.TestCheckResourceAttr(bucketAddr, "credentials_version", "v1"))},
-		{Config: config(unversioned, byob), ConfigPlanChecks: keepTimestamp, Check: resource.TestCheckNoResourceAttr(bucketAddr, "credentials_version")},
+		{Config: config(unversioned, byob), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+			plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("credentials_updated_at"), knownvalue.StringExact("created")),
+			plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("updated_at"), knownvalue.StringExact("created")),
+		}}, Check: resource.TestCheckNoResourceAttr(bucketAddr, "credentials_version")},
 		importRule,
 		{ResourceName: bucketAddr, ImportState: true, ImportStateId: "p/b", ImportStateVerify: true},
 		{Config: config(unversioned, byob), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
@@ -311,6 +314,7 @@ resource "kixel_recording_rule" "test" {
 			PlanOnly: true, ExpectNonEmptyPlan: true,
 			ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPreRefresh: []plancheck.PlanCheck{
 				plancheck.ExpectUnknownValue(bucketAddr, tfjsonpath.New("credentials_version")),
+				plancheck.ExpectUnknownValue(bucketAddr, tfjsonpath.New("updated_at")),
 				plancheck.ExpectUnknownValue(bucketAddr, tfjsonpath.New("credentials_updated_at")),
 			}},
 		},
