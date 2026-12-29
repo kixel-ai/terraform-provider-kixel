@@ -58,4 +58,3 @@ passes once deployed.
 ## Related
 
 - [Anchor internal/client and mock tests to the /v1 OpenAPI 3.1 spec](/quest/m1/openapi-contract-alignment.md) - OpenAPI codegen and validated fake `/v1` server cover the new `POST`/`PATCH` routes
-
