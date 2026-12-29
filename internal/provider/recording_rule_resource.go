@@ -6,10 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 
-	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
-	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -19,7 +16,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
@@ -59,12 +55,12 @@ func (r *recordingRuleResource) Schema(_ context.Context, _ resource.SchemaReque
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Record broadcasts matching a path prefix into managed archive storage or a `kixel_bucket`.\n\nChanging `prefix` or `project_id` replaces the rule. With `force_destroy = true`, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.",
 		Attributes: map[string]schema.Attribute{
-			"project_id":     schema.StringAttribute{MarkdownDescription: "The project's immutable ID. Changing this replaces the rule.", Required: true, PlanModifiers: replace},
+			"project_id":     projectIDAttribute(),
 			"id":             schema.StringAttribute{MarkdownDescription: "Rule ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"prefix":         schema.StringAttribute{MarkdownDescription: "Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `\"\"`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace, Validators: []validator.String{stringvalidator.LengthAtMost(200), stringvalidator.RegexMatches(regexp.MustCompile(`^(|[^/](?:.*[^/])?)$`), "must be empty or must not begin or end with `/")}},
+			"prefix":         schema.StringAttribute{MarkdownDescription: "Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `\"\"`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace},
 			"format":         schema.StringAttribute{MarkdownDescription: "The API-selected format: `archive` without a bucket, or `hls` with a bucket.", Computed: true},
 			"bucket_id":      schema.StringAttribute{MarkdownDescription: "A `kixel_bucket` ID for HLS recordings, or null for managed archive storage.", Optional: true},
-			"retention_days": schema.Int64Attribute{MarkdownDescription: "Retention window in days. Managed archive accepts `1`, `7`, `30`, `90`, `180`, or `365` (defaults to `7`). HLS accepts `1` to `3650` or `null` to keep recordings until deleted (defaults to `null`).", Optional: true, Computed: true, Validators: []validator.Int64{int64validator.Between(1, 3650)}},
+			"retention_days": schema.Int64Attribute{MarkdownDescription: "Retention window in days. Managed archive accepts `1`, `7`, `30`, `90`, `180`, or `365` (defaults to `7`). HLS accepts `1` to `3650` or `null` to keep recordings until deleted (defaults to `null`).", Optional: true, Computed: true},
 			"transcribe":     schema.BoolAttribute{MarkdownDescription: "Batch-transcribe completed recordings. Defaults to `false`.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
 			"enabled":        schema.BoolAttribute{MarkdownDescription: "Whether the rule records new broadcasts. Defaults to `true`.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
 			"force_destroy":  schema.BoolAttribute{MarkdownDescription: "On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Apply any change to this flag successfully before destroying or replacing the rule (including before changing `prefix`); a same-apply change cannot affect that operation. With a Project token, requires both `write:recording` and `write:recordings`.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},

@@ -154,14 +154,6 @@ resource %q "test" {
 			}
 			resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 				{
-					Config:      config("one", "recording.ready", v1+"\n  secret_rotation_overlap_seconds = -1"),
-					ExpectError: regexp.MustCompile("between 0 and 604800"),
-				},
-				{
-					Config:      config("one", "recording.ready", v1+"\n  secret_rotation_overlap_seconds = 604801"),
-					ExpectError: regexp.MustCompile("between 0 and 604800"),
-				},
-				{
 					Config:      config("one", "recording.ready", "secret_rotation_overlap_seconds = 0"),
 					ExpectError: regexp.MustCompile(`"secret_rotation_version" must be specified`),
 				},

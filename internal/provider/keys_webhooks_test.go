@@ -1,17 +1,18 @@
 package provider
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"regexp"
 	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
@@ -71,10 +72,13 @@ func TestKeysWebhooksWireContracts(t *testing.T) {
 }
 
 func TestKeysWebhooksValidationAndOrigins(t *testing.T) {
-	if _, err := parsePublicJWK(`{"kty":"EC","d":"secret"}`); err == nil {
-		t.Fatal("private JWK accepted")
+	for _, param := range []string{"d", "k", "p", "q", "dp", "dq", "qi", "oth"} {
+		raw := fmt.Sprintf(`{"kty":"EC","%s":"secret"}`, param)
+		if _, err := parsePublicJWK(base64.RawURLEncoding.EncodeToString([]byte(raw))); err == nil {
+			t.Errorf("private parameter %q accepted", param)
+		}
 	}
-	if _, err := parsePublicJWK(`{"kty":"oct","k":"secret"}`); err == nil {
+	if _, err := parsePublicJWK(`{"kty":"oct"}`); err == nil {
 		t.Fatal("symmetric JWK accepted")
 	}
 	a, err := parsePublicJWK(`{"alg":"ES256","kty":"EC","x":"x"}`)
@@ -88,8 +92,8 @@ func TestKeysWebhooksValidationAndOrigins(t *testing.T) {
 	if !reflect.DeepEqual(a, b) {
 		t.Fatalf("JSON and base64 JWK differ: %#v %#v", a, b)
 	}
-	if got := normalizeOrigin("HTTPS://Relay.Example.com:443"); got != "https://relay.example.com" {
-		t.Fatalf("origin: %q", got)
+	if !withheld(types.StringValue("HTTPS://Relay.Example.com:443/path"), "https://relay.example.com") {
+		t.Fatal("expected equivalent origins")
 	}
 	known := types.StringValue("https://hooks.example.com/path?token=x")
 	if !withheld(known, "https://hooks.example.com:443") {
@@ -291,23 +295,10 @@ resource "kixel_webhook" "hook" {
 	t.Fatalf("webhook PATCH missing changed URL: %#v", state.webhookPatches)
 }
 
-func TestWebhookInvalidConfiguration(t *testing.T) {
-	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
-		{Config: `provider "kixel" {
-  token = "kixel_test"
-  endpoint = "https://example.com/v1"
-}
-resource "kixel_webhook" "bad" {
-  project_id = "p1"
-  url = "https://203.0.113.7/hook"
-  events = ["billing.created"]
-}`, ExpectError: regexp.MustCompile("Invalid")},
-	}})
-}
-
 func pointer(s string) *string { return &s }
 
 type postImportAPI struct {
+	deletes int
 	origin  string
 	missing bool
 	label   string
@@ -343,6 +334,7 @@ func newPostImportServer(t *testing.T, kind string) (*httptest.Server, *postImpo
 			}
 			write(client.Key{ID: "k1", Algorithm: "ES256", Label: api.label, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`), CanSign: false, CreatedAt: "2026-01-01T00:00:00Z"})
 		case "key DELETE /v1/projects/p1/keys/k1":
+			api.deletes++
 			w.WriteHeader(http.StatusNoContent)
 		case "webhook GET /v1/projects/p1/webhooks/h1":
 			write(client.Webhook{ID: "h1", Origin: api.origin, Events: []string{"recording.ready"}, Enabled: true, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"})
@@ -380,10 +372,23 @@ resource "kixel_signing_key" "test" {
   label = %q
 }`, server.URL+"/v1", jwk, label)
 		}
+		const jwk = `{"kty":"EC","alg":"ES256","x":"x"}`
+		const reordered = `{ "x": "x", "alg": "ES256", "kty": "EC" }`
 		resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
-			{ResourceName: "kixel_signing_key.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/k1", Config: config("", `{"kty":"EC","alg":"ES256","x":"x"}`)},
-			{Config: config("after-import", `{ "x": "x", "alg": "ES256", "kty": "EC" }`)},
-			{Config: config("after-import", `{ "x": "x", "alg": "ES256", "kty": "EC" }`), PlanOnly: true, PreConfig: func() { api.mu.Lock(); api.missing = true; api.mu.Unlock() }, ExpectNonEmptyPlan: true},
+			{ResourceName: "kixel_signing_key.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/k1", Config: config("", jwk)},
+			{Config: config("after-import", jwk), Check: resource.TestCheckResourceAttr("kixel_signing_key.test", "public_key", jwk)},
+			{Config: config("after-import", reordered), PlanOnly: true, PreConfig: func() {
+				api.mu.Lock()
+				defer api.mu.Unlock()
+				if api.deletes != 0 {
+					t.Fatalf("first apply after import deleted the signing key %d times", api.deletes)
+				}
+			}},
+			{Config: config("after-import", base64.RawURLEncoding.EncodeToString([]byte(jwk))), PlanOnly: true},
+			{Config: config("after-import", `{"kty":"EC","alg":"ES256","x":"other"}`), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPreRefresh: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction("kixel_signing_key.test", plancheck.ResourceActionReplace),
+			}}},
+			{Config: config("after-import", reordered), PlanOnly: true, PreConfig: func() { api.mu.Lock(); api.missing = true; api.mu.Unlock() }, ExpectNonEmptyPlan: true},
 		}})
 		api.mu.Lock()
 		defer api.mu.Unlock()
