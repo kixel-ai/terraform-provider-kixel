@@ -2,13 +2,9 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 
 	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
@@ -67,30 +63,9 @@ func TestOfflineBucketFailedRotation(t *testing.T) {
 }
 
 func testBucketFailedRotation(t *testing.T, patch bool) {
-	calls := []string{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls = append(calls, r.Method+" "+r.URL.Path)
-		w.Header().Set("Content-Type", "application/json")
-		switch r.Method {
-		case http.MethodPatch:
-			var body map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			if len(body) != 2 || body["prefix"] != "new/" || body["readable"] != true {
-				t.Errorf("patch body = %#v", body)
-			}
-			_, _ = w.Write([]byte(`{"id":"b","endpoint":"https://s3.example.com","bucket":"recordings","region":"us","prefix":"new/","readable":true,"credentialsUpdatedAt":"old","createdAt":"created","updatedAt":"patched"}`))
-		case http.MethodPut:
-			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !reflect.DeepEqual(body, map[string]any{"accessKeyId": "new-key", "secretAccessKey": "new-secret"}) {
-				t.Errorf("credential body = %#v, err = %v", body, err)
-			}
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"code":"invalid","message":"bad credentials"}`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer server.Close()
+	mock, server := newMockV1(t)
+	mock.bucket = client.Bucket{ID: "b", Endpoint: "https://s3.example.com", Bucket: "recordings", Region: "us", Prefix: "old/", CredentialsUpdatedAt: createdAt, CreatedAt: createdAt, UpdatedAt: createdAt}
+	mock.inject("PUT /v1/projects/p/buckets/b/credentials", failure(400, "invalid_request", "bad credentials"))
 	c, err := client.New(server.URL+"/v1", "token", "test")
 	if err != nil {
 		t.Fatal(err)
@@ -103,8 +78,8 @@ func testBucketFailedRotation(t *testing.T, patch bool) {
 		ProjectID: types.StringValue("p"), ID: types.StringValue("b"),
 		Endpoint: canonicalOriginValue{types.StringValue("https://s3.example.com")}, Bucket: types.StringValue("recordings"),
 		Region: types.StringValue("us"), Prefix: types.StringValue("old/"), Readable: types.BoolValue(false),
-		CredentialsVersion: types.StringValue("v1"), CredentialsUpdatedAt: types.StringValue("old"),
-		CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("old"),
+		CredentialsVersion: types.StringValue("v1"), CredentialsUpdatedAt: types.StringValue(createdAt),
+		CreatedAt: types.StringValue(createdAt), UpdatedAt: types.StringValue(createdAt),
 	}
 	if diags := state.Set(context.Background(), &old); diags.HasError() {
 		t.Fatalf("state: %v", diags)
@@ -139,9 +114,12 @@ func testBucketFailedRotation(t *testing.T, patch bool) {
 	want := old
 	wantCalls := []string{"PUT /v1/projects/p/buckets/b/credentials"}
 	if patch {
-		want.Prefix, want.Readable, want.UpdatedAt = newModel.Prefix, newModel.Readable, types.StringValue("patched")
+		want.Prefix, want.Readable, want.UpdatedAt = newModel.Prefix, newModel.Readable, types.StringValue(patchedAt)
+		mock.checkBodies("PATCH /v1/projects/p/buckets/b", `{"prefix":"new/","readable":true}`)
 		wantCalls = append([]string{"PATCH /v1/projects/p/buckets/b"}, wantCalls...)
 	}
+	calls := mock.routes()
+	mock.checkBodies("PUT /v1/projects/p/buckets/b/credentials", `{"accessKeyId":"new-key","secretAccessKey":"new-secret"}`)
 	if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(calls, wantCalls) {
 		t.Fatalf("partial state = %#v, calls = %v", got, calls)
 	}
@@ -152,87 +130,7 @@ func testBucketFailedRotation(t *testing.T, patch bool) {
 func TestOfflineBucketAndRuleLifecycle(t *testing.T) {
 	const bucketAddr = "kixel_bucket.test"
 	const ruleAddr = "kixel_recording_rule.test"
-	const base = "/v1/projects/p/"
-	var mu sync.Mutex
-	bucket := map[string]any{"id": "b", "createdAt": "created", "updatedAt": "created", "credentialsUpdatedAt": "created"}
-	rule := map[string]any{"id": "r", "createdAt": "created", "updatedAt": "created"}
-	patches := []map[string]any{
-		{"bucketId": nil, "format": "archive", "retentionDays": 30.0},
-		{"retentionDays": 7.0},
-		{"bucketId": "b", "format": "hls", "retentionDays": 7.0},
-		{"retentionDays": nil},
-	}
-	var patched, rotated bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		var body map[string]any
-		if r.Method != http.MethodGet && r.Method != http.MethodDelete {
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Errorf("decode %s: %v", r.URL, err)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-		}
-		switch r.Method + " " + r.URL.Path {
-		case "POST " + base + "buckets":
-			if body["accessKeyId"] != "key" || body["secretAccessKey"] != "first" {
-				t.Errorf("missing initial credentials")
-			}
-			for _, key := range []string{"endpoint", "bucket", "region", "prefix", "readable"} {
-				bucket[key] = body[key]
-			}
-		case "GET " + base + "buckets/b":
-		case "PATCH " + base + "buckets/b":
-			if patched || !reflect.DeepEqual(body, map[string]any{"prefix": "live/"}) {
-				t.Errorf("unexpected bucket patch: %v", body)
-			}
-			patched = true
-			bucket["prefix"], bucket["updatedAt"] = "live/", "patched"
-		case "PUT " + base + "buckets/b/credentials":
-			if !patched || rotated || !reflect.DeepEqual(body, map[string]any{"accessKeyId": "key", "secretAccessKey": "second"}) {
-				t.Errorf("unexpected rotation")
-			}
-			rotated = true
-			bucket["credentialsUpdatedAt"], bucket["updatedAt"] = "rotated", "rotated"
-		case "POST " + base + "recording/rules":
-			if !reflect.DeepEqual(body, map[string]any{"bucketId": "b", "format": "hls", "enabled": true, "transcribe": false, "prefix": "live"}) {
-				t.Errorf("initial HLS rule: %v", body)
-			}
-			for k, v := range body {
-				rule[k] = v
-			}
-		case "GET " + base + "recording/rules/r":
-		case "PATCH " + base + "recording/rules/r":
-			if len(patches) == 0 || !reflect.DeepEqual(body, patches[0]) {
-				t.Errorf("unexpected rule patch: %v, remaining patches: %v", body, patches)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			patches = patches[1:]
-			for k, v := range body {
-				rule[k] = v
-			}
-			if len(patches) == 2 {
-				rule["refusal"] = map[string]any{"reason": "payment_required", "by": "source", "since": "refused"}
-			}
-			rule["updatedAt"] = fmt.Sprintf("revision-%d", len(patches))
-		case "DELETE " + base + "buckets/b", "DELETE " + base + "recording/rules/r":
-			w.WriteHeader(http.StatusNoContent)
-			return
-		default:
-			t.Errorf("unexpected %s %s", r.Method, r.URL)
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, base+"buckets") {
-			_ = json.NewEncoder(w).Encode(bucket)
-		} else {
-			_ = json.NewEncoder(w).Encode(rule)
-		}
-	}))
-	defer server.Close()
+	mock, server := newMockV1(t)
 	config := func(bucketConfig, ruleConfig string) string {
 		return fmt.Sprintf(`
 provider "kixel" {
@@ -272,7 +170,7 @@ resource "kixel_recording_rule" "test" {
 		resource.TestCheckNoResourceAttr(bucketAddr, "secret_access_key"),
 	)
 	keepTimestamp := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
-		plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("credentials_updated_at"), knownvalue.StringExact("created")),
+		plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("credentials_updated_at"), knownvalue.StringExact(createdAt)),
 	}}
 	hls := resource.ComposeAggregateTestCheckFunc(
 		resource.TestCheckResourceAttrPair(ruleAddr, "hls.bucket_id", bucketAddr, "id"),
@@ -287,19 +185,19 @@ resource "kixel_recording_rule" "test" {
 			plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("secret_access_key"), knownvalue.Null()),
 		}}, Check: resource.ComposeAggregateTestCheckFunc(hls, noKeys, resource.TestCheckResourceAttr(bucketAddr, "credentials_version", "v1"))},
 		{Config: config(unversioned, byob), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
-			plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("credentials_updated_at"), knownvalue.StringExact("created")),
-			plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("updated_at"), knownvalue.StringExact("created")),
+			plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("credentials_updated_at"), knownvalue.StringExact(createdAt)),
+			plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("updated_at"), knownvalue.StringExact(createdAt)),
 		}}, Check: resource.TestCheckNoResourceAttr(bucketAddr, "credentials_version")},
 		importRule,
 		{ResourceName: bucketAddr, ImportState: true, ImportStateId: "p/b", ImportStateVerify: true},
 		{Config: config(unversioned, byob), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
-		{Config: config(patchedConfig, byob), ConfigPlanChecks: keepTimestamp, Check: resource.TestCheckResourceAttr(bucketAddr, "updated_at", "patched")},
+		{Config: config(patchedConfig, byob), ConfigPlanChecks: keepTimestamp, Check: resource.TestCheckResourceAttr(bucketAddr, "updated_at", patchedAt)},
 		// An equivalent endpoint spelling must not hide a rotation or force replacement.
 		{Config: strings.Replace(config(second, byob), "s3.example.com", "S3.EXAMPLE.COM:443/", 1), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 			plancheck.ExpectUnknownValue(bucketAddr, tfjsonpath.New("updated_at")),
 			plancheck.ExpectUnknownValue(bucketAddr, tfjsonpath.New("credentials_updated_at")),
 			plancheck.ExpectResourceAction(bucketAddr, plancheck.ResourceActionUpdate), plancheck.ExpectResourceAction(ruleAddr, plancheck.ResourceActionNoop),
-		}}, Check: resource.ComposeAggregateTestCheckFunc(noKeys, resource.TestCheckResourceAttr(bucketAddr, "credentials_updated_at", "rotated"), resource.TestCheckResourceAttr(bucketAddr, "credentials_version", "v2"))},
+		}}, Check: resource.ComposeAggregateTestCheckFunc(noKeys, resource.TestCheckResourceAttr(bucketAddr, "credentials_updated_at", rotatedAt), resource.TestCheckResourceAttr(bucketAddr, "credentials_version", "v2"))},
 		{Config: config(second, "archive = { retention_days = 30 }"), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
 			resource.TestCheckResourceAttr(ruleAddr, "archive.retention_days", "30"),
 			resource.TestCheckNoResourceAttr(ruleAddr, "hls.bucket_id"),
@@ -327,22 +225,19 @@ resource "kixel_recording_rule" "test" {
 		})
 	}
 	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, PreventPostDestroyRefresh: true, Steps: steps})
+	mock.checkBodies("POST /v1/projects/p/buckets", `{"endpoint":"https://s3.example.com","bucket":"recordings","region":"us","prefix":"","readable":false,"accessKeyId":"key","secretAccessKey":"first"}`)
+	mock.checkBodies("PATCH /v1/projects/p/buckets/b", `{"prefix":"live/"}`)
+	mock.checkBodies("PUT /v1/projects/p/buckets/b/credentials", `{"accessKeyId":"key","secretAccessKey":"second"}`)
+	mock.checkBodies("POST /v1/projects/p/recording/rules", `{"bucketId":"b","format":"hls","enabled":true,"transcribe":false,"prefix":"live"}`)
+	mock.checkBodies("PATCH /v1/projects/p/recording/rules/r",
+		`{"bucketId":null,"format":"archive","retentionDays":30}`,
+		`{"retentionDays":7}`,
+		`{"bucketId":"b","format":"hls","retentionDays":7}`,
+		`{"retentionDays":null}`)
 }
 
 func TestBucketOriginPlans(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodDelete:
-			w.WriteHeader(http.StatusNoContent)
-		case http.MethodPost, http.MethodGet:
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"id":"b","endpoint":"https://s3.example.com","bucket":"recordings","region":"","prefix":"","readable":false,"createdAt":"created","updatedAt":"updated","credentialsUpdatedAt":"rotated"}`))
-		default:
-			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
-			w.WriteHeader(http.StatusMethodNotAllowed)
-		}
-	}))
-	defer server.Close()
+	_, server := newMockV1(t)
 	config := func(endpoint string) string {
 		return fmt.Sprintf(`provider "kixel" {
   token = "kixel_test"
@@ -362,8 +257,8 @@ resource "kixel_bucket" "test" {
 		{Config: config(original), Check: resource.TestCheckResourceAttr(addr, "endpoint", original)},
 		{Config: config("https://s3.example.com"), PlanOnly: true, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPostRefresh: []plancheck.PlanCheck{
 			plancheck.ExpectEmptyPlan(),
-			plancheck.ExpectKnownValue(addr, tfjsonpath.New("updated_at"), knownvalue.StringExact("updated")),
-			plancheck.ExpectKnownValue(addr, tfjsonpath.New("credentials_updated_at"), knownvalue.StringExact("rotated")),
+			plancheck.ExpectKnownValue(addr, tfjsonpath.New("updated_at"), knownvalue.StringExact(createdAt)),
+			plancheck.ExpectKnownValue(addr, tfjsonpath.New("credentials_updated_at"), knownvalue.StringExact(createdAt)),
 		}}},
 		{Config: config("https://s3.example.com:9443"), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPostRefresh: []plancheck.PlanCheck{
 			plancheck.ExpectResourceAction(addr, plancheck.ResourceActionReplace),

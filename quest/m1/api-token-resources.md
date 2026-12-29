@@ -41,10 +41,9 @@ Decided 2026-12-29 (`quest-plan`, delegated maintainer follow-up):
 Implementation:
 
 - **Wire types (`api/openapi.json`, `internal/client/types_gen.go`):**
-  - Reuse the OpenAPI-generated `ApiToken`, `CreatedApiToken`,
-    `ProjectTokenInput`, `OrgTokenInput`, and `Org` types from
-    [openapi-contract-alignment.md](/quest/m0/openapi-contract-alignment.md)
-    (running `just sync-spec` first if needed).
+  - Generate the OpenAPI `ApiToken`, `CreatedApiToken`,
+    `ProjectTokenInput`, `OrgTokenInput`, and `Org` types with
+    `tools/wire` and `just sync-spec`.
 - **Shared token resource core (`internal/provider/token_resources.go`):**
   - `/v1` tokens expose `GET`, `POST` (with `Idempotency-Key`), and `DELETE`
     (no `PATCH`), so every configurable attribute carries `RequiresReplace()`.
@@ -124,7 +123,7 @@ against `https://api.kixel.wtf/v1` with a staging Owner-role token holding
 
 ## Required
 
-- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - ships the lean `v0.1.0` release and ensures `/v1`'s pre-publish freeze and `m0/openapi-contract-alignment.md` have landed first
+- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - ships the lean `v0.1.0` release after the `/v1` contract freeze
 
 ## Waiting
 
@@ -132,5 +131,4 @@ against `https://api.kixel.wtf/v1` with a staging Owner-role token holding
 
 ## Related
 
-- [Anchor internal/client and mock tests to the /v1 OpenAPI 3.1 spec](/quest/m0/openapi-contract-alignment.md) - provides generated `ApiToken`/`Org` wire types and the OpenAPI-validated fake `/v1` server
 - [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - sibling post-`v0.1.0` improvement

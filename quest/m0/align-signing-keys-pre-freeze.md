@@ -162,17 +162,13 @@ Implementation:
     `custody = "client"` with `scope`, and `public_key`.
 
 Verification: `just ci` passes offline (both Terraform and OpenTofu offline
-tests via `m0/openapi-contract-alignment.md`), generated `docs/` and validated
+tests), generated `docs/` and validated
 `examples/` have zero drift, all outbound requests/responses conform to the
 post-cut Stage 2 contract (sending `custody` and `jwk`, reading `enabled`, and
 never sending `publicKey` or reading `revokedAt`), and live staging acceptance
 (`Tests` on `main` across Terraform and OpenTofu) passes `TestAccSigningKey`
 against Stage 1 `/v1` (live Stage 2 `pre-publish-contract-cut.md` verification
 is gated in [publish-v0-1-0.md](/quest/m0/publish-v0-1-0.md)).
-
-## Required
-
-- [Anchor internal/client and mock tests to the /v1 OpenAPI 3.1 spec](/quest/m0/openapi-contract-alignment.md) - generates `KeyInput`, `ImportInput`, and `SigningKey` wire types via `just sync-spec` and validates requests/responses against `api/openapi.json`
 
 ## Waiting
 

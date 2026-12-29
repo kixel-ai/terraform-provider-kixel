@@ -25,6 +25,8 @@
             packages = [
               pkgs.go_1_26
               pkgs.terraform
+              pkgs.opentofu
+              pkgs.jq
               pkgs.just
             ];
           };
