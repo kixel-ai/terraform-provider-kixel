@@ -68,6 +68,9 @@ and `docs/` regenerate via `just docs` with zero diff.
 
 - [Switch provider defaults and acceptance CI to kixel.ai / kixel.wtf](/quest/m0/v2-contract-sync/kixel-cutover.md) - finalize settled `v0.1.0` `/v1` schemas, env vars, and `kixel.ai` URLs before generating final Registry docs
 - [Move bucket credentials to WriteOnly and fix auth endpoint Update retry](/quest/m0/write-only-bucket-secrets.md) - settle write-only `kixel_bucket` credentials and `credentials_version` before validating final examples and docs
+- [Fail closed on recording-rule replacement, signing-key mode switches, and prefix/name drift](/quest/m0/fail-closed-plan-and-drift-guards.md) - finalize `kixel_project.name` default and fail-closed plan/drift descriptions before generating final `v0.1.0` docs
+- [Harden rotation version/overlap guards, origin stability, and auth-endpoint create safety](/quest/m0/harden-rotation-and-auth-create-guards.md) - finalize rotation version/overlap descriptions before validating final `v0.1.0` docs and examples
+- [Require HTTPS for non-loopback endpoints and surface billingUrl and grant errors](/quest/m0/harden-client-tls-and-error-contracts.md) - settle HTTPS endpoint validation and `402`/`403` diagnostics before `v0.1.0`
 
 ## Related
 
