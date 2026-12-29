@@ -64,7 +64,7 @@ func (r *webhookResource) Create(ctx context.Context, req resource.CreateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	body := map[string]any{"url": plan.URL.ValueString(), "events": setStrings(ctx, plan.Events, &resp.Diagnostics), "enabled": plan.Enabled.ValueBool()}
+	body := client.WebhookInput{URL: plan.URL.ValueString(), Events: setStrings(ctx, plan.Events, &resp.Diagnostics), Enabled: plan.Enabled.ValueBool()}
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -117,22 +117,22 @@ func (r *webhookResource) Update(ctx context.Context, req resource.UpdateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	patch := map[string]any{}
+	patch := client.WebhookPatch{}
 	if !plan.URL.Equal(state.URL) {
-		patch["url"] = plan.URL.ValueString()
+		patch.URL = client.Set(plan.URL.ValueString())
 	}
 	if !plan.Events.Equal(state.Events) {
-		patch["events"] = setStrings(ctx, plan.Events, &resp.Diagnostics)
+		patch.Events = client.Set(setStrings(ctx, plan.Events, &resp.Diagnostics))
 	}
 	if !plan.Enabled.Equal(state.Enabled) {
-		patch["enabled"] = plan.Enabled.ValueBool()
+		patch.Enabled = client.Set(plan.Enabled.ValueBool())
 	}
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	endpoint := projectPath(plan.ProjectID.ValueString(), "webhooks", plan.ID.ValueString())
 	plan.Origin = state.Origin
-	if len(patch) > 0 {
+	if patch != (client.WebhookPatch{}) {
 		var hook client.Webhook
 		if err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: endpoint, Body: patch, Safe: true, Out: &hook}); err != nil {
 			resp.Diagnostics.AddError("Updating webhook", err.Error())

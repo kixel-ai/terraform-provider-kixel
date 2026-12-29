@@ -26,13 +26,26 @@ jobs:
         with:
           terraform_version: "1.17.*"
           terraform_wrapper: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: "1.13.*"
+          tofu_wrapper: false
       - run: go build -v .
+      - run: go vet ./...
       - run: go test -race -v ./...
+      - run: TF_ACC_PROVIDER_HOST=registry.opentofu.org TF_ACC_PROVIDER_NAMESPACE=hashicorp TF_ACC_TERRAFORM_PATH=$(command -v tofu) go test -race -v ./internal/provider
       - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.16.0
       - run: cd tools && go generate ./...
       - run: bash tools/validate-examples.sh
+      - run: TERRAFORM_BIN=tofu bash tools/validate-examples.sh
+      - run: go generate ./internal/client
+      - run: test -z "$(git status --porcelain -- internal/client/types_gen.go)"
+      - name: Keep OpenAPI tooling out of the provider
+        run: |
+          deps=$(go list -deps .)
+          ! echo "$deps" | grep -E 'github.com/(getkin/kin-openapi|ogen-go/ogen|santhosh-tekuri/jsonschema)/'
       # Status, not diff, so a page generated for a new resource counts too.
       - run: test -z "$(git status --porcelain)" || (git status --short; echo "Run 'just docs' and commit the result."; exit 1)
 

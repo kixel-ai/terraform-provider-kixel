@@ -4,12 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"regexp"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -129,24 +126,26 @@ func TestOfflineRecordingRuleUnsupportedFormatDiagnostics(t *testing.T) {
 		{"missing format and ID", `{"bucketId":null}`, `format "" with bucketId null`, 0, "omitted the rule ID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var calls []string
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls = append(calls, r.Method+" "+r.URL.Path)
-				w.Header().Set("Content-Type", "application/json")
-				if r.Method == http.MethodDelete {
-					if tc.cleanup == 0 {
-						t.Error("attempted cleanup without a rule ID")
-						return
-					}
-					w.WriteHeader(tc.cleanup)
-					if tc.cleanup == http.StatusForbidden {
-						_, _ = w.Write([]byte(`{"code":"forbidden","message":"deletion refused"}`))
-					}
-					return
+			mock, server := newMockV1(t)
+			reply := mockReply{body: tc.response, skipBodyValidation: tc.cleanup == 0}
+			if tc.cleanup != 0 {
+				rule := existingRule()
+				if err := json.Unmarshal([]byte(tc.response), &rule); err != nil {
+					t.Fatal(err)
 				}
-				_, _ = w.Write([]byte(tc.response))
-			}))
-			defer server.Close()
+				reply = jsonReply(200, rule)
+			}
+			reply.status = 201
+			mock.inject("POST "+rules, reply)
+			reply.status = 200
+			mock.inject("GET "+rules+"/r", reply)
+			mock.inject("PATCH "+rules+"/r", reply)
+			switch tc.cleanup {
+			case 403:
+				mock.inject("DELETE "+rules+"/r", failure(403, "forbidden", "deletion refused"))
+			case 404:
+				mock.inject("DELETE "+rules+"/r", mockReply{status: 404, skipBodyValidation: true})
+			}
 			c, err := client.New(server.URL+"/v1", "token", "test")
 			if err != nil {
 				t.Fatal(err)
@@ -203,42 +202,22 @@ func TestOfflineRecordingRuleUnsupportedFormatDiagnostics(t *testing.T) {
 				want = append(want, "DELETE "+rules+"/r")
 			}
 			want = append(want, "GET "+rules+"/r", "PATCH "+rules+"/r")
-			if !reflect.DeepEqual(calls, want) {
+			if calls := mock.routes(); !reflect.DeepEqual(calls, want) {
 				t.Fatalf("calls = %v, want %v", calls, want)
 			}
 		})
 	}
 }
 
+func existingRule() client.RecordingRule {
+	return client.RecordingRule{ID: "r", Prefix: "live", Format: "archive", RetentionDays: new(int64(7)), Enabled: true, CreatedAt: createdAt, UpdatedAt: createdAt}
+}
+
 func TestOfflineRecordingRuleForceDestroyBatchesAndDisablesFirst(t *testing.T) {
-	var calls []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls = append(calls, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodPatch && r.URL.Path == "/v1/projects/p/recording/rules/r":
-			var body map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body["enabled"] != false {
-				t.Errorf("disable body = %#v", body)
-			}
-			w.WriteHeader(http.StatusNoContent)
-		case r.Method == http.MethodDelete && r.URL.Path == "/v1/projects/p/recordings":
-			if r.URL.Query().Get("rule") != "r" {
-				t.Errorf("rule query = %q", r.URL.Query().Get("rule"))
-			}
-			if len(calls) == 2 {
-				_, _ = w.Write([]byte(`{"status":"deleting","pending":2,"more":true}`))
-			} else {
-				_, _ = w.Write([]byte(`{"status":"deleting","pending":1,"more":false}`))
-			}
-		case r.Method == http.MethodDelete && r.URL.Path == "/v1/projects/p/recording/rules/r":
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer server.Close()
+	mock, server := newMockV1(t)
+	mock.rule = existingRule()
+	const drain = "DELETE /v1/projects/p/recordings?rule=r"
+	mock.inject(drain, jsonReply(202, client.DeletingRecordings{Status: "deleting", Pending: 2, More: true}))
 	c, err := client.New(server.URL+"/v1", "token", "test")
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +226,7 @@ func TestOfflineRecordingRuleForceDestroyBatchesAndDisablesFirst(t *testing.T) {
 	r.client = c
 	s := resourceSchema(t, r)
 	state := nullResourceState(t, s)
-	model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), Prefix: types.StringValue("live"), Archive: &recordingArchiveModel{RetentionDays: types.Int64Value(7)}, Transcribe: types.BoolValue(false), Enabled: types.BoolValue(true), ForceDestroy: types.BoolValue(true), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("updated")}
+	model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), Prefix: types.StringValue("live"), Archive: &recordingArchiveModel{RetentionDays: types.Int64Value(7)}, Transcribe: types.BoolValue(false), Enabled: types.BoolValue(true), ForceDestroy: types.BoolValue(true), CreatedAt: types.StringValue(createdAt), UpdatedAt: types.StringValue(createdAt)}
 	if diags := state.Set(context.Background(), &model); diags.HasError() {
 		t.Fatalf("state: %v", diags)
 	}
@@ -256,7 +235,8 @@ func TestOfflineRecordingRuleForceDestroyBatchesAndDisablesFirst(t *testing.T) {
 	if response.Diagnostics.HasError() {
 		t.Fatalf("delete diagnostics: %v", response.Diagnostics)
 	}
-	if len(calls) != 4 || calls[0] != "PATCH /v1/projects/p/recording/rules/r?" {
+	mock.checkBodies("PATCH /v1/projects/p/recording/rules/r", `{"enabled":false}`)
+	if calls := mock.routes(); !reflect.DeepEqual(calls, []string{"PATCH /v1/projects/p/recording/rules/r", drain, drain, "DELETE /v1/projects/p/recording/rules/r"}) {
 		t.Fatalf("calls = %v", calls)
 	}
 }
@@ -282,26 +262,13 @@ func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
 		{"final delete forbidden", true, rule, 403, denied, grants},
 		{"drain billing failure", true, drain, 402, billing, []string{"API error: 402 payment_required"}},
 		{"drain invalid state", true, drain, 409, invalid, []string{"concurrent", "API error: 409 invalid_state"}},
-		{"no progress", true, drain, 200, `{"pending":0,"more":true}`, []string{"no progress"}},
+		{"no progress", true, drain, 202, `{"status":"deleting","pending":0,"more":true}`, []string{"no progress"}},
 		{"final delete billing failure", true, rule, 402, billing, []string{"API error: 402 payment_required"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				switch {
-				case r.Method == http.MethodPatch && r.URL.Path == rule && tc.force:
-					w.WriteHeader(http.StatusNoContent)
-				case r.Method == http.MethodDelete && r.URL.RequestURI() == tc.failAt:
-					w.WriteHeader(tc.status)
-					_, _ = w.Write([]byte(tc.body))
-				case r.Method == http.MethodDelete && r.URL.RequestURI() == drain && tc.force:
-					_, _ = w.Write([]byte(`{"pending":1,"more":false}`))
-				default:
-					t.Errorf("unexpected %s %s", r.Method, r.URL)
-					w.WriteHeader(http.StatusBadRequest)
-				}
-			}))
-			defer server.Close()
+			mock, server := newMockV1(t)
+			mock.rule = existingRule()
+			mock.inject("DELETE "+tc.failAt, mockReply{status: tc.status, body: tc.body})
 			c, err := client.New(server.URL+"/v1", "token", "test")
 			if err != nil {
 				t.Fatal(err)
@@ -310,7 +277,7 @@ func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
 			r.client = c
 			s := resourceSchema(t, r)
 			state := nullResourceState(t, s)
-			model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), Prefix: types.StringValue("live"), Archive: &recordingArchiveModel{RetentionDays: types.Int64Value(7)}, Enabled: types.BoolValue(true), ForceDestroy: types.BoolValue(tc.force), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("updated")}
+			model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), Prefix: types.StringValue("live"), Archive: &recordingArchiveModel{RetentionDays: types.Int64Value(7)}, Enabled: types.BoolValue(true), ForceDestroy: types.BoolValue(tc.force), CreatedAt: types.StringValue(createdAt), UpdatedAt: types.StringValue(createdAt)}
 			if diags := state.Set(context.Background(), &model); diags.HasError() {
 				t.Fatalf("state: %v", diags)
 			}
@@ -340,75 +307,7 @@ func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
 func TestOfflineRecordingRuleManagedToNewBucket(t *testing.T) {
 	const ruleAddr = "kixel_recording_rule.test"
 	const bucketAddr = "kixel_bucket.second"
-	const base = "/v1/projects/p/"
-	var mu sync.Mutex
-	bucket := map[string]any{
-		"id": "second", "endpoint": "https://s3.example.com", "bucket": "recordings-second", "region": "us",
-		"prefix": "", "readable": false, "credentialsUpdatedAt": "created", "createdAt": "created", "updatedAt": "created",
-	}
-	rule := map[string]any{
-		"id": "r", "prefix": "", "format": "archive", "retentionDays": 7.0,
-		"transcribe": false, "enabled": true, "createdAt": "created", "updatedAt": "created",
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		var body map[string]any
-		if r.Method != http.MethodGet && r.Method != http.MethodDelete {
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Errorf("decode %s: %v", r.URL, err)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-		}
-		switch r.Method + " " + r.URL.Path {
-		case "POST " + base + "buckets":
-			want := map[string]any{
-				"endpoint": "https://s3.example.com", "bucket": "recordings-second", "region": "us", "prefix": "", "readable": false,
-				"accessKeyId": "key", "secretAccessKey": "secret",
-			}
-			if !reflect.DeepEqual(body, want) {
-				t.Errorf("unexpected bucket create: %v", body)
-			}
-		case "GET " + base + "buckets/second":
-		case "POST " + base + "recording/rules":
-			want := map[string]any{"enabled": true, "format": "archive", "prefix": "", "retentionDays": 7.0, "transcribe": false}
-			if !reflect.DeepEqual(body, want) {
-				t.Errorf("unexpected rule create: %v", body)
-			}
-		case "GET " + base + "recording/rules/r":
-		case "PATCH " + base + "recording/rules/r":
-			want := map[string]any{"bucketId": "second", "format": "hls", "retentionDays": nil}
-			if !reflect.DeepEqual(body, want) {
-				t.Errorf("unexpected migration patch: %v", body)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-		case "DELETE " + base + "buckets/second", "DELETE " + base + "recording/rules/r":
-			w.WriteHeader(http.StatusNoContent)
-			return
-		default:
-			t.Errorf("unexpected %s %s", r.Method, r.URL)
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		for k, v := range body {
-			switch r.Method + " " + r.URL.Path {
-			case "PATCH " + base + "recording/rules/r":
-				rule[k] = v
-			}
-		}
-		if r.Method == http.MethodPatch && r.URL.Path == base+"recording/rules/r" {
-			rule["updatedAt"] = "updated"
-		}
-		if strings.HasPrefix(r.URL.Path, base+"buckets") {
-			_ = json.NewEncoder(w).Encode(bucket)
-		} else {
-			_ = json.NewEncoder(w).Encode(rule)
-		}
-	}))
-	defer server.Close()
+	mock, server := newMockV1(t)
 	config := func(withBucket bool) string {
 		bucketConfig := ""
 		if withBucket {
@@ -456,21 +355,14 @@ resource "kixel_recording_rule" "test" {
 			{Config: config(true), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
 		},
 	})
+	mock.checkBodies("POST /v1/projects/p/buckets", `{"endpoint":"https://s3.example.com","bucket":"recordings-second","region":"us","prefix":"","readable":false,"accessKeyId":"key","secretAccessKey":"secret"}`)
+	mock.checkBodies("POST /v1/projects/p/recording/rules", `{"enabled":true,"format":"archive","prefix":"","retentionDays":7,"transcribe":false}`)
+	mock.checkBodies("PATCH /v1/projects/p/recording/rules/r", `{"bucketId":"b","format":"hls","retentionDays":null}`)
 }
 
 func TestOfflineRecordingRuleReplacement(t *testing.T) {
 	const addr = "kixel_recording_rule.test"
-	mux := http.NewServeMux()
-	rule := func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"id":"r","prefix":"live","format":"archive","retentionDays":7,"transcribe":false,"enabled":true,"createdAt":"created","updatedAt":"original"}`))
-	}
-	mux.HandleFunc("POST /v1/projects/p/recording/rules", rule)
-	mux.HandleFunc("GET /v1/projects/p/recording/rules/r", rule)
-	mux.HandleFunc("DELETE /v1/projects/p/recording/rules/r", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
-	server := httptest.NewServer(mux)
-	defer server.Close()
+	_, server := newMockV1(t)
 	config := func(project, prefix, force string) string {
 		return fmt.Sprintf(`provider "kixel" {
   endpoint = %q
@@ -485,7 +377,7 @@ resource "kixel_recording_rule" "test" {
 	}
 	toggle := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 		plancheck.ExpectResourceAction(addr, plancheck.ResourceActionUpdate),
-		plancheck.ExpectKnownValue(addr, tfjsonpath.New("updated_at"), knownvalue.StringExact("original")),
+		plancheck.ExpectKnownValue(addr, tfjsonpath.New("updated_at"), knownvalue.StringExact(createdAt)),
 	}}
 	refused := regexp.MustCompile(`Cannot change force_destroy during replacement`)
 	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, PreventPostDestroyRefresh: true, Steps: []resource.TestStep{

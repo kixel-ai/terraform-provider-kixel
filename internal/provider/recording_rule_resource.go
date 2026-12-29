@@ -168,12 +168,10 @@ func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	body := map[string]any{"prefix": plan.Prefix.ValueString(), "format": format, "transcribe": plan.Transcribe.ValueBool(), "enabled": plan.Enabled.ValueBool()}
-	if !bucketID.IsNull() {
-		body["bucketId"] = bucketID.ValueString()
-	}
-	if !retention.IsNull() {
-		body["retentionDays"] = retention.ValueInt64()
+	body := client.RecordingRuleInput{
+		Prefix: plan.Prefix.ValueString(), Format: format,
+		Transcribe: plan.Transcribe.ValueBool(), Enabled: plan.Enabled.ValueBool(),
+		BucketID: bucketID.ValueStringPointer(), RetentionDays: retention.ValueInt64Pointer(),
 	}
 	var out client.RecordingRule
 	err := r.client.Do(ctx, client.Request{Method: http.MethodPost, Path: projectPath(plan.ProjectID.ValueString(), "recording", "rules"), Body: body, IdempotencyKey: client.NewIdempotencyKey(), Out: &out})
@@ -236,23 +234,23 @@ func (r *recordingRuleResource) Update(ctx context.Context, req resource.UpdateR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	patch := map[string]any{}
+	patch := client.RecordingRulePatch{}
 	if format != oldFormat {
-		patch["format"] = format
+		patch.Format = client.Set(format)
 	}
 	if !bucketID.Equal(oldBucketID) {
-		patch["bucketId"] = bucketID.ValueStringPointer()
+		patch.BucketID = client.SetPtr(bucketID.ValueStringPointer())
 	}
 	if format != oldFormat || !retention.Equal(oldRetention) {
-		patch["retentionDays"] = retention.ValueInt64Pointer()
+		patch.RetentionDays = client.SetPtr(retention.ValueInt64Pointer())
 	}
 	if !plan.Transcribe.Equal(state.Transcribe) {
-		patch["transcribe"] = plan.Transcribe.ValueBool()
+		patch.Transcribe = client.Set(plan.Transcribe.ValueBool())
 	}
 	if !plan.Enabled.Equal(state.Enabled) {
-		patch["enabled"] = plan.Enabled.ValueBool()
+		patch.Enabled = client.Set(plan.Enabled.ValueBool())
 	}
-	if len(patch) == 0 {
+	if patch == (client.RecordingRulePatch{}) {
 		state.ForceDestroy = plan.ForceDestroy
 		if state.ForceDestroy.IsNull() {
 			state.ForceDestroy = types.BoolValue(false)
@@ -281,7 +279,7 @@ func (r *recordingRuleResource) Delete(ctx context.Context, req resource.DeleteR
 	}
 	rulePath := projectPath(state.ProjectID.ValueString(), "recording", "rules", state.ID.ValueString())
 	if state.ForceDestroy.ValueBool() {
-		err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: rulePath, Body: map[string]any{"enabled": false}, Safe: true})
+		err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: rulePath, Body: client.RecordingRulePatch{Enabled: client.Set(false)}, Safe: true})
 		if client.IsNotFound(err) {
 			return
 		}

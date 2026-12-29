@@ -70,7 +70,7 @@ func (r *publicAccessResource) Create(ctx context.Context, req resource.CreateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	var access client.PublicAccess
+	var access client.PublicAccessResponse
 	body := publicAccessBody(ctx, &plan, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
@@ -93,7 +93,7 @@ func (r *publicAccessResource) Read(ctx context.Context, req resource.ReadReques
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	var access client.PublicAccess
+	var access client.PublicAccessResponse
 	err := r.client.Do(ctx, client.Request{
 		Method: http.MethodGet, Path: projectPath(state.ProjectID.ValueString(), "public-access"), Safe: true, Out: &access,
 	})
@@ -115,7 +115,7 @@ func (r *publicAccessResource) Update(ctx context.Context, req resource.UpdateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	var access client.PublicAccess
+	var access client.PublicAccessResponse
 	body := publicAccessBody(ctx, &plan, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
@@ -162,7 +162,7 @@ func publicAccessBody(ctx context.Context, m *publicAccessModel, diags *diag.Dia
 	}
 }
 
-func publicAccessState(m *publicAccessModel, access *client.PublicAccess) {
+func publicAccessState(m *publicAccessModel, access *client.PublicAccessResponse) {
 	m.Publish = stringSet(access.Publish)
 	m.Subscribe = stringSet(access.Subscribe)
 }
@@ -265,7 +265,7 @@ func (r *sessionLimitsResource) Delete(ctx context.Context, req resource.DeleteR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: projectPath(state.ProjectID.ValueString(), "limits"), Body: map[string]any{"token": nil, "remote": nil}, Safe: true})
+	err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: projectPath(state.ProjectID.ValueString(), "limits"), Body: client.SessionLimitsPatch{Token: client.SetPtr[int64](nil), Remote: client.SetPtr[int64](nil)}, Safe: true})
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Resetting session limits", err.Error())
 	}
@@ -280,44 +280,19 @@ func (r *sessionLimitsResource) ImportState(ctx context.Context, req resource.Im
 }
 
 func (r *sessionLimitsResource) write(ctx context.Context, plan, prior *sessionLimitsModel) (*client.SessionLimits, error) {
-	body := map[string]any{}
-	add := func(name string, value types.Int64, old types.Int64) {
-		if prior == nil {
-			if value.IsUnknown() {
-				return
-			}
-			if value.IsNull() {
-				body[name] = nil
-			} else {
-				body[name] = value.ValueInt64()
-			}
-			return
-		}
-		if value.Equal(old) || value.IsUnknown() {
-			return
-		}
-		if value.IsNull() {
-			body[name] = nil
-		} else {
-			body[name] = value.ValueInt64()
-		}
+	var body client.SessionLimitsPatch
+	if !plan.Token.IsUnknown() && (prior == nil || !plan.Token.Equal(prior.Token)) {
+		body.Token = client.SetPtr(plan.Token.ValueInt64Pointer())
 	}
-	if prior == nil {
-		add("token", plan.Token, types.Int64Null())
-		add("remote", plan.Remote, types.Int64Null())
-	} else {
-		add("token", plan.Token, prior.Token)
-		add("remote", plan.Remote, prior.Remote)
-	}
-	if len(body) == 0 {
-		var limits client.SessionLimits
-		if err := r.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(plan.ProjectID.ValueString(), "limits"), Out: &limits}); err != nil {
-			return nil, err
-		}
-		return &limits, nil
+	if !plan.Remote.IsUnknown() && (prior == nil || !plan.Remote.Equal(prior.Remote)) {
+		body.Remote = client.SetPtr(plan.Remote.ValueInt64Pointer())
 	}
 	var limits client.SessionLimits
-	if err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: projectPath(plan.ProjectID.ValueString(), "limits"), Body: body, Out: &limits}); err != nil {
+	req := client.Request{Method: http.MethodGet, Path: projectPath(plan.ProjectID.ValueString(), "limits"), Out: &limits}
+	if body != (client.SessionLimitsPatch{}) {
+		req.Method, req.Body, req.Safe = http.MethodPatch, body, true
+	}
+	if err := r.client.Do(ctx, req); err != nil {
 		return nil, err
 	}
 	return &limits, nil
@@ -424,7 +399,7 @@ func (r *authEndpointResource) Create(ctx context.Context, req resource.CreateRe
 		resp.Diagnostics.AddError("Creating auth endpoint", err.Error())
 		return
 	}
-	if endpoint.Secret == "" {
+	if endpoint.Secret == nil || *endpoint.Secret == "" {
 		resp.Diagnostics.AddError("Creating auth endpoint", "The API response omitted the one-time auth endpoint secret. Refusing to record an unusable endpoint in state.")
 		return
 	}
@@ -478,7 +453,7 @@ func (r *authEndpointResource) Update(ctx context.Context, req resource.UpdateRe
 		authEndpointState(&plan, &endpoint)
 		// A PUT after an out-of-band deletion recreates the singleton.
 		// Keep its one-time secret even if the following rotation fails.
-		if endpoint.Secret != "" {
+		if endpoint.Secret != nil && *endpoint.Secret != "" {
 			prior.Secret = plan.Secret
 			prior.PreviousSecretExpiresAt = plan.PreviousSecretExpiresAt
 		}
@@ -488,7 +463,7 @@ func (r *authEndpointResource) Update(ctx context.Context, req resource.UpdateRe
 		if resp.Diagnostics.HasError() {
 			return
 		}
-		if endpoint.Secret != "" && !rotationRequested(plan.SecretRotationVersion, prior.SecretRotationVersion) {
+		if endpoint.Secret != nil && *endpoint.Secret != "" && !rotationRequested(plan.SecretRotationVersion, prior.SecretRotationVersion) {
 			resp.Diagnostics.AddError("Auth endpoint was recreated", "The endpoint disappeared after planning. Terraform saved its new signing secret. Run apply again to update dependent resources and deploy the new secret to your receiver.")
 			return
 		}
@@ -520,12 +495,10 @@ func (r *authEndpointResource) ImportState(ctx context.Context, req resource.Imp
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), req.ID)...)
 }
 
-func authEndpointBody(m *authEndpointModel) map[string]any {
-	body := map[string]any{"url": m.URL.ValueString()}
-	if m.TimeoutMs.IsNull() {
-		body["timeoutMs"] = nil
-	} else if !m.TimeoutMs.IsUnknown() {
-		body["timeoutMs"] = m.TimeoutMs.ValueInt64()
+func authEndpointBody(m *authEndpointModel) client.AuthEndpointInput {
+	body := client.AuthEndpointInput{URL: m.URL.ValueString()}
+	if !m.TimeoutMs.IsUnknown() {
+		body.TimeoutMs = client.SetPtr(m.TimeoutMs.ValueInt64Pointer())
 	}
 	return body
 }
@@ -543,7 +516,7 @@ func authEndpointState(m *authEndpointModel, endpoint *client.AuthEndpoint) {
 		m.TimeoutMs = types.Int64Value(*endpoint.TimeoutMs)
 	}
 	m.PreviousSecretExpiresAt = optionalString(endpoint.PreviousSecretExpiresAt)
-	if endpoint.Secret != "" {
-		m.Secret = types.StringValue(endpoint.Secret)
+	if endpoint.Secret != nil && *endpoint.Secret != "" {
+		m.Secret = types.StringValue(*endpoint.Secret)
 	}
 }

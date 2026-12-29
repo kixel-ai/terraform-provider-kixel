@@ -67,17 +67,20 @@ provider_installation {
 
 ## Development
 
-Requires Go and [just](https://just.systems) (`just check`, `just ci`, `just docs`, `just validate-examples`, and `just acc` require Terraform). When Go or Terraform is missing from `PATH`, `just check` and `just ci` enter the pinned [Nix](https://nixos.org) development shell defined in `flake.nix`.
+Install Go and [just](https://just.systems). Offline checks and example validation require both Terraform and OpenTofu. When any of Go, Terraform or OpenTofu is missing from `PATH`, `just check` and `just ci` enter the pinned [Nix](https://nixos.org) development shell defined in `flake.nix`. Documentation generation uses Terraform.
 
 ```sh
-just check              # build, vet, race tests, lint
-just ci                 # run check, regenerate docs/ and examples/, validate examples, and fail on drift (used by .githooks/pre-push)
+just check              # build, vet, race tests, lint and validate examples on both CLIs
+just ci                 # run check and fail on client, docs or example drift (used by .githooks/pre-push)
+just sync-spec          # fetch the OpenAPI snapshot with curl and jq, then regenerate client types
 just docs               # format examples/ and regenerate docs/ from schemas, templates/, and examples/
 just validate-examples  # validate the quickstart and resource/data-source snippets against the built provider
 just install            # install the provider binary into GOBIN for dev_overrides
 just acc                # run real-API acceptance tests against KIXEL_ENDPOINT (TF_ACC=1)
 just sweep              # delete leftover tfacc-* projects from failed acceptance runs
 ```
+
+The offline tests validate the fake API against [api/openapi.json](api/openapi.json). Run `go generate ./internal/client` after editing the generator. To refresh from staging or a local export, set `KIXEL_OPENAPI_URL` to an HTTPS or `file://` URL before running `just sync-spec`. Review and commit the snapshot and generated types together. [OpenAPI Drift](.github/workflows/openapi-drift.yml) checks the published spec daily.
 
 Acceptance tests create and destroy real projects named `tfacc-*`. Before running `just acc` or `just sweep`, set `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and set `KIXEL_TOKEN` to a dedicated staging Organization token with `write:projects`.
 

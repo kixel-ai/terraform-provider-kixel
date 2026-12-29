@@ -126,20 +126,20 @@ func (r *signingKeyResource) Create(ctx context.Context, req resource.CreateRequ
 		return
 	}
 	pid := plan.ProjectID.ValueString()
-	body := map[string]any{"label": plan.Label.ValueString()}
+	var body any
 	path := projectPath(pid, "keys")
 	if !plan.PublicKey.IsNull() {
 		path += "/import"
-		body["publicKey"] = plan.PublicKey.ValueString()
+		body = client.ImportInput{PublicKey: plan.PublicKey.ValueString(), Label: plan.Label.ValueString()}
 	} else {
-		body["algorithm"] = plan.Algorithm.ValueString()
+		body = client.KeyInput{Algorithm: plan.Algorithm.ValueString(), Label: plan.Label.ValueString()}
 	}
 	var key client.Key
 	if err := r.client.Do(ctx, client.Request{Method: http.MethodPost, Path: path, Body: body, IdempotencyKey: client.NewIdempotencyKey(), Out: &key}); err != nil {
 		resp.Diagnostics.AddError("Creating signing key", err.Error())
 		return
 	}
-	if plan.PublicKey.IsNull() && key.PrivateKey == "" {
+	if plan.PublicKey.IsNull() && (key.PrivateKey == nil || *key.PrivateKey == "") {
 		detail := fmt.Sprintf("The API returned an empty private key for generated signing key %q.", key.ID)
 		if key.ID == "" {
 			detail += " The API also omitted the key ID, so cleanup was impossible."
@@ -152,8 +152,8 @@ func (r *signingKeyResource) Create(ctx context.Context, req resource.CreateRequ
 		return
 	}
 	plan.PrivateKey = types.StringNull()
-	if key.PrivateKey != "" {
-		plan.PrivateKey = types.StringValue(key.PrivateKey)
+	if key.PrivateKey != nil && *key.PrivateKey != "" {
+		plan.PrivateKey = types.StringValue(*key.PrivateKey)
 	}
 	keyState(&plan, &key)
 	if !plan.Enabled.ValueBool() {
@@ -161,7 +161,7 @@ func (r *signingKeyResource) Create(ctx context.Context, req resource.CreateRequ
 		plan.Enabled = types.BoolValue(true)
 		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 		plan.Enabled = enabled
-		resp.Diagnostics.Append(r.updateKey(ctx, &plan, map[string]any{"enabled": false})...)
+		resp.Diagnostics.Append(r.updateKey(ctx, &plan, client.KeyPatch{Enabled: client.Set(false)})...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
@@ -213,14 +213,14 @@ func (r *signingKeyResource) Update(ctx context.Context, req resource.UpdateRequ
 		resp.Diagnostics.AddAttributeError(path.Root("public_key"), "Signing key replacement required", "The public key cannot be changed in place. Re-plan to replace the signing key.")
 		return
 	}
-	patch := map[string]any{}
+	patch := client.KeyPatch{}
 	if !plan.Label.Equal(state.Label) {
-		patch["label"] = plan.Label.ValueString()
+		patch.Label = client.Set(plan.Label.ValueString())
 	}
 	if !plan.Enabled.Equal(state.Enabled) {
-		patch["enabled"] = plan.Enabled.ValueBool()
+		patch.Enabled = client.Set(plan.Enabled.ValueBool())
 	}
-	if len(patch) > 0 {
+	if patch != (client.KeyPatch{}) {
 		resp.Diagnostics.Append(r.updateKey(ctx, &plan, patch)...)
 		if resp.Diagnostics.HasError() {
 			return
@@ -232,10 +232,10 @@ func (r *signingKeyResource) Update(ctx context.Context, req resource.UpdateRequ
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
-func (r *signingKeyResource) updateKey(ctx context.Context, m *signingKeyModel, patch map[string]any) diag.Diagnostics {
+func (r *signingKeyResource) updateKey(ctx context.Context, m *signingKeyModel, patch client.KeyPatch) diag.Diagnostics {
 	var diags diag.Diagnostics
 	var key client.Key
-	err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: projectPath(m.ProjectID.ValueString(), "keys", m.ID.ValueString()), Body: patch, Out: &key})
+	err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: projectPath(m.ProjectID.ValueString(), "keys", m.ID.ValueString()), Body: patch, Safe: true, Out: &key})
 	if err != nil {
 		diags.AddError("Updating signing key", err.Error())
 		return diags

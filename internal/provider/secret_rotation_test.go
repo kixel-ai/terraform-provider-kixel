@@ -1,15 +1,13 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -20,6 +18,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
+
+	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
 func TestOverlapPlanDiagnostics(t *testing.T) {
@@ -81,91 +81,14 @@ func TestSecretRotation(t *testing.T) {
 		{"kixel_auth_endpoint", "/auth/endpoint", "PUT /auth/endpoint", "PUT /auth/endpoint"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
-			const expiry = "2026-12-31T12:00:00Z"
-			var mu sync.Mutex
-			var writes, keys []string
-			endpoint := map[string]any{"origin": nil, "secret": nil, "previousSecretExpiresAt": nil}
-			if tc.kind == "kixel_webhook" {
-				endpoint["id"] = "h1"
-				endpoint["enabled"] = true
-			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				mu.Lock()
-				defer mu.Unlock()
-				w.Header().Set("Content-Type", "application/json")
-				p := strings.TrimPrefix(r.URL.RequestURI(), "/v1/projects/p1")
-				op := r.Method + " " + p
-				switch {
-				case op == "GET "+tc.path:
-					_ = json.NewEncoder(w).Encode(endpoint)
-				case op == "DELETE "+tc.path:
-					writes = append(writes, "delete")
-					w.WriteHeader(http.StatusNoContent)
-				case op == tc.create && len(writes) == 0, op == tc.update:
-					var input struct {
-						URL       string   `json:"url"`
-						Events    []string `json:"events"`
-						Enabled   bool     `json:"enabled"`
-						TimeoutMs *int64   `json:"timeoutMs"`
-					}
-					dec := json.NewDecoder(r.Body)
-					dec.DisallowUnknownFields()
-					if err := dec.Decode(&input); err != nil {
-						t.Error(err)
-					}
-					if input.URL != "" {
-						endpoint["origin"] = strings.TrimSuffix(input.URL, "/receive")
-					}
-					if input.Events != nil {
-						endpoint["events"] = input.Events
-					}
-					if len(writes) == 0 {
-						endpoint["secret"] = "initial"
-					}
-					writes = append(writes, op)
-					_ = json.NewEncoder(w).Encode(endpoint)
-					endpoint["secret"] = nil
-				case op == "POST "+tc.path+"/rotate":
-					data, err := io.ReadAll(r.Body)
-					if err != nil {
-						t.Error(err)
-					}
-					writes = append(writes, string(data))
-					key := r.Header.Get("Idempotency-Key")
-					if key == "" || r.Header.Get("Content-Type") != "application/json" {
-						t.Error("rotation requires JSON and an idempotency key")
-					}
-					keys = append(keys, key)
-					switch len(keys) {
-					case 1:
-						// Commit the rotation but drop the connection partway through its response.
-						endpoint["previousSecretExpiresAt"] = expiry
-						w.Header().Set("Content-Length", "100")
-						_, _ = io.WriteString(w, `{"secret":"second"`)
-					case 2, 3:
-						secret := "second"
-						if len(keys) == 3 {
-							secret = "third"
-						}
-						_ = json.NewEncoder(w).Encode(map[string]any{"secret": secret, "previousSecretExpiresAt": expiry})
-					case 4:
-						w.WriteHeader(http.StatusForbidden)
-						_, _ = io.WriteString(w, `{"code":"forbidden","message":"rotation refused"}`)
-					case 5:
-						endpoint["previousSecretExpiresAt"] = nil
-						_, _ = io.WriteString(w, `{"secret":"fourth","previousSecretExpiresAt":null}`)
-					default:
-						t.Error("unexpected rotation")
-						w.WriteHeader(http.StatusBadRequest)
-					}
-				default:
-					t.Errorf("unexpected request %s %s", r.Method, r.URL)
-					w.WriteHeader(http.StatusBadRequest)
-				}
-			}))
-			defer server.Close()
-
+			mock, server := newMockV1(t)
+			const base = "/v1/projects/p1"
+			mock.inject("POST "+base+tc.path+"/rotate", mockReply{truncate: true}, mockReply{}, failure(403, "forbidden", "rotation refused"))
 			addr := tc.kind + ".test"
+			initial := "initial"
+			if tc.kind == "kixel_auth_endpoint" {
+				initial = "auth-1"
+			}
 			config := func(host, event, rotation string) string {
 				events := ""
 				if tc.kind == "kixel_webhook" {
@@ -198,7 +121,7 @@ resource %q "test" {
 			known := func(secret string) []plancheck.PlanCheck {
 				return []plancheck.PlanCheck{
 					plancheck.ExpectKnownValue(addr, tfjsonpath.New("secret"), knownvalue.StringExact(secret)),
-					plancheck.ExpectKnownValue(addr, tfjsonpath.New("previous_secret_expires_at"), knownvalue.StringExact(expiry)),
+					plancheck.ExpectKnownValue(addr, tfjsonpath.New("previous_secret_expires_at"), knownvalue.StringExact(expiresAt)),
 				}
 			}
 			check := func(secret, host string) resource.TestCheckFunc {
@@ -213,9 +136,9 @@ resource %q "test" {
 					ExpectError: regexp.MustCompile(`"secret_rotation_version" must be specified`),
 				},
 				{Config: config("one", "recording.ready", v4), ExpectError: regexp.MustCompile("Zero overlap is unsafe on creation")},
-				{Config: config("one", "recording.ready", v1), Check: check("initial", "one")},
+				{Config: config("one", "recording.ready", v1), Check: check(initial, "one")},
 				{Config: config("one", "recording.ready", v1+"\n  secret_rotation_overlap_seconds = 0"), ExpectError: regexp.MustCompile("Zero overlap requires a rotation")},
-				{Config: config("two", "recording.failed", v1), Check: check("initial", "two"),
+				{Config: config("two", "recording.failed", v1), Check: check(initial, "two"),
 					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectUnknownValue(addr, tfjsonpath.New("origin")),
 					}}},
@@ -223,25 +146,25 @@ resource %q "test" {
 					Config: config("two", "recording.failed", v2),
 					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: append(slices.Clone(rotating),
 						plancheck.ExpectKnownValue(addr, tfjsonpath.New("origin"), knownvalue.StringExact("https://two.example.com")))},
-					Check: resource.ComposeAggregateTestCheckFunc(check("second", "two"),
-						resource.TestCheckResourceAttr(addr, "previous_secret_expires_at", expiry)),
+					Check: resource.ComposeAggregateTestCheckFunc(check("rotation-1", "two"),
+						resource.TestCheckResourceAttr(addr, "previous_secret_expires_at", expiresAt)),
 				},
 				{
 					Config:           config("two", "recording.failed", `secret_rotation_version = "v2"`),
-					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: known("second")},
+					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: known("rotation-1")},
 					Check:            resource.TestCheckNoResourceAttr(addr, "secret_rotation_overlap_seconds"),
 				},
 				{
 					Config:           config("two", "recording.failed", ""),
-					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: known("second")},
-					Check: resource.ComposeAggregateTestCheckFunc(check("second", "two"),
+					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: known("rotation-1")},
+					Check: resource.ComposeAggregateTestCheckFunc(check("rotation-1", "two"),
 						resource.TestCheckNoResourceAttr(addr, "secret_rotation_version")),
 				},
 				{
 					Config: config("two", "recording.failed", v3) + source,
 					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: append(slices.Clone(rotating),
 						plancheck.ExpectUnknownValue(addr, tfjsonpath.New("secret_rotation_version")))},
-					Check: check("third", "two"),
+					Check: check("rotation-2", "two"),
 				},
 				{
 					Config:      config("three", "recording.ready", v4) + source,
@@ -250,35 +173,50 @@ resource %q "test" {
 				// Before any refresh, the edit must be committed but rotation still pending.
 				{
 					Config: config("three", "recording.ready", v3) + source, PlanOnly: true,
-					ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPreRefresh: append(known("third"),
+					ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPreRefresh: append(known("rotation-2"),
 						plancheck.ExpectEmptyPlan(),
 						plancheck.ExpectKnownValue(addr, tfjsonpath.New("secret_rotation_version"), knownvalue.StringExact("v3")))},
 				},
 				{
 					Config:           config("three", "recording.ready", v4),
 					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: rotating},
-					Check: resource.ComposeAggregateTestCheckFunc(check("fourth", "three"),
+					Check: resource.ComposeAggregateTestCheckFunc(check("rotation-3", "three"),
 						resource.TestCheckNoResourceAttr(addr, "previous_secret_expires_at")),
 				},
 				{
 					Config: config("four", "recording.failed", ""),
 					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
-						plancheck.ExpectKnownValue(addr, tfjsonpath.New("secret"), knownvalue.StringExact("fourth")),
+						plancheck.ExpectKnownValue(addr, tfjsonpath.New("secret"), knownvalue.StringExact("rotation-3")),
 						plancheck.ExpectKnownValue(addr, tfjsonpath.New("previous_secret_expires_at"), knownvalue.Null()),
 					}},
-					Check: resource.ComposeAggregateTestCheckFunc(check("fourth", "four"),
+					Check: resource.ComposeAggregateTestCheckFunc(check("rotation-3", "four"),
 						resource.TestCheckNoResourceAttr(addr, "secret_rotation_version")),
 				},
 			}})
-			mu.Lock()
-			defer mu.Unlock()
+			var writes, keys []string
+			for _, c := range mock.requests() {
+				method, path, _ := strings.Cut(c.route, " ")
+				switch {
+				case method == "GET":
+				case method == "DELETE":
+					writes = append(writes, "delete")
+				case strings.HasSuffix(path, "/rotate"):
+					writes = append(writes, c.body)
+					if c.key == "" {
+						t.Error("rotation missing idempotency key")
+					}
+					keys = append(keys, c.key)
+				default:
+					writes = append(writes, method+" "+strings.TrimPrefix(path, base))
+				}
+			}
 			const maxOverlap = `{"overlapSeconds":604800}`
 			const immediate = `{"overlapSeconds":0}`
 			want := []string{tc.create, tc.update, maxOverlap, maxOverlap, "{}", tc.update, immediate, immediate, tc.update, "delete"}
 			if !slices.Equal(writes, want) {
 				t.Fatalf("writes = %v, want %v", writes, want)
 			}
-			if keys[0] != keys[1] || keys[1] == keys[2] || keys[2] == keys[3] {
+			if len(keys) != 5 || keys[0] != keys[1] || keys[1] == keys[2] || keys[2] == keys[3] || keys[3] == keys[4] {
 				t.Errorf("only the mid-body replay should reuse a key, got %v", keys)
 			}
 		})
@@ -296,14 +234,8 @@ func TestAuthEndpointCreatePreflight(t *testing.T) {
 		{"read failed", http.StatusForbidden, `{"code":"forbidden","message":"read denied"}`, "read denied"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet || r.URL.Path != "/v1/projects/p1/auth/endpoint" {
-					t.Errorf("unexpected %s %s", r.Method, r.URL)
-				}
-				w.WriteHeader(tc.status)
-				_, _ = io.WriteString(w, tc.body)
-			}))
-			defer server.Close()
+			mock, server := newMockV1(t)
+			mock.inject("GET /v1/projects/p1/auth/endpoint", mockReply{status: tc.status, body: tc.body})
 			config := fmt.Sprintf(`provider "kixel" {
   endpoint = %q
   token = "kixel_test"
@@ -329,23 +261,15 @@ func TestWebhookMissingCreateSecret(t *testing.T) {
 		{"empty", `{"id":"h1","secret":""}`, http.StatusForbidden, `Cleanup failed for\s+webhook "h1".*delete denied`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var mu sync.Mutex
-			var requests []string
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				mu.Lock()
-				defer mu.Unlock()
-				requests = append(requests, r.Method+" "+r.URL.Path)
-				if r.Method == http.MethodPost {
-					w.WriteHeader(http.StatusCreated)
-					_, _ = io.WriteString(w, tc.body)
-					return
-				}
-				w.WriteHeader(tc.status)
-				if tc.status == http.StatusForbidden {
-					_, _ = io.WriteString(w, `{"code":"forbidden","message":"delete denied"}`)
-				}
-			}))
-			defer server.Close()
+			mock, server := newMockV1(t)
+			hook := existingHook()
+			if err := json.Unmarshal([]byte(tc.body), &hook); err != nil {
+				t.Fatal(err)
+			}
+			mock.inject("POST /v1/projects/p1/webhooks", jsonReply(201, hook))
+			if tc.status == 403 {
+				mock.inject("DELETE /v1/projects/p1/webhooks/h1", failure(403, "forbidden", "delete denied"))
+			}
 			config := fmt.Sprintf(`provider "kixel" {
   endpoint = %q
   token = "kixel_test"
@@ -358,8 +282,7 @@ resource "kixel_webhook" "test" {
 			unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 				{Config: config, ExpectError: regexp.MustCompile("(?s)omitted the one-time webhook secret.*" + tc.want)},
 			}})
-			mu.Lock()
-			defer mu.Unlock()
+			requests := mock.routes()
 			if !slices.Equal(requests, []string{"POST /v1/projects/p1/webhooks", "DELETE /v1/projects/p1/webhooks/h1"}) {
 				t.Fatalf("unexpected requests: %v", requests)
 			}
@@ -370,55 +293,11 @@ resource "kixel_webhook" "test" {
 // The singleton can disappear after a plan. A PUT then returns a new one-time
 // secret even though Terraform planned to keep the old one.
 func TestAuthEndpointRecreatedDuringUpdateRetry(t *testing.T) {
-	var mu sync.Mutex
-	var timeout *int64
-	var updateKeys []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		var secret *string
-		switch r.Method {
-		case http.MethodPut:
-			var input struct {
-				TimeoutMs *int64 `json:"timeoutMs"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-				t.Error(err)
-			}
-			timeout = input.TimeoutMs
-			secret = pointer("initial")
-			if timeout != nil && *timeout != 5000 {
-				key := r.Header.Get("Idempotency-Key")
-				updateKeys = append(updateKeys, key)
-				if len(updateKeys) == 1 {
-					// The upsert recreated the endpoint but its response was truncated.
-					w.Header().Set("Content-Length", "100")
-					_, _ = io.WriteString(w, `{"secret":"recre`)
-					return
-				}
-				if key == "" || key != updateKeys[0] {
-					t.Error("retry must replay the original keyed PUT to recover the secret")
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
-				secret = pointer("recreated")
-			}
-		case http.MethodGet:
-			if timeout == nil {
-				_, _ = io.WriteString(w, `{"origin":null}`)
-				return
-			}
-		case http.MethodDelete:
-			w.WriteHeader(http.StatusNoContent)
-			return
-		default:
-			t.Errorf("unexpected %s %s", r.Method, r.URL)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"origin": "https://auth.example.com", "timeoutMs": timeout, "secret": secret})
-	}))
-	defer server.Close()
+	mock, server := newMockV1(t)
+	const put = "PUT /v1/projects/p1/auth/endpoint"
+	// Simulate a deletion between planning and the second PUT. The fake
+	// commits the upsert, truncates the response and replays the secret.
+	mock.inject(put, mockReply{}, mockReply{truncate: true})
 	config := func(settings string) string {
 		return fmt.Sprintf(`provider "kixel" {
   endpoint = %q
@@ -432,13 +311,26 @@ resource "kixel_auth_endpoint" "test" {
 	}
 	const addr = "kixel_auth_endpoint.test"
 	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
-		{Config: config(""), Check: resource.TestCheckResourceAttr(addr, "secret", "initial")},
-		{Config: config("timeout_ms = 1000"), ExpectError: regexp.MustCompile("Auth endpoint was recreated")},
-		{Config: config("timeout_ms = 1000"), Check: resource.TestCheckResourceAttr(addr, "secret", "recreated")},
+		{Config: config(""), Check: resource.TestCheckResourceAttr(addr, "secret", "auth-1")},
+		{Config: config("timeout_ms = 1000"), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{removeEndpoint{mock}}}, ExpectError: regexp.MustCompile("Auth endpoint was recreated")},
+		{Config: config("timeout_ms = 1000"), Check: resource.TestCheckResourceAttr(addr, "secret", "auth-2")},
 	}})
-	mu.Lock()
-	defer mu.Unlock()
-	if len(updateKeys) != 2 {
-		t.Fatalf("expected one update and one replay, got %d requests", len(updateKeys))
+	var keys []string
+	for _, c := range mock.requests() {
+		if c.route == put {
+			keys = append(keys, c.key)
+		}
 	}
+	if len(keys) != 3 || keys[1] == "" || keys[1] != keys[2] || keys[0] == keys[1] {
+		t.Fatalf("PUT keys: %v", keys)
+	}
+	mock.checkBodies(put, `{"url":"https://auth.example.com","timeoutMs":5000}`, `{"url":"https://auth.example.com","timeoutMs":1000}`, `{"url":"https://auth.example.com","timeoutMs":1000}`)
+}
+
+type removeEndpoint struct{ mock *mockV1 }
+
+func (p removeEndpoint) CheckPlan(_ context.Context, _ plancheck.CheckPlanRequest, _ *plancheck.CheckPlanResponse) {
+	p.mock.mu.Lock()
+	defer p.mock.mu.Unlock()
+	p.mock.auth = client.AuthEndpoint{}
 }
