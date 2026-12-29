@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -107,6 +108,108 @@ func TestOfflineRecordingRuleValidation(t *testing.T) {
 	}
 }
 
+func TestOfflineRecordingRuleMissingDestination(t *testing.T) {
+	var diags diag.Diagnostics
+	recordingRuleModel{}.destination(&diags)
+	if !diags.HasError() || !strings.Contains(diags[0].Detail(), "archive or hls") {
+		t.Fatalf("missing destination diagnostics = %v", diags)
+	}
+}
+
+func TestOfflineRecordingRuleUnsupportedFormatDiagnostics(t *testing.T) {
+	const rules = "/v1/projects/p/recording/rules"
+	for _, tc := range []struct {
+		name, response, want string
+		cleanup              int
+		wantCleanup          string
+	}{
+		{"archive with bucket", `{"id":"r","format":"archive","bucketId":"b"}`, `format "archive" with bucketId "b"`, 204, `Rule "r" was removed`},
+		{"hls without bucket", `{"id":"r","format":"hls","bucketId":null}`, `format "hls" with bucketId null`, 404, `Rule "r" was removed`},
+		{"unknown format", `{"id":"r","format":"future","bucketId":null}`, `format "future" with bucketId null`, 403, `Cleanup failed for rule "r". Delete it manually before retrying. API error: 403 forbidden: deletion refused`},
+		{"missing format and ID", `{"bucketId":null}`, `format "" with bucketId null`, 0, "omitted the rule ID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls = append(calls, r.Method+" "+r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodDelete {
+					if tc.cleanup == 0 {
+						t.Error("attempted cleanup without a rule ID")
+						return
+					}
+					w.WriteHeader(tc.cleanup)
+					if tc.cleanup == http.StatusForbidden {
+						_, _ = w.Write([]byte(`{"code":"forbidden","message":"deletion refused"}`))
+					}
+					return
+				}
+				_, _ = w.Write([]byte(tc.response))
+			}))
+			defer server.Close()
+			c, err := client.New(server.URL+"/v1", "token", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := &recordingRuleResource{client: c}
+			s := resourceSchema(t, r)
+			plan := nullResourcePlan(t, s)
+			model := recordingRuleModel{ProjectID: types.StringValue("p"), Archive: &recordingArchiveModel{RetentionDays: types.Int64Value(7)}}
+			if diags := plan.Set(t.Context(), &model); diags.HasError() {
+				t.Fatal(diags)
+			}
+			check := func(diags diag.Diagnostics, want ...string) {
+				t.Helper()
+				if !diags.HasError() {
+					t.Fatal("expected unsupported destination error")
+				}
+				for _, part := range append(want, tc.want) {
+					if !strings.Contains(diags[0].Detail(), part) {
+						t.Errorf("missing %q in %v", part, diags)
+					}
+				}
+			}
+			create := &frameworkresource.CreateResponse{State: nullResourceState(t, s)}
+			before := create.State.Raw
+			r.Create(t.Context(), frameworkresource.CreateRequest{Plan: plan}, create)
+			check(create.Diagnostics, tc.wantCleanup)
+			if !create.State.Raw.Equal(before) {
+				t.Error("create stored an unsupported destination")
+			}
+			state := nullResourceState(t, s)
+			model.ID = types.StringValue("r")
+			model.Enabled = types.BoolValue(true)
+			if diags := state.Set(t.Context(), &model); diags.HasError() {
+				t.Fatal(diags)
+			}
+			read := &frameworkresource.ReadResponse{State: state}
+			r.Read(t.Context(), frameworkresource.ReadRequest{State: state}, read)
+			check(read.Diagnostics, "outside Terraform", "upgrade", "already in state", "terraform state rm")
+			if !read.State.Raw.Equal(state.Raw) {
+				t.Error("read overwrote prior state")
+			}
+			model.Enabled = types.BoolValue(false)
+			if diags := plan.Set(t.Context(), &model); diags.HasError() {
+				t.Fatal(diags)
+			}
+			update := &frameworkresource.UpdateResponse{State: state}
+			r.Update(t.Context(), frameworkresource.UpdateRequest{Plan: plan, State: state}, update)
+			check(update.Diagnostics, "API accepted the update", "state was left unchanged", "outside Terraform")
+			if !update.State.Raw.Equal(state.Raw) {
+				t.Error("update overwrote prior state")
+			}
+			want := []string{"POST " + rules}
+			if tc.cleanup != 0 {
+				want = append(want, "DELETE "+rules+"/r")
+			}
+			want = append(want, "GET "+rules+"/r", "PATCH "+rules+"/r")
+			if !reflect.DeepEqual(calls, want) {
+				t.Fatalf("calls = %v, want %v", calls, want)
+			}
+		})
+	}
+}
+
 func TestOfflineRecordingRuleForceDestroyBatchesAndDisablesFirst(t *testing.T) {
 	var calls []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -159,37 +262,44 @@ func TestOfflineRecordingRuleForceDestroyBatchesAndDisablesFirst(t *testing.T) {
 }
 
 func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
+	const rule = "/v1/projects/p/recording/rules/r"
+	const drain = "/v1/projects/p/recordings?rule=r"
+	const invalid = `{"code":"invalid_state","message":"the rule holds recordings"}`
+	const denied = `{"code":"forbidden","message":"deletion refused"}`
+	const billing = `{"code":"payment_required","message":"payment required"}`
+	grants := []string{"Project token", "write:recording and write:recordings", "Organization token", "API error: 403 forbidden: deletion refused"}
 	for _, tc := range []struct {
-		name             string
-		force, forbidden bool
-		want             []string
+		name   string
+		force  bool
+		failAt string
+		status int
+		body   string
+		want   []string
 	}{
-		{"recordings remain", false, false, []string{"force_destroy"}},
-		{"concurrent recording", true, false, []string{"concurrent"}},
-		{"missing grant", true, true, []string{"rule was disabled", "Project token", "write:recording and write:recordings", "Organization token", "API error: 403 forbidden: deletion refused"}},
+		{"recordings remain", false, rule, 409, invalid, []string{"force_destroy"}},
+		{"concurrent recording", true, rule, 409, invalid, []string{"concurrent", "API error: 409 invalid_state"}},
+		{"missing grant", true, drain, 403, denied, grants},
+		{"final delete forbidden", true, rule, 403, denied, grants},
+		{"drain billing failure", true, drain, 402, billing, []string{"API error: 402 payment_required"}},
+		{"drain invalid state", true, drain, 409, invalid, []string{"concurrent", "API error: 409 invalid_state"}},
+		{"no progress", true, drain, 200, `{"pending":0,"more":true}`, []string{"no progress"}},
+		{"final delete billing failure", true, rule, 402, billing, []string{"API error: 402 payment_required"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			force := tc.force
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				if r.Method == http.MethodPatch && force {
+				switch {
+				case r.Method == http.MethodPatch && r.URL.Path == rule && tc.force:
 					w.WriteHeader(http.StatusNoContent)
-					return
-				}
-				if r.Method == http.MethodDelete && r.URL.RequestURI() == "/v1/projects/p/recordings?rule=r" && force {
-					if tc.forbidden {
-						w.WriteHeader(http.StatusForbidden)
-						_, _ = w.Write([]byte(`{"code":"forbidden","message":"deletion refused"}`))
-						return
-					}
+				case r.Method == http.MethodDelete && r.URL.RequestURI() == tc.failAt:
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(tc.body))
+				case r.Method == http.MethodDelete && r.URL.RequestURI() == drain && tc.force:
 					_, _ = w.Write([]byte(`{"pending":1,"more":false}`))
-					return
-				}
-				if r.Method != http.MethodDelete || r.URL.Path != "/v1/projects/p/recording/rules/r" {
+				default:
 					t.Errorf("unexpected %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusBadRequest)
 				}
-				w.WriteHeader(http.StatusConflict)
-				_, _ = w.Write([]byte(`{"code":"invalid_state","message":"the rule holds recordings"}`))
 			}))
 			defer server.Close()
 			c, err := client.New(server.URL+"/v1", "token", "test")
@@ -200,7 +310,7 @@ func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
 			r.client = c
 			s := resourceSchema(t, r)
 			state := nullResourceState(t, s)
-			model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), Prefix: types.StringValue("live"), Archive: &recordingArchiveModel{RetentionDays: types.Int64Value(7)}, Enabled: types.BoolValue(true), ForceDestroy: types.BoolValue(force), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("updated")}
+			model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), Prefix: types.StringValue("live"), Archive: &recordingArchiveModel{RetentionDays: types.Int64Value(7)}, Enabled: types.BoolValue(true), ForceDestroy: types.BoolValue(tc.force), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("updated")}
 			if diags := state.Set(context.Background(), &model); diags.HasError() {
 				t.Fatalf("state: %v", diags)
 			}
@@ -209,9 +319,15 @@ func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
 			if !response.Diagnostics.HasError() {
 				t.Fatal("expected refusal diagnostic")
 			}
+			detail := response.Diagnostics[0].Detail()
+			for _, effect := range []string{"rule was disabled", "Recording deletion may already be in progress"} {
+				if strings.Contains(detail, effect) != tc.force {
+					t.Errorf("incorrect side effects for force_destroy = %t: %s", tc.force, detail)
+				}
+			}
 			for _, want := range tc.want {
-				if !strings.Contains(response.Diagnostics[0].Detail(), want) {
-					t.Errorf("detail = %s, want %q", response.Diagnostics[0].Detail(), want)
+				if !strings.Contains(detail, want) {
+					t.Errorf("detail = %s, want %q", detail, want)
 				}
 			}
 		})

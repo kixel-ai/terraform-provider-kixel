@@ -70,6 +70,7 @@ type Bucket struct {
 type RecordingRule struct {
 	ID            string  `json:"id"`
 	Prefix        string  `json:"prefix"`
+	Format        string  `json:"format"`
 	BucketID      *string `json:"bucketId"`
 	RetentionDays *int64  `json:"retentionDays"`
 	Transcribe    bool    `json:"transcribe"`
