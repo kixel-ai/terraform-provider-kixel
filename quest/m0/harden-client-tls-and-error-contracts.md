@@ -82,5 +82,4 @@ new client and provider tests pass.
 
 ## Related
 
-- [Fail closed on recording-rule replacement, signing-key mode switches, and prefix/name drift](/quest/m0/fail-closed-plan-and-drift-guards.md) - companion pre-`v0.1.0` fail-closed plan guards
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - requires these guards before tagging
