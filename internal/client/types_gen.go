@@ -216,3 +216,12 @@ type RevealedStreamKey struct {
 	Passphrase   string  `json:"passphrase"`
 	Secret       string  `json:"secret"`
 }
+
+type BillingSettings struct {
+	BillingContact   *string `json:"billingContact,omitempty"`
+	BillingRecipient *string `json:"billingRecipient,omitempty"`
+}
+
+type BillingSettingsPatch struct {
+	BillingContact Patch[string] `json:"billingContact,omitzero"`
+}

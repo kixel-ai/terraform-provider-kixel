@@ -28,7 +28,7 @@ func main() {
 		panic("expected OpenAPI 3.1")
 	}
 	var opts gen.Options
-	opts.Generator.Filters.PathRegex = regexp.MustCompile(`^/v1/projects(/\{pid\}(/(public-access|limits|auth/endpoint(/rotate)?|keys(/import|/\{id\}(/private)?)?|buckets(/\{id\}(/credentials)?)?|recording/rules(/\{id\})?|recordings|webhooks(/\{id\}(/rotate)?)?|stream-keys(/\{id\})?))?)?$`)
+	opts.Generator.Filters.PathRegex = regexp.MustCompile(`^/v1/orgs/\{oid\}/billing/settings$|^/v1/projects(/\{pid\}(/(public-access|limits|auth/endpoint(/rotate)?|keys(/import|/\{id\}(/private)?)?|buckets(/\{id\}(/credentials)?)?|recording/rules(/\{id\})?|recordings|webhooks(/\{id\}(/rotate)?)?|stream-keys(/\{id\})?))?)?$`)
 	g, err := gen.NewGenerator(spec, opts)
 	if err != nil {
 		panic(err)
@@ -44,6 +44,7 @@ func main() {
 		"RecordingRule", "RecordingRuleInput", "RecordingRulePatch", "RecordingRefusal", "DeletingRecordings",
 		"Webhook", "WebhookInput", "WebhookPatch",
 		"StreamKey", "StreamKeyInput", "RevealedStreamKey",
+		"BillingSettings", "BillingSettingsPatch",
 	} {
 		s := g.Types()[name]
 		if s == nil || s.Kind != ir.KindStruct {
