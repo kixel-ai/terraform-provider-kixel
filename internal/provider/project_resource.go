@@ -83,12 +83,12 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	body := map[string]any{}
-	if !plan.ID.IsNull() && !plan.ID.IsUnknown() {
-		body["id"] = plan.ID.ValueString()
+	body := client.ProjectInput{}
+	if !plan.ID.IsUnknown() {
+		body.ID = plan.ID.ValueStringPointer()
 	}
-	if !plan.Name.IsNull() && !plan.Name.IsUnknown() {
-		body["name"] = plan.Name.ValueString()
+	if !plan.Name.IsUnknown() {
+		body.Name = plan.Name.ValueStringPointer()
 	}
 	var project client.Project
 	err := r.client.Do(ctx, client.Request{
@@ -130,31 +130,20 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if plan.Org.IsUnknown() {
-		plan.Org = prior.Org
-	}
-	if plan.CreatedAt.IsUnknown() {
-		plan.CreatedAt = prior.CreatedAt
-	}
-	r.update(ctx, &plan, &prior, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
+	if plan.Name.IsNull() || plan.Name.IsUnknown() || plan.Name.Equal(prior.Name) {
+		resp.Diagnostics.Append(resp.State.Set(ctx, &prior)...)
 		return
 	}
-	// Store the known successful write before refreshing. A read error should
-	// leave the updated name and the old, valid ID in state.
-	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-	if resp.Diagnostics.HasError() {
+	var project client.Project
+	if err := r.client.Do(ctx, client.Request{
+		Method: http.MethodPatch, Path: projectPath(plan.ID.ValueString()),
+		Body: client.ProjectPatch{Name: client.Set(plan.Name.ValueString())}, Safe: true, Out: &project,
+	}); err != nil {
+		resp.Diagnostics.AddError("Updating project", err.Error())
 		return
 	}
-	readDiags := r.read(ctx, &plan)
-	if readDiags.HasError() {
-		resp.Diagnostics.Append(readDiags...)
-		return
-	}
-	if plan.ID.IsNull() || plan.ID.IsUnknown() {
-		return
-	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	state := projectState(&project)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
 func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -184,23 +173,6 @@ func (r *projectResource) ImportState(ctx context.Context, req resource.ImportSt
 		return
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
-}
-
-func (r *projectResource) update(ctx context.Context, plan, prior *projectModel, diags *diag.Diagnostics) {
-	if plan.Name.Equal(prior.Name) || plan.Name.IsUnknown() {
-		return
-	}
-	// The API's merge-patch schema requires a string. Terraform validation keeps
-	// null names out, so never send {"name":null}.
-	if plan.Name.IsNull() {
-		return
-	}
-	if err := r.client.Do(ctx, client.Request{
-		Method: http.MethodPatch, Path: projectPath(plan.ID.ValueString()),
-		Body: map[string]any{"name": plan.Name.ValueString()}, Out: nil,
-	}); err != nil {
-		diags.AddError("Updating project", err.Error())
-	}
 }
 
 func (r *projectResource) read(ctx context.Context, m *projectModel) diag.Diagnostics {

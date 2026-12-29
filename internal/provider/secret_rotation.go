@@ -144,7 +144,7 @@ func (plan *secretRotation) applyRotation(ctx context.Context, c *client.Client,
 	var rotated client.RotatedSecret
 	err := c.Do(ctx, client.Request{
 		Method: http.MethodPost, Path: endpoint + "/rotate",
-		Body:           client.RotateSecretInput{OverlapSeconds: plan.SecretRotationOverlapSeconds.ValueInt64Pointer()},
+		Body:           client.RotateInput{OverlapSeconds: plan.SecretRotationOverlapSeconds.ValueInt64Pointer()},
 		IdempotencyKey: client.NewIdempotencyKey(), Out: &rotated,
 	})
 	if err != nil {

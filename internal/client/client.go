@@ -320,11 +320,7 @@ func (c *Client) send(ctx context.Context, r Request, target string, body []byte
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
 	if body != nil {
-		if r.Method == http.MethodPatch {
-			req.Header.Set("Content-Type", "application/merge-patch+json")
-		} else {
-			req.Header.Set("Content-Type", "application/json")
-		}
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if r.IdempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", r.IdempotencyKey)

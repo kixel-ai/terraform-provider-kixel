@@ -3,9 +3,14 @@ package provider
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,215 +25,344 @@ import (
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
-// mockV1 is intentionally small and stateful. It exercises the same provider
-// protocol as the real API without requiring credentials or a network service.
+const (
+	createdAt = "2026-01-01T00:00:00Z"
+	patchedAt = "2026-01-02T00:00:00Z"
+	rotatedAt = "2026-01-03T00:00:00Z"
+	expiresAt = "2026-12-31T12:00:00Z"
+)
+
+// Each test owns one project and its resources. Requests may arrive in
+// parallel from Terraform. Only the request log retains write-only inputs.
 type mockV1 struct {
-	mu               sync.Mutex
-	project          client.Project
-	projectPatches   int
-	public           client.PublicAccess
-	limits           client.SessionLimits
-	auth             client.AuthEndpoint
-	deleted          bool
-	failures         map[string][]mockFailure
-	postPatchFailure *mockFailure
+	t         *testing.T
+	mu        sync.Mutex
+	project   client.Project
+	public    client.PublicAccessResponse
+	limits    client.SessionLimits
+	auth      client.AuthEndpoint
+	keys      map[string]client.Key
+	hook      client.Webhook
+	bucket    client.Bucket
+	rule      client.RecordingRule
+	calls     []mockCall
+	faults    map[string][]mockReply
+	replay    map[string]mockReply
+	rotations int
 }
 
-type mockFailure struct {
-	status  int
-	code    string
-	message string
+type mockCall struct{ route, body, key string }
+
+type mockReply struct {
+	status             int
+	body               string
+	skipBodyValidation bool // only for an intentionally malformed response
+	truncate           bool // commit the operation and cut its response short
 }
 
-func newMockV1() (*mockV1, *httptest.Server) {
+func newMockV1(t *testing.T) (*mockV1, *httptest.Server) {
+	t.Helper()
 	m := &mockV1{
-		project:  client.Project{ID: "demo-project", Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: "2026-01-01T00:00:00Z"},
-		public:   client.PublicAccess{Publish: []string{}, Subscribe: []string{}},
-		limits:   client.SessionLimits{},
-		failures: make(map[string][]mockFailure),
+		t:       t,
+		project: client.Project{ID: "demo-project", Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: createdAt},
+		public:  client.PublicAccessResponse{Publish: []string{}, Subscribe: []string{}},
+		keys:    make(map[string]client.Key),
+		faults:  make(map[string][]mockReply),
+		replay:  make(map[string]mockReply),
 	}
-	return m, httptest.NewServer(m)
+	server := httptest.NewServer(m)
+	t.Cleanup(server.Close)
+	return m, server
 }
 
-func (m *mockV1) failNext(method string, status int, code, message string) {
+func (m *mockV1) inject(route string, replies ...mockReply) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := method + " /v1/projects/demo-project"
-	m.failures[key] = append(m.failures[key], mockFailure{status: status, code: code, message: message})
+	m.faults[route] = append(m.faults[route], replies...)
 }
 
-func (m *mockV1) failReadAfterPatch(status int, code, message string) {
+func (m *mockV1) requests() []mockCall {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.postPatchFailure = &mockFailure{status: status, code: code, message: message}
+	return slices.Clone(m.calls)
+}
+
+func (m *mockV1) routes() []string {
+	var routes []string
+	for _, c := range m.requests() {
+		routes = append(routes, c.route)
+	}
+	return routes
+}
+
+// Compare JSON independently of field order, counting omitted members,
+// explicit nulls and repeated requests separately.
+func (m *mockV1) checkBodies(route string, want ...string) {
+	m.t.Helper()
+	var got []string
+	for _, c := range m.requests() {
+		if c.route == route {
+			got = append(got, c.body)
+		}
+	}
+	if len(got) != len(want) {
+		m.t.Errorf("%s bodies = %q, want %q", route, got, want)
+		return
+	}
+	for i, body := range got {
+		var actual, expected any
+		if json.Unmarshal([]byte(body), &actual) != nil || json.Unmarshal([]byte(want[i]), &expected) != nil || !reflect.DeepEqual(actual, expected) {
+			m.t.Errorf("%s body %d = %s, want %s", route, i, body, want[i])
+		}
+	}
 }
 
 func (m *mockV1) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	in, err := validateRequest(r)
+	if err != nil {
+		m.t.Errorf("%s %s request: %v", r.Method, r.URL, err)
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		m.t.Error(err)
+		return
+	}
+	call := mockCall{r.Method + " " + r.URL.RequestURI(), string(data), r.Header.Get("Idempotency-Key")}
+	reply := m.respond(in.Route.Operation.OperationID, in.PathParams["id"], call)
+	if err := validateResponse(in, reply); err != nil {
+		m.t.Errorf("%s response %d: %v", call.route, reply.status, err)
+		http.Error(w, "invalid fake response", http.StatusBadRequest)
+		return
+	}
+	if reply.body != "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	if reply.truncate {
+		w.Header().Set("Content-Length", strconv.Itoa(len(reply.body)))
+		reply.body = reply.body[:len(reply.body)/2]
+	}
+	w.WriteHeader(reply.status)
+	if reply.body != "" {
+		_, _ = io.WriteString(w, reply.body)
+	}
+}
+
+func jsonReply(status int, v any) mockReply {
+	data, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return mockReply{status: status, body: string(data)}
+}
+func failure(status int, code, message string) mockReply {
+	return jsonReply(status, map[string]string{"code": code, "message": message})
+}
+
+func (m *mockV1) respond(op, id string, call mockCall) mockReply {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !strings.HasPrefix(r.URL.Path, "/v1/") {
-		m.error(w, http.StatusNotFound, "not_found", "unknown path")
-		return
+	m.calls = append(m.calls, call)
+	if prev, ok := m.replay[call.key]; ok {
+		return prev
 	}
-	key := r.Method + " " + r.URL.Path
-	if failures := m.failures[key]; len(failures) > 0 {
-		failure := failures[0]
-		m.failures[key] = failures[1:]
-		m.error(w, failure.status, failure.code, failure.message)
-		return
-	}
-	path := strings.TrimPrefix(r.URL.Path, "/v1/")
-	if path == "projects" && r.Method == http.MethodPost {
-		var body map[string]any
-		if !m.decode(w, r, &body) {
-			return
-		}
-		if id, ok := body["id"].(string); ok && id != "" {
-			m.project.ID = id
-		}
-		if name, ok := body["name"].(string); ok && name != "" {
-			m.project.Name = name
-		}
-		m.deleted = false
-		m.json(w, http.StatusCreated, m.project)
-		return
-	}
-	parts := strings.Split(path, "/")
-	if len(parts) < 2 || parts[0] != "projects" || parts[1] != m.project.ID || m.deleted {
-		m.error(w, http.StatusNotFound, "not_found", "no such project")
-		return
-	}
-	if len(parts) == 2 {
-		switch r.Method {
-		case http.MethodGet:
-			m.json(w, http.StatusOK, m.project)
-		case http.MethodPatch:
-			m.projectPatches++
-			var body map[string]any
-			if !m.decode(w, r, &body) {
-				return
-			}
-			if name, ok := body["name"].(string); ok {
-				m.project.Name = name
-			}
-			if m.postPatchFailure != nil {
-				failure := *m.postPatchFailure
-				m.postPatchFailure = nil
-				key := http.MethodGet + " /v1/projects/demo-project"
-				m.failures[key] = append(m.failures[key], failure)
-			}
-			m.json(w, http.StatusOK, m.project)
-		case http.MethodDelete:
-			m.deleted = true
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			m.error(w, http.StatusMethodNotAllowed, "method_not_allowed", "unsupported method")
-		}
-		return
-	}
-	switch strings.Join(parts[2:], "/") {
-	case "public-access":
-		if r.Method == http.MethodGet {
-			m.json(w, http.StatusOK, m.public)
-			return
-		}
-		if r.Method == http.MethodPut {
-			if !m.decode(w, r, &m.public) {
-				return
-			}
-			m.json(w, http.StatusOK, m.public)
-			return
-		}
-	case "limits":
-		if r.Method == http.MethodGet {
-			m.json(w, http.StatusOK, m.limits)
-			return
-		}
-		if r.Method == http.MethodPatch {
-			var body map[string]any
-			if !m.decode(w, r, &body) {
-				return
-			}
-			if value, ok := body["token"]; ok {
-				m.limits.Token = jsonInt64(value)
-			}
-			if value, ok := body["remote"]; ok {
-				m.limits.Remote = jsonInt64(value)
-			}
-			m.json(w, http.StatusOK, m.limits)
-			return
-		}
-	case "auth/endpoint":
-		if r.Method == http.MethodGet {
-			response := m.auth
-			response.Secret = ""
-			m.json(w, http.StatusOK, response)
-			return
-		}
-		if r.Method == http.MethodPut {
-			var body map[string]any
-			if !m.decode(w, r, &body) {
-				return
-			}
-			if url, ok := body["url"].(string); ok {
-				u := strings.TrimSuffix(url, "/path")
-				m.auth.Origin = &u
-			}
-			if value, ok := body["timeoutMs"]; ok {
-				m.auth.TimeoutMs = jsonInt64(value)
-			}
-			if m.auth.Secret == "" {
-				m.auth.Secret = "auth-secret"
-				m.json(w, http.StatusOK, m.auth)
-				return
-			}
-			response := m.auth
-			response.Secret = ""
-			m.json(w, http.StatusOK, response)
-			return
-		}
-		if r.Method == http.MethodDelete {
-			m.auth = client.AuthEndpoint{}
-			w.WriteHeader(http.StatusNoContent)
-			return
+	var fault mockReply
+	if queue := m.faults[call.route]; len(queue) > 0 {
+		fault, m.faults[call.route] = queue[0], queue[1:]
+		if fault.status != 0 {
+			return fault
 		}
 	}
-	m.error(w, http.StatusMethodNotAllowed, "method_not_allowed", "unsupported method")
+	reply := m.handle(op, id, call.body)
+	if call.key != "" && reply.status < 300 {
+		m.replay[call.key] = reply
+	}
+	reply.truncate = fault.truncate
+	return reply
 }
 
-func (m *mockV1) decode(w http.ResponseWriter, r *http.Request, value any) bool {
-	if err := json.NewDecoder(r.Body).Decode(value); err != nil {
-		m.error(w, http.StatusBadRequest, "invalid", err.Error())
-		return false
+func (m *mockV1) handle(op, id, body string) mockReply {
+	// Decode into existing state for merge patches. An absent field retains
+	// its value. Null clears pointer members like bucketId and retentionDays.
+	decode := func(v any) {
+		if err := json.Unmarshal([]byte(body), v); err != nil {
+			m.t.Errorf("%s: %v", op, err)
+		}
 	}
-	return true
+	missing := failure(404, "not_found", "resource not found")
+	switch op {
+	case "createProject":
+		decode(&m.project)
+		return jsonReply(201, m.project)
+	case "updateProject", "getProject":
+		if m.project.ID == "" {
+			return missing
+		}
+		if op == "updateProject" {
+			decode(&m.project)
+		}
+		return jsonReply(200, m.project)
+	case "deleteProject":
+		m.project = client.Project{}
+	case "getPublicAccess", "setPublicAccess":
+		if op == "setPublicAccess" {
+			decode(&m.public)
+		}
+		return jsonReply(200, m.public)
+	case "getSessionLimits", "setSessionLimits":
+		if op == "setSessionLimits" {
+			decode(&m.limits)
+		}
+		return jsonReply(200, m.limits)
+	case "getAuthEndpoint":
+		return jsonReply(200, m.auth)
+	case "setAuthEndpoint":
+		var input struct {
+			URL       string
+			TimeoutMs *int64
+		}
+		decode(&input)
+		created := m.auth.Origin == nil
+		m.auth.Origin = new(mockOrigin(input.URL))
+		m.auth.TimeoutMs = input.TimeoutMs
+		out := m.auth
+		if created {
+			out.Secret = new("initial")
+		}
+		return jsonReply(200, out)
+	case "deleteAuthEndpoint":
+		m.auth = client.AuthEndpoint{}
+	case "createKey":
+		var input client.KeyInput
+		decode(&input)
+		key := client.Key{ID: "k1", Label: input.Label, Algorithm: input.Algorithm, CanSign: true, CreatedAt: createdAt, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`)}
+		m.keys[key.ID] = key
+		key.PrivateKey = new("generated")
+		return jsonReply(201, key)
+	case "importKey":
+		var input client.ImportInput
+		decode(&input)
+		key := client.Key{ID: "k2", Label: input.Label, Algorithm: "ES256", CreatedAt: createdAt, PublicKey: json.RawMessage(input.PublicKey)}
+		m.keys[key.ID] = key
+		return jsonReply(201, key)
+	case "updateKey", "getKey":
+		key, ok := m.keys[id]
+		if !ok {
+			return missing
+		}
+		if op == "updateKey" {
+			var patch struct {
+				Label   *string
+				Enabled *bool
+			}
+			decode(&patch)
+			if patch.Label != nil {
+				key.Label = *patch.Label
+			}
+			if patch.Enabled != nil {
+				key.RevokedAt = nil
+				if !*patch.Enabled {
+					key.RevokedAt = new(patchedAt)
+				}
+			}
+			m.keys[id] = key
+		}
+		return jsonReply(200, key)
+	case "revealPrivateKey":
+		return jsonReply(200, client.PrivateKey{PrivateKey: "generated"})
+	case "deleteKey":
+		delete(m.keys, id)
+	case "createWebhook", "getWebhook", "updateWebhook":
+		if op == "createWebhook" {
+			m.hook = client.Webhook{ID: "h1", CreatedAt: createdAt, UpdatedAt: createdAt}
+		} else if id != m.hook.ID {
+			return missing
+		}
+		if op != "getWebhook" {
+			var input struct{ URL string }
+			decode(&input)
+			if input.URL != "" {
+				m.hook.Origin = mockOrigin(input.URL)
+			}
+			decode(&m.hook)
+		}
+		if op == "createWebhook" {
+			out := m.hook
+			out.Secret = new("initial")
+			return jsonReply(201, out)
+		}
+		return jsonReply(200, m.hook)
+	case "deleteWebhook":
+		m.hook = client.Webhook{}
+	case "rotateWebhook", "rotateAuthEndpoint":
+		var input client.RotateInput
+		decode(&input)
+		var expiry *string
+		if input.OverlapSeconds == nil || *input.OverlapSeconds != 0 {
+			expiry = new(expiresAt)
+		}
+		if op == "rotateWebhook" {
+			m.hook.PreviousSecretExpiresAt = expiry
+		} else {
+			m.auth.PreviousSecretExpiresAt = expiry
+		}
+		m.rotations++
+		return jsonReply(200, client.RotatedSecret{Secret: fmt.Sprintf("rotation-%d", m.rotations), PreviousSecretExpiresAt: expiry})
+	case "createBucket":
+		m.bucket = client.Bucket{ID: "b", CreatedAt: createdAt, UpdatedAt: createdAt, CredentialsUpdatedAt: createdAt}
+		decode(&m.bucket)
+		m.bucket.Endpoint = strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(m.bucket.Endpoint), "/"), ":443")
+		return jsonReply(201, m.bucket)
+	case "getBucket", "updateBucket", "setBucketCredentials":
+		if id != m.bucket.ID {
+			return missing
+		}
+		if op == "updateBucket" {
+			decode(&m.bucket)
+			m.bucket.UpdatedAt = patchedAt
+		}
+		if op == "setBucketCredentials" {
+			m.bucket.CredentialsUpdatedAt, m.bucket.UpdatedAt = rotatedAt, rotatedAt
+		}
+		return jsonReply(200, m.bucket)
+	case "deleteBucket":
+		m.bucket = client.Bucket{}
+	case "createRecordingRule":
+		m.rule = client.RecordingRule{ID: "r", CreatedAt: createdAt, UpdatedAt: createdAt}
+		decode(&m.rule)
+		return jsonReply(201, m.rule)
+	case "getRecordingRule", "updateRecordingRule":
+		if id != m.rule.ID {
+			return missing
+		}
+		if op == "updateRecordingRule" {
+			decode(&m.rule)
+			m.rule.UpdatedAt = patchedAt
+		}
+		return jsonReply(200, m.rule)
+	case "deleteRuleRecordings":
+		return jsonReply(202, client.DeletingRecordings{Status: "deleting", Pending: 1})
+	case "deleteRecordingRule":
+		m.rule = client.RecordingRule{}
+	default:
+		m.t.Errorf("unexpected operation %s", op)
+		return missing
+	}
+	return mockReply{status: 204}
 }
 
-func (m *mockV1) json(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
-}
-
-func (m *mockV1) error(w http.ResponseWriter, status int, code, message string) {
-	m.json(w, status, map[string]string{"code": code, "message": message})
-}
-
-func jsonInt64(value any) *int64 {
-	if value == nil {
-		return nil
+func mockOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		panic(err)
 	}
-	n, ok := value.(float64)
-	if !ok {
-		return nil
-	}
-	v := int64(n)
-	return &v
+	return u.Scheme + "://" + u.Host
 }
 
 func TestMockV1Resources(t *testing.T) {
-	mock, server := newMockV1()
-	defer server.Close()
+	_, server := newMockV1(t)
+
 	config := fmt.Sprintf(`
 provider "kixel" {
   token    = "kixel_test"
@@ -274,7 +408,7 @@ resource "kixel_auth_endpoint" "test" {
 					resource.TestCheckTypeSetElemAttr("kixel_public_access.test", "publish.*", "live"),
 					resource.TestCheckResourceAttr("kixel_session_limits.test", "token", "10"),
 					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "timeout_ms", "1000"),
-					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "secret", "auth-secret"),
+					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "secret", "initial"),
 				),
 			},
 			{
@@ -285,15 +419,12 @@ resource "kixel_auth_endpoint" "test" {
 					resource.TestCheckNoResourceAttr("kixel_session_limits.test", "token"),
 					resource.TestCheckNoResourceAttr("kixel_session_limits.test", "remote"),
 					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "timeout_ms", "5000"),
-					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "secret", "auth-secret"),
+					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "secret", "initial"),
 				),
 			},
 			{
-				PreConfig: func() {
-					mock.failReadAfterPatch(http.StatusForbidden, "forbidden", "refresh refused")
-				},
-				Config:      strings.ReplaceAll(config, `name = "Demo"`, `name = "Renamed"`),
-				ExpectError: regexp.MustCompile("Reading project"),
+				Config: strings.ReplaceAll(config, `name = "Demo"`, `name = "Renamed"`),
+				Check:  resource.TestCheckResourceAttr("kixel_project.test", "name", "Renamed"),
 			},
 			{
 				ResourceName:      "kixel_project.test",
@@ -327,8 +458,8 @@ resource "kixel_auth_endpoint" "test" {
 }
 
 func TestMockV1RefreshFailures(t *testing.T) {
-	mock, server := newMockV1()
-	defer server.Close()
+	mock, server := newMockV1(t)
+
 	config := fmt.Sprintf(`
 provider "kixel" {
   token    = "kixel_test"
@@ -347,7 +478,7 @@ resource "kixel_project" "test" {
 			{
 				ResourceName: "kixel_project.test",
 				PreConfig: func() {
-					mock.failNext(http.MethodGet, http.StatusNotFound, "not_found", "gone")
+					mock.inject("GET /v1/projects/demo-project", failure(http.StatusNotFound, "not_found", "gone"))
 				},
 				RefreshState:       true,
 				ExpectNonEmptyPlan: true,
@@ -356,7 +487,7 @@ resource "kixel_project" "test" {
 			{
 				ResourceName: "kixel_project.test",
 				PreConfig: func() {
-					mock.failNext(http.MethodGet, http.StatusServiceUnavailable, "unavailable", "retry")
+					mock.inject("GET /v1/projects/demo-project", failure(http.StatusServiceUnavailable, "unavailable", "retry"))
 				},
 				RefreshState: true,
 			},
@@ -377,8 +508,8 @@ func TestMockV1DeleteDiagnostics(t *testing.T) {
 		{"banned project", http.StatusConflict, "invalid_state", "banned", "project is banned"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mock, server := newMockV1()
-			defer server.Close()
+			mock, server := newMockV1(t)
+
 			config := fmt.Sprintf(`
 provider "kixel" {
   token    = "kixel_test"
@@ -398,7 +529,7 @@ resource "kixel_project" "test" {
 						Config:  config,
 						Destroy: true,
 						PreConfig: func() {
-							mock.failNext(http.MethodDelete, tc.status, tc.code, tc.message)
+							mock.inject("DELETE /v1/projects/demo-project", failure(tc.status, tc.code, tc.message))
 						},
 						ExpectError: regexp.MustCompile(fmt.Sprintf(`(?s)%s.*API\s+error:\s+%d\s+%s:\s+%s`, tc.want, tc.status, tc.code, strings.ReplaceAll(tc.message, " ", `\s+`))),
 					},
@@ -409,11 +540,9 @@ resource "kixel_project" "test" {
 }
 
 func TestSigningKeyDeleteDiagnostics(t *testing.T) {
-	mock, server := newMockV1()
-	defer server.Close()
-	mock.failures["DELETE /v1/projects/demo-project/keys/k"] = []mockFailure{
-		{status: http.StatusConflict, code: "invalid_state", message: "managed by Kixel"},
-	}
+	mock, server := newMockV1(t)
+
+	mock.inject("DELETE /v1/projects/demo-project/keys/k", failure(409, "invalid_state", "managed by Kixel"))
 	c, err := client.New(server.URL+"/v1", "kixel_test", "test")
 	if err != nil {
 		t.Fatal(err)
@@ -541,8 +670,8 @@ func TestContractValidators(t *testing.T) {
 func TestProjectOmittedName(t *testing.T) {
 	for _, imported := range []bool{false, true} {
 		t.Run(fmt.Sprintf("import_%t", imported), func(t *testing.T) {
-			mock, server := newMockV1()
-			defer server.Close()
+			mock, server := newMockV1(t)
+
 			const addr = "kixel_project.test"
 			config := fmt.Sprintf(`provider "kixel" {
   endpoint = %q
@@ -564,11 +693,7 @@ resource "kixel_project" "test" {}`, server.URL+"/v1")
 					mock.project.Name = "Dashboard rename"
 				}, Check: resource.TestCheckResourceAttr(addr, "name", "Dashboard rename")},
 			}})
-			mock.mu.Lock()
-			defer mock.mu.Unlock()
-			if mock.projectPatches != 0 {
-				t.Errorf("unexpected project PATCH count = %d", mock.projectPatches)
-			}
+			mock.checkBodies("PATCH /v1/projects/demo-project")
 		})
 	}
 }

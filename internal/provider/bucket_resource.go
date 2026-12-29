@@ -122,10 +122,10 @@ func (r *bucketResource) Create(ctx context.Context, req resource.CreateRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	body := map[string]any{
-		"endpoint": plan.Endpoint.ValueString(), "bucket": plan.Bucket.ValueString(), "region": plan.Region.ValueString(),
-		"prefix": plan.Prefix.ValueString(), "readable": plan.Readable.ValueBool(),
-		"accessKeyId": config.AccessKeyID.ValueString(), "secretAccessKey": config.SecretAccessKey.ValueString(),
+	body := client.BucketInput{
+		Endpoint: plan.Endpoint.ValueString(), Bucket: plan.Bucket.ValueString(), Region: plan.Region.ValueString(),
+		Prefix: plan.Prefix.ValueString(), Readable: plan.Readable.ValueBool(),
+		AccessKeyID: config.AccessKeyID.ValueString(), SecretAccessKey: config.SecretAccessKey.ValueString(),
 	}
 	var out client.Bucket
 	err := r.client.Do(ctx, client.Request{Method: http.MethodPost, Path: projectPath(plan.ProjectID.ValueString(), "buckets"), Body: body, IdempotencyKey: client.NewIdempotencyKey(), Out: &out})
@@ -165,15 +165,15 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 	path := projectPath(plan.ProjectID.ValueString(), "buckets", plan.ID.ValueString())
-	patch := map[string]any{}
+	patch := client.BucketPatch{}
 	if !plan.Prefix.Equal(state.Prefix) {
-		patch["prefix"] = plan.Prefix.ValueString()
+		patch.Prefix = client.Set(plan.Prefix.ValueString())
 	}
 	if !plan.Readable.Equal(state.Readable) {
-		patch["readable"] = plan.Readable.ValueBool()
+		patch.Readable = client.Set(plan.Readable.ValueBool())
 	}
 
-	if len(patch) > 0 {
+	if patch != (client.BucketPatch{}) {
 		var out client.Bucket
 		err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: path, Body: patch, Safe: true, Out: &out})
 		if err != nil {
@@ -192,9 +192,7 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 			return
 		}
 		var out client.Bucket
-		err := r.client.Do(ctx, client.Request{Method: http.MethodPut, Path: path + "/credentials", Body: map[string]any{
-			"accessKeyId": config.AccessKeyID.ValueString(), "secretAccessKey": config.SecretAccessKey.ValueString(),
-		}, Safe: true, Out: &out})
+		err := r.client.Do(ctx, client.Request{Method: http.MethodPut, Path: path + "/credentials", Body: client.BucketCredentials{AccessKeyID: config.AccessKeyID.ValueString(), SecretAccessKey: config.SecretAccessKey.ValueString()}, Safe: true, Out: &out})
 		if err != nil {
 			resp.Diagnostics.AddError("Rotating bucket credentials", err.Error())
 			return
