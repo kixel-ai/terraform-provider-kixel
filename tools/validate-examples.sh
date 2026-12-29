@@ -2,6 +2,8 @@
 
 set -euo pipefail
 
+TERRAFORM_BIN="${TERRAFORM_BIN:-terraform}"
+
 root=$(mktemp -d "${TMPDIR:-/tmp}/kixel-examples.XXXXXX")
 trap 'rm -rf "$root"' EXIT
 
@@ -25,7 +27,7 @@ EOF
 
 validate_module() {
 	local module=$1
-	TF_CLI_CONFIG_FILE="$root/terraformrc" terraform -chdir="$module" validate
+	TF_CLI_CONFIG_FILE="$root/terraformrc" "$TERRAFORM_BIN" -chdir="$module" validate
 }
 
 quickstart="$root/quickstart"

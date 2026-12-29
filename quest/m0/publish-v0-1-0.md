@@ -18,7 +18,7 @@ Decided 2026-12-27 (`quest-plan`, maintainer) and refined 2026-12-29
   `kixel_recording_rule`, `kixel_webhook`, `data.kixel_project`;
   `kixel_sync_target` was removed via
   [#38](https://github.com/kixel-ai/terraform-provider-kixel/issues/38)) backed
-  by OpenAPI-aligned wire types ([openapi-contract-alignment.md](/quest/m0/openapi-contract-alignment.md))
+  by OpenAPI-aligned wire types
   and the frozen signing-key contract ([align-signing-keys-pre-freeze.md](/quest/m0/align-signing-keys-pre-freeze.md)).
   (Rejected: holding first publish for additional `m1` resources, or tagging
   `v0.1.0` before the upstream `/v1` pre-publish cut.)
@@ -59,7 +59,6 @@ the public registries with `version = "~> 0.1.0"`.
 
 ## Required
 
-- [Anchor internal/client and mock tests to the /v1 OpenAPI 3.1 spec](/quest/m0/openapi-contract-alignment.md) - lands OpenAPI-generated wire types, unified validated fake `/v1` server, `Client.Do` update cleanups, and OpenTofu offline CI parity before `v0.1.0`
 - [Align kixel_signing_key with pre-freeze /v1 custody, scope, jwk, and enabled contracts](/quest/m0/align-signing-keys-pre-freeze.md) - migrates `kixel_signing_key` off legacy `publicKey`/`revokedAt`/implicit-custody before upstream `pre-publish-contract-cut.md` drops them
 
 ## Waiting

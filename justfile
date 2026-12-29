@@ -1,31 +1,46 @@
 # Bound Go parallelism on shared hosts unless the caller sets it.
 export GOMAXPROCS := env("GOMAXPROCS", "4")
 
-# Build, race-test, and lint (including govet).
+# Build, vet, race-test, lint and validate examples on both CLIs.
 check: (_offline "_check")
 
 _check:
 	go build ./...
+	go vet ./...
 	go test -race ./...
+	TF_ACC_PROVIDER_HOST=registry.opentofu.org TF_ACC_PROVIDER_NAMESPACE=hashicorp TF_ACC_TERRAFORM_PATH=$(command -v tofu) go test -race ./internal/provider
 	go tool -modfile=tools/go.mod golangci-lint run
+	@deps=$(go list -deps .) && ! echo "$deps" | grep -E 'github.com/(getkin/kin-openapi|ogen-go/ogen|santhosh-tekuri/jsonschema)/'
+	just validate-examples
 
-# Run the checks and verify that regenerated docs/ and examples/ match the commit.
+# Run the checks and verify that regenerated client types, docs and examples match the commit.
 ci: (_offline "_ci")
 
-# Offline tests need Terraform too. Clear TF_ACC left over from acceptance runs.
+# Offline tests need both CLIs. Clear TF_ACC left over from acceptance runs.
 _offline recipe:
-	@if command -v go >/dev/null && command -v terraform >/dev/null; then \
+	@if command -v go >/dev/null && command -v terraform >/dev/null && command -v tofu >/dev/null; then \
 	    env -u TF_ACC "{{ just_executable() }}" {{ recipe }}; \
 	else \
 	    env -u TF_ACC nix develop --command just {{ recipe }}; \
 	fi
 
-_ci: _check _committed docs validate-examples
-	@test -z "$(git status --porcelain --untracked-files=all -- docs examples)" || { git status --short --untracked-files=all -- docs examples; echo "Commit the regenerated docs/ and examples/."; exit 1; }
+_ci: _committed _check docs
+	go generate ./internal/client
+	@test -z "$(git status --porcelain --untracked-files=all -- docs examples internal/client/types_gen.go)" || { git status --short --untracked-files=all -- docs examples internal/client/types_gen.go; echo "Commit the regenerated client types, docs and examples."; exit 1; }
 
-# Regeneration deletes and rewrites docs/, so refuse to start over uncommitted work there.
+# Refuse to regenerate over uncommitted work.
 _committed:
-	@test -z "$(git status --porcelain --untracked-files=all -- docs examples)" || { git status --short --untracked-files=all -- docs examples; echo "Commit or stash these docs/ and examples/ changes first: just ci regenerates both."; exit 1; }
+	@test -z "$(git status --porcelain --untracked-files=all -- docs examples internal/client/types_gen.go)" || { git status --short --untracked-files=all -- docs examples internal/client/types_gen.go; echo "Commit or stash client types, docs or example changes before regeneration."; exit 1; }
+
+# Refresh the published contract. KIXEL_OPENAPI_URL also accepts a file:// export.
+sync-spec:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	tmp=$(mktemp api/openapi.json.XXXXXX)
+	trap 'rm -f "$tmp"' EXIT
+	curl -fsSL "${KIXEL_OPENAPI_URL:-https://doc.kixel.ai/api.json}" | jq -eS . > "$tmp"
+	mv "$tmp" api/openapi.json
+	go generate ./internal/client
 
 # Regenerate docs/ from the schema, templates/, and examples/.
 docs:
@@ -34,6 +49,7 @@ docs:
 # Validate the quickstart and all resource/data-source snippets against the built provider.
 validate-examples:
 	./tools/validate-examples.sh
+	TERRAFORM_BIN=tofu ./tools/validate-examples.sh
 
 # Acceptance tests: create and destroy real projects on KIXEL_ENDPOINT.
 [positional-arguments]
