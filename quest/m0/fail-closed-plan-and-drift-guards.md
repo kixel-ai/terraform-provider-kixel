@@ -27,17 +27,15 @@ Decided 2026-12-28 (afk, `/quest-afk`):
   state's `force_destroy = true`) and prevents mid-apply `409` surprises on
   `false -> true` (alternatives: prose-only warnings, or silently ignoring
   `force_destroy` during replacement).
-- ✅ Restore drift-trap-only validators for `/v1` normalizations
-  (`kixel_recording_rule.prefix` outer slashes trimmed by `rules.rs:rule_prefix`
-  and `kixel_project.name` empty string rewritten to `"Project"` by
-  `projects.rs:create`) and keep `kixel_project.name` `Optional+Computed` with
-  `UseStateForUnknown()` while rejecting explicit empty/whitespace values —
-  avoids apply-time `inconsistent result` crashes without surprising renames of
-  imported or dashboard-renamed projects. (Maintainer decision on PR #60,
-  issuecomment-8173310263; alternatives: using
-  `Default: stringdefault.StaticString("Project")`, which would plan
-  surprising renames when `name` is omitted, or re-adding server policy/length
-  validators pruned in PR #51).
+- ✅ Validate only inputs that `/v1` normalizes and Terraform would reject
+  after apply. Reject outer slashes on `kixel_recording_rule.prefix` and
+  explicit empty or untrimmed values for `kixel_project.name`.
+
+✅ [Maintainer decision](https://github.com/kixel-ai/terraform-provider-kixel/pull/60#issuecomment-8173310263)
+— Keep `kixel_project.name` `Optional+Computed` with `UseStateForUnknown()`.
+A static `"Project"` default would rename imported or dashboard-renamed
+projects when `name` is omitted. Requiring a name would break
+`resource "kixel_project" "app" {}`.
 
 Implementation:
 
@@ -106,17 +104,16 @@ Implementation:
     (`"live/"`, `"/live"`, `"/"`), plan-time errors on both `true -> false` and
     `false -> true` `force_destroy` changes alongside `prefix` replacement, and
     stable `updated_at` on `force_destroy`-only updates.
-- **`kixel_project` non-empty `name` validator and explicit `"Project"` default (`internal/provider/project_resource.go`):**
-  - Add `stringvalidator.LengthAtLeast(1)` alongside
-    `trimmedStringValidator{name: "project name"}` on `name` so `name = ""`
-    fails at validate/plan time rather than crashing post-create when `/v1`
-    rewrites blank names to `"Project"`.
-  - Replace `UseStateForUnknown()` on `name` with
-    `Default: stringdefault.StaticString("Project")` (matching `/v1`'s
-    `DEFAULT_NAME` and `kixel_auth_endpoint.timeout_ms`), update its
-    `MarkdownDescription`, and add tests in `internal/provider/mock_test.go`
-    covering `name = ""` rejection, omitted `name` planning `"Project"` before
-    apply, and removing `name` converging back to `"Project"`.
+- **`kixel_project.name` validation (`internal/provider/project_resource.go`)**
+  - Add `stringvalidator.LengthAtLeast(1)` alongside the existing
+    `trimmedStringValidator`. An explicit `name = ""` would otherwise be
+    rewritten to `"Project"` by `/v1` on create, leaving Terraform with an
+    inconsistent result. Keep the API in charge of naming new projects when
+    `name` is omitted.
+  - In `internal/provider/mock_test.go`, verify that empty and whitespace-only
+    names fail before apply, an empty resource block accepts the API-assigned
+    name, and omitting or removing `name` after import or a dashboard rename
+    yields an empty plan and no rename request.
 - Regenerate `docs/` with `just docs`.
 
 Verification: `just ci` passes with zero `docs/` or `examples/` drift, and the
@@ -126,3 +123,4 @@ new offline Terraform CLI and protocol validation tests cover every guard above.
 
 - [Harden rotation version/overlap guards, origin stability, and auth-endpoint create safety](/quest/m0/harden-rotation-and-auth-create-guards.md) - companion pre-`v0.1.0` anti-misuse guards for secret rotation and auth endpoints
 - [Require HTTPS for non-loopback endpoints and surface billingUrl and grant errors](/quest/m0/harden-client-tls-and-error-contracts.md) - companion pre-`v0.1.0` client TLS and error-contract hardening
+- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - requires these guards before tagging

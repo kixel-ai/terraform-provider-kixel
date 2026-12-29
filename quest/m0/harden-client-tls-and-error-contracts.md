@@ -12,7 +12,8 @@ Decided 2026-12-28 (afk, `/quest-afk`):
 
 - ✅ Restrict `http://` in `client.ValidateEndpoint` strictly to exact
   lowercase `localhost` or a loopback IP literal (`127.0.0.1`, `::1`, or any
-  `netip.Addr.IsLoopback()`) and require `https://` for all other hosts —
+  `netip.Addr.IsLoopback()`) and require `https://` for all other hosts
+  with no opt-out, as confirmed by the maintainer on PR #60 —
   fails closed at `terraform validate`/`Configure` before a typo like
   `http://api.kixel.ai/v1` (or a proxy-routed `LOCALHOST` / `localhost.`)
   transmits `Authorization: Bearer kixel_...` in cleartext on the wire
@@ -82,3 +83,4 @@ new client and provider tests pass.
 ## Related
 
 - [Fail closed on recording-rule replacement, signing-key mode switches, and prefix/name drift](/quest/m0/fail-closed-plan-and-drift-guards.md) - companion pre-`v0.1.0` fail-closed plan guards
+- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - requires these guards before tagging
