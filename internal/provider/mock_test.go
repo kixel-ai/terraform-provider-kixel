@@ -450,7 +450,10 @@ func TestContractValidators(t *testing.T) {
 		"signing_key":    {"algorithm": "FUTURE"},
 		"webhook":        {"url": "https://hooks.example.com", "events": []tftypes.Value{tftypes.NewValue(tftypes.String, "future.event")}},
 		"bucket":         {"endpoint": "https://s3.example.com", "bucket": "recordings", "access_key_id": "key", "secret_access_key": "secret"},
-		"recording_rule": {"bucket_id": "b", "retention_days": 3651},
+		"recording_rule": {"hls": map[string]tftypes.Value{
+			"bucket_id":      tftypes.NewValue(tftypes.String, "b"),
+			"retention_days": tftypes.NewValue(tftypes.Number, 3651),
+		}},
 	} {
 		t.Run(kind, func(t *testing.T) {
 			id := "project_id"
