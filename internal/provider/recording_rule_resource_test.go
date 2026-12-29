@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -326,4 +327,52 @@ resource "kixel_recording_rule" "test" {
 			{Config: config(true), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
 		},
 	})
+}
+
+func TestOfflineRecordingRuleReplacement(t *testing.T) {
+	const addr = "kixel_recording_rule.test"
+	mux := http.NewServeMux()
+	rule := func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"id":"r","prefix":"live","format":"archive","retentionDays":7,"transcribe":false,"enabled":true,"createdAt":"created","updatedAt":"original"}`))
+	}
+	mux.HandleFunc("POST /v1/projects/p/recording/rules", rule)
+	mux.HandleFunc("GET /v1/projects/p/recording/rules/r", rule)
+	mux.HandleFunc("DELETE /v1/projects/p/recording/rules/r", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	config := func(project, prefix, force string) string {
+		return fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_recording_rule" "test" {
+  project_id = %q
+  prefix = %q
+  archive = {}
+  force_destroy = %s
+}`, server.URL+"/v1", project, prefix, force)
+	}
+	toggle := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+		plancheck.ExpectResourceAction(addr, plancheck.ResourceActionUpdate),
+		plancheck.ExpectKnownValue(addr, tfjsonpath.New("updated_at"), knownvalue.StringExact("original")),
+	}}
+	refused := regexp.MustCompile(`Cannot change force_destroy during replacement`)
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, PreventPostDestroyRefresh: true, Steps: []resource.TestStep{
+		{Config: config("p", "live", "false")},
+		{Config: config("p", "new", "true"), PlanOnly: true, ExpectError: refused},
+		{Config: config("other", "live", "true"), PlanOnly: true, ExpectError: refused},
+		{Config: config("p", "new", `timestamp() != ""`), PlanOnly: true, ExpectError: refused},
+		{Config: strings.Replace(config("p", "live", "true"), "archive = {}", `archive = timestamp() != "" ? {} : null`, 1),
+			PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPreRefresh: []plancheck.PlanCheck{
+				plancheck.ExpectUnknownValue(addr, tfjsonpath.New("updated_at")),
+			}}},
+		{Config: config("p", "live", "true"), ConfigPlanChecks: toggle},
+		{Config: config("p", "new", "false"), PlanOnly: true, ExpectError: regexp.MustCompile(`(?s)force_destroy = true.*recordings.*would be deleted.*Apply force_destroy alone\s+first`)},
+		{Config: config("p", "live", "false"), ConfigPlanChecks: toggle},
+		{Config: config("p", "new", "false"), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPreRefresh: []plancheck.PlanCheck{
+			plancheck.ExpectResourceAction(addr, plancheck.ResourceActionReplace),
+		}}},
+	}})
 }
