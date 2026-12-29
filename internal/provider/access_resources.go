@@ -459,7 +459,7 @@ func (r *authEndpointResource) Update(ctx context.Context, req resource.UpdateRe
 		var endpoint client.AuthEndpoint
 		err := r.client.Do(ctx, client.Request{
 			Method: http.MethodPut, Path: endpointPath,
-			Body: authEndpointBody(&plan), Safe: true, Out: &endpoint,
+			Body: authEndpointBody(&plan), IdempotencyKey: client.NewIdempotencyKey(), Out: &endpoint,
 		})
 		if err != nil {
 			resp.Diagnostics.AddError("Updating auth endpoint", err.Error())

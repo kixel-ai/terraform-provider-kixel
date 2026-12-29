@@ -65,6 +65,5 @@ references and zero-diff `archive` ↔ `hls` transitions.
 
 ## Related
 
-- [Move bucket credentials to WriteOnly and fix auth endpoint Update retry](/quest/m0/write-only-bucket-secrets.md) - parallel pre-`v0.1.0` schema cleanup
 - [Prune policy and enum validators to drift traps only](/quest/m0/prune-policy-validators.md) - parallel pre-`v0.1.0` validator cleanup
 - [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - validates final `v0.1.0` examples and docs after schema cleanups land

@@ -39,6 +39,7 @@ type bucketResourceModel struct {
 	Readable             types.Bool   `tfsdk:"readable"`
 	AccessKeyID          types.String `tfsdk:"access_key_id"`
 	SecretAccessKey      types.String `tfsdk:"secret_access_key"`
+	CredentialsVersion   types.String `tfsdk:"credentials_version"`
 	CredentialsUpdatedAt types.String `tfsdk:"credentials_updated_at"`
 	CreatedAt            types.String `tfsdk:"created_at"`
 	UpdatedAt            types.String `tfsdk:"updated_at"`
@@ -53,7 +54,7 @@ func (r *bucketResource) Metadata(_ context.Context, req resource.MetadataReques
 func (r *bucketResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "A customer-owned S3-compatible bucket for HLS recordings.\n\nChanging `project_id`, `endpoint`, `bucket`, or `region` replaces the bucket. Deletion fails while any active recording rule or pending transcription references the bucket, so move recording rules first or set `lifecycle { create_before_destroy = true }`.\n\nCredentials rotate in place and are never returned by the API. If a rotation loses its response, apply the new pair again before revoking the old pair.",
+		MarkdownDescription: "A customer-owned S3-compatible bucket for HLS recordings.\n\nChanging `project_id`, `endpoint`, `bucket`, or `region` replaces the bucket. Deletion fails while any active recording rule or pending transcription references the bucket, so move recording rules first or set `lifecycle { create_before_destroy = true }`.\n\nWrite-only credentials require Terraform >= 1.11 or OpenTofu >= 1.11. Use ephemeral inputs to keep credentials out of saved plans and state. To rotate in place, supply the new pair and change `credentials_version`. If a rotation loses its response, apply the new pair again before revoking the old pair.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID. Changing this replaces the bucket.", Required: true, PlanModifiers: replace},
 			"id":         schema.StringAttribute{MarkdownDescription: "Bucket ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
@@ -76,14 +77,18 @@ func (r *bucketResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			},
 			"readable": schema.BoolAttribute{MarkdownDescription: "Whether playback may read recordings from this bucket. Defaults to `false`. Cannot be disabled while a recording or transcription still requires read access.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
 			"access_key_id": schema.StringAttribute{
-				MarkdownDescription: "S3 access key ID (1 to 256 visible ASCII characters). Updates rotate credentials in place.", Required: true, Sensitive: true,
+				MarkdownDescription: "S3 access key ID (1 to 256 visible ASCII characters). Write-only.", Required: true, WriteOnly: true, Sensitive: true,
 				Validators: []validator.String{stringvalidator.LengthBetween(1, 256), stringvalidator.RegexMatches(regexp.MustCompile(`^[!-~]+$`), "must contain visible ASCII characters only")},
 			},
 			"secret_access_key": schema.StringAttribute{
-				MarkdownDescription: "S3 secret access key (1 to 256 visible ASCII characters). Updates rotate credentials in place.", Required: true, Sensitive: true,
+				MarkdownDescription: "S3 secret access key (1 to 256 visible ASCII characters). Write-only.", Required: true, WriteOnly: true, Sensitive: true,
 				Validators: []validator.String{stringvalidator.LengthBetween(1, 256), stringvalidator.RegexMatches(regexp.MustCompile(`^[!-~]+$`), "must contain visible ASCII characters only")},
 			},
-			"credentials_updated_at": schema.StringAttribute{MarkdownDescription: "When credentials were last saved, RFC 3339.", Computed: true},
+			"credentials_version": schema.StringAttribute{
+				MarkdownDescription: "A non-secret version stored in state. Creation records the initial version. Set or change it on an existing bucket to rotate both credentials. Removing it or changing the keys alone does not rotate them. Omit it when importing to keep the existing credentials.",
+				Optional:            true,
+			},
+			"credentials_updated_at": schema.StringAttribute{MarkdownDescription: "When credentials were last saved, RFC 3339.", Computed: true, PlanModifiers: []planmodifier.String{useStateUnlessRotating("credentials_version")}},
 			"created_at":             schema.StringAttribute{MarkdownDescription: "Creation time, RFC 3339.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"updated_at":             schema.StringAttribute{MarkdownDescription: "Last update time, RFC 3339.", Computed: true},
 		},
@@ -95,15 +100,16 @@ func (r *bucketResource) Configure(_ context.Context, req resource.ConfigureRequ
 }
 
 func (r *bucketResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan bucketResourceModel
+	var plan, config bucketResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	body := map[string]any{
 		"endpoint": plan.Endpoint.ValueString(), "bucket": plan.Bucket.ValueString(), "region": plan.Region.ValueString(),
 		"prefix": plan.Prefix.ValueString(), "readable": plan.Readable.ValueBool(),
-		"accessKeyId": plan.AccessKeyID.ValueString(), "secretAccessKey": plan.SecretAccessKey.ValueString(),
+		"accessKeyId": config.AccessKeyID.ValueString(), "secretAccessKey": config.SecretAccessKey.ValueString(),
 	}
 	var out client.Bucket
 	err := r.client.Do(ctx, client.Request{Method: http.MethodPost, Path: projectPath(plan.ProjectID.ValueString(), "buckets"), Body: body, IdempotencyKey: client.NewIdempotencyKey(), Out: &out})
@@ -158,27 +164,29 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 			addBucketUpdateError(&resp.Diagnostics, "Updating bucket", err, !plan.Readable.ValueBool() && state.Readable.ValueBool())
 			return
 		}
-		// The PATCH does not rotate credentials. Preserve the last confirmed
-		// pair even if a subsequent PUT fails.
 		setBucketState(&state, &out)
+	}
+
+	if rotationRequested(plan.CredentialsVersion, state.CredentialsVersion) {
+		// Keep a successful PATCH and the prior version if rotation fails.
 		resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+		var config bucketResourceModel
+		resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
-	}
-
-	if !plan.AccessKeyID.Equal(state.AccessKeyID) || !plan.SecretAccessKey.Equal(state.SecretAccessKey) {
 		var out client.Bucket
 		err := r.client.Do(ctx, client.Request{Method: http.MethodPut, Path: path + "/credentials", Body: map[string]any{
-			"accessKeyId": plan.AccessKeyID.ValueString(), "secretAccessKey": plan.SecretAccessKey.ValueString(),
+			"accessKeyId": config.AccessKeyID.ValueString(), "secretAccessKey": config.SecretAccessKey.ValueString(),
 		}, Safe: true, Out: &out})
 		if err != nil {
 			resp.Diagnostics.AddError("Rotating bucket credentials", err.Error())
 			return
 		}
-		setBucketState(&plan, &out)
-		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+		setBucketState(&state, &out)
 	}
+	state.CredentialsVersion = plan.CredentialsVersion
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
 func (r *bucketResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

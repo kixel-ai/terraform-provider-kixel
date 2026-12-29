@@ -18,7 +18,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
@@ -271,7 +273,15 @@ func resourceSchema(t *testing.T, r frameworkresource.Resource) resourceschema.S
 	return response.Schema
 }
 
-func TestOfflineBucketPartialRotationState(t *testing.T) {
+func TestOfflineBucketFailedRotation(t *testing.T) {
+	for _, patch := range []bool{false, true} {
+		t.Run(fmt.Sprintf("patch_%t", patch), func(t *testing.T) {
+			testBucketFailedRotation(t, patch)
+		})
+	}
+}
+
+func testBucketFailedRotation(t *testing.T, patch bool) {
 	calls := []string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
@@ -285,6 +295,10 @@ func TestOfflineBucketPartialRotationState(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"id":"b","endpoint":"https://s3.example.com","bucket":"recordings","region":"us","prefix":"new/","readable":true,"credentialsUpdatedAt":"old","createdAt":"created","updatedAt":"patched"}`))
 		case http.MethodPut:
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !reflect.DeepEqual(body, map[string]any{"accessKeyId": "new-key", "secretAccessKey": "new-secret"}) {
+				t.Errorf("credential body = %#v, err = %v", body, err)
+			}
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"code":"invalid","message":"bad credentials"}`))
 		default:
@@ -300,21 +314,36 @@ func TestOfflineBucketPartialRotationState(t *testing.T) {
 	r.client = c
 	s := resourceSchema(t, r)
 	state := nullResourceState(t, s)
-	old := bucketResourceModel{ProjectID: types.StringValue("p"), ID: types.StringValue("b"), Endpoint: types.StringValue("https://s3.example.com"), Bucket: types.StringValue("recordings"), Region: types.StringValue("us"), Prefix: types.StringValue("old/"), Readable: types.BoolValue(false), AccessKeyID: types.StringValue("old-key"), SecretAccessKey: types.StringValue("old-secret"), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("old"), CredentialsUpdatedAt: types.StringValue("old")}
+	old := bucketResourceModel{
+		ProjectID: types.StringValue("p"), ID: types.StringValue("b"),
+		Endpoint: types.StringValue("https://s3.example.com"), Bucket: types.StringValue("recordings"),
+		Region: types.StringValue("us"), Prefix: types.StringValue("old/"), Readable: types.BoolValue(false),
+		CredentialsVersion: types.StringValue("v1"), CredentialsUpdatedAt: types.StringValue("old"),
+		CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("old"),
+	}
 	if diags := state.Set(context.Background(), &old); diags.HasError() {
 		t.Fatalf("state: %v", diags)
 	}
 	plan := nullResourcePlan(t, s)
 	newModel := old
-	newModel.Prefix = types.StringValue("new/")
-	newModel.Readable = types.BoolValue(true)
-	newModel.AccessKeyID = types.StringValue("new-key")
-	newModel.SecretAccessKey = types.StringValue("new-secret")
+	if patch {
+		newModel.Prefix = types.StringValue("new/")
+		newModel.Readable = types.BoolValue(true)
+	}
+	newModel.CredentialsVersion = types.StringValue("v2")
+	newModel.CredentialsUpdatedAt = types.StringUnknown()
+	newModel.UpdatedAt = types.StringUnknown()
 	if diags := plan.Set(context.Background(), &newModel); diags.HasError() {
 		t.Fatalf("plan: %v", diags)
 	}
+	config := nullResourcePlan(t, s)
+	newModel.AccessKeyID = types.StringValue("new-key")
+	newModel.SecretAccessKey = types.StringValue("new-secret")
+	if diags := config.Set(t.Context(), &newModel); diags.HasError() {
+		t.Fatalf("config: %v", diags)
+	}
 	response := &frameworkresource.UpdateResponse{State: state}
-	r.Update(context.Background(), frameworkresource.UpdateRequest{Plan: plan, State: state}, response)
+	r.Update(t.Context(), frameworkresource.UpdateRequest{Plan: plan, State: state, Config: tfsdk.Config{Raw: config.Raw, Schema: s}}, response)
 	if !response.Diagnostics.HasError() {
 		t.Fatal("expected credential rotation error")
 	}
@@ -322,11 +351,14 @@ func TestOfflineBucketPartialRotationState(t *testing.T) {
 	if diags := response.State.Get(context.Background(), &got); diags.HasError() {
 		t.Fatalf("result state: %v", diags)
 	}
-	if got.Prefix.ValueString() != "new/" || !got.Readable.ValueBool() || got.UpdatedAt.ValueString() != "patched" || !got.AccessKeyID.Equal(old.AccessKeyID) || !got.SecretAccessKey.Equal(old.SecretAccessKey) {
-		t.Fatalf("partial state = %#v", got)
+	want := old
+	wantCalls := []string{"PUT /v1/projects/p/buckets/b/credentials"}
+	if patch {
+		want.Prefix, want.Readable, want.UpdatedAt = newModel.Prefix, newModel.Readable, types.StringValue("patched")
+		wantCalls = append([]string{"PATCH /v1/projects/p/buckets/b"}, wantCalls...)
 	}
-	if len(calls) != 2 || calls[0] != "PATCH /v1/projects/p/buckets/b" || calls[1] != "PUT /v1/projects/p/buckets/b/credentials" {
-		t.Fatalf("calls = %v", calls)
+	if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(calls, wantCalls) {
+		t.Fatalf("partial state = %#v, calls = %v", got, calls)
 	}
 }
 
@@ -378,39 +410,6 @@ func TestOfflineRecordingRuleForceDestroyBatchesAndDisablesFirst(t *testing.T) {
 	}
 	if len(calls) != 4 || calls[0] != "PATCH /v1/projects/p/recording/rules/r?" {
 		t.Fatalf("calls = %v", calls)
-	}
-}
-
-func TestOfflineCredentialOnlyRotationSkipsPatch(t *testing.T) {
-	var calls []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls = append(calls, r.Method+" "+r.URL.Path)
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"code":"invalid","message":"bad credentials"}`))
-	}))
-	defer server.Close()
-	c, err := client.New(server.URL+"/v1", "token", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := &bucketResource{}
-	r.client = c
-	s := resourceSchema(t, r)
-	state := nullResourceState(t, s)
-	old := bucketResourceModel{ProjectID: types.StringValue("p"), ID: types.StringValue("b"), Endpoint: types.StringValue("https://s3.example.com"), Bucket: types.StringValue("recordings"), Region: types.StringValue("us"), Prefix: types.StringValue("old/"), Readable: types.BoolValue(false), AccessKeyID: types.StringValue("old-key"), SecretAccessKey: types.StringValue("old-secret"), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("old"), CredentialsUpdatedAt: types.StringValue("old")}
-	if diags := state.Set(context.Background(), &old); diags.HasError() {
-		t.Fatalf("state: %v", diags)
-	}
-	plan := nullResourcePlan(t, s)
-	changed := old
-	changed.SecretAccessKey = types.StringValue("new-secret")
-	if diags := plan.Set(context.Background(), &changed); diags.HasError() {
-		t.Fatalf("plan: %v", diags)
-	}
-	response := &frameworkresource.UpdateResponse{State: state}
-	r.Update(context.Background(), frameworkresource.UpdateRequest{Plan: plan, State: state}, response)
-	if !response.Diagnostics.HasError() || len(calls) != 1 || calls[0] != "PUT /v1/projects/p/buckets/b/credentials" {
-		t.Fatalf("diagnostics=%v calls=%v", response.Diagnostics, calls)
 	}
 }
 
@@ -475,7 +474,7 @@ func TestOfflineBucketAndRuleLifecycle(t *testing.T) {
 		{"retentionDays": 7.0},
 		{"bucketId": "b", "format": "hls", "retentionDays": nil},
 	}
-	var rotated bool
+	var patched, rotated bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -497,8 +496,14 @@ func TestOfflineBucketAndRuleLifecycle(t *testing.T) {
 				bucket[key] = body[key]
 			}
 		case "GET " + base + "buckets/b":
+		case "PATCH " + base + "buckets/b":
+			if patched || !reflect.DeepEqual(body, map[string]any{"prefix": "live/"}) {
+				t.Errorf("unexpected bucket patch: %v", body)
+			}
+			patched = true
+			bucket["prefix"], bucket["updatedAt"] = "live/", "patched"
 		case "PUT " + base + "buckets/b/credentials":
-			if rotated || !reflect.DeepEqual(body, map[string]any{"accessKeyId": "key", "secretAccessKey": "second"}) {
+			if !patched || rotated || !reflect.DeepEqual(body, map[string]any{"accessKeyId": "key", "secretAccessKey": "second"}) {
 				t.Errorf("unexpected rotation")
 			}
 			rotated = true
@@ -540,28 +545,47 @@ func TestOfflineBucketAndRuleLifecycle(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	config := func(secret, ruleConfig string) string {
+	config := func(bucketConfig, ruleConfig string) string {
 		return fmt.Sprintf(`
 provider "kixel" {
   token = "kixel_test"
   endpoint = %q
+}
+variable "access_key_id" {
+  type = string
+  ephemeral = true
+  default = "key"
 }
 resource "kixel_bucket" "test" {
   project_id = "p"
   endpoint = "https://s3.example.com"
   bucket = "recordings"
   region = "us"
-  access_key_id = "key"
-  secret_access_key = %q
+  access_key_id = var.access_key_id
+  %s
 }
 resource "kixel_recording_rule" "test" {
   project_id = "p"
   prefix = "live"
   %s
 }
-`, server.URL+"/v1", secret, ruleConfig)
+`, server.URL+"/v1", bucketConfig, ruleConfig)
 	}
+	const first = `secret_access_key = "first"
+  credentials_version = "v1"`
+	const unversioned = `secret_access_key = "second"`
+	const patchedConfig = unversioned + `
+  prefix = "live/"`
+	const second = patchedConfig + `
+  credentials_version = "v2"`
 	const byob = "bucket_id = kixel_bucket.test.id"
+	noKeys := resource.ComposeAggregateTestCheckFunc(
+		resource.TestCheckNoResourceAttr(bucketAddr, "access_key_id"),
+		resource.TestCheckNoResourceAttr(bucketAddr, "secret_access_key"),
+	)
+	keepTimestamp := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+		plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("credentials_updated_at"), knownvalue.StringExact("created")),
+	}}
 	hls := resource.ComposeAggregateTestCheckFunc(
 		resource.TestCheckResourceAttr(ruleAddr, "format", "hls"),
 		resource.TestCheckResourceAttrPair(ruleAddr, "bucket_id", bucketAddr, "id"),
@@ -569,21 +593,37 @@ resource "kixel_recording_rule" "test" {
 	)
 	update := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(ruleAddr, plancheck.ResourceActionUpdate)}}
 	steps := []resource.TestStep{
-		{Config: config("first", byob), Check: hls},
-		{ResourceName: bucketAddr, ImportState: true, ImportStateId: "p/b", ImportStateVerify: true, ImportStateVerifyIgnore: []string{"access_key_id", "secret_access_key"}},
-		{Config: config("second", byob), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+		{Config: config(first, byob), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+			plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("access_key_id"), knownvalue.Null()),
+			plancheck.ExpectKnownValue(bucketAddr, tfjsonpath.New("secret_access_key"), knownvalue.Null()),
+		}}, Check: resource.ComposeAggregateTestCheckFunc(hls, noKeys, resource.TestCheckResourceAttr(bucketAddr, "credentials_version", "v1"))},
+		{Config: config(unversioned, byob), ConfigPlanChecks: keepTimestamp, Check: resource.TestCheckNoResourceAttr(bucketAddr, "credentials_version")},
+		{ResourceName: bucketAddr, ImportState: true, ImportStateId: "p/b", ImportStateVerify: true},
+		{Config: config(unversioned, byob), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+		{Config: config(patchedConfig, byob), ConfigPlanChecks: keepTimestamp, Check: resource.TestCheckResourceAttr(bucketAddr, "updated_at", "patched")},
+		{Config: config(second, byob), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+			plancheck.ExpectUnknownValue(bucketAddr, tfjsonpath.New("credentials_updated_at")),
 			plancheck.ExpectResourceAction(bucketAddr, plancheck.ResourceActionUpdate), plancheck.ExpectResourceAction(ruleAddr, plancheck.ResourceActionNoop),
-		}}, Check: resource.TestCheckResourceAttr(bucketAddr, "credentials_updated_at", "rotated")},
-		{Config: config("second", "retention_days = 30"), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(ruleAddr, "format", "archive")},
-		{Config: config("second", ""), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
+		}}, Check: resource.ComposeAggregateTestCheckFunc(noKeys, resource.TestCheckResourceAttr(bucketAddr, "credentials_updated_at", "rotated"), resource.TestCheckResourceAttr(bucketAddr, "credentials_version", "v2"))},
+		{Config: config(second, "retention_days = 30"), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(ruleAddr, "format", "archive")},
+		{Config: config(second, ""), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
 			resource.TestCheckResourceAttr(ruleAddr, "retention_days", "7"),
 			resource.TestCheckResourceAttr(ruleAddr, "refusal.reason", "payment_required"),
 		)},
-		{Config: config("second", byob), ConfigPlanChecks: update, Check: hls},
+		{Config: config(second, byob), ConfigPlanChecks: update, Check: hls},
+		{
+			Config: config(patchedConfig+"\n  credentials_version = terraform_data.version.output", byob) +
+				`resource "terraform_data" "version" { input = "v3" }`,
+			PlanOnly: true, ExpectNonEmptyPlan: true,
+			ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPreRefresh: []plancheck.PlanCheck{
+				plancheck.ExpectUnknownValue(bucketAddr, tfjsonpath.New("credentials_version")),
+				plancheck.ExpectUnknownValue(bucketAddr, tfjsonpath.New("credentials_updated_at")),
+			}},
+		},
 	}
 	for _, edit := range [][2]string{{"s3.example.com", "s3.example.org"}, {`bucket = "recordings"`, `bucket = "other"`}, {`region = "us"`, `region = "eu"`}} {
 		steps = append(steps, resource.TestStep{
-			Config: strings.Replace(config("second", byob), edit[0], edit[1], 1), PlanOnly: true, ExpectNonEmptyPlan: true,
+			Config: strings.Replace(config(second, byob), edit[0], edit[1], 1), PlanOnly: true, ExpectNonEmptyPlan: true,
 			ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPreRefresh: []plancheck.PlanCheck{plancheck.ExpectResourceAction(bucketAddr, plancheck.ResourceActionReplace)}},
 		})
 	}
