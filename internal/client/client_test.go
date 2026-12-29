@@ -487,15 +487,17 @@ func TestMidBodyEOF(t *testing.T) {
 }
 
 func TestOversizedResponseRejected(t *testing.T) {
+	const responseLimit = 1024
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = fmt.Fprint(w, strings.Repeat("x", maxResponseBytes+1))
+		_, _ = fmt.Fprint(w, strings.Repeat("x", responseLimit+1))
 	}))
 	t.Cleanup(ts.Close)
 	c, err := New(ts.URL+"/v1", "kixel_test", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.maxResponseBytes = responseLimit
 	err = c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
 	if err == nil || !strings.Contains(err.Error(), "exceeds 16 MiB") {
 		t.Fatalf("err = %v, want oversized body error", err)

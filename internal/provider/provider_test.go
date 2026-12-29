@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -40,7 +41,28 @@ func testProjectName() string {
 }
 
 func TestMain(m *testing.M) {
+	if !terraformSweepRequested() && os.Getenv("TF_ACC_TERRAFORM_PATH") == "" && os.Getenv("TF_ACC_TERRAFORM_VERSION") == "" {
+		if _, err := exec.LookPath("terraform"); err != nil {
+			fmt.Fprintln(os.Stderr, "Terraform CLI is required for provider tests. Run via just check, just ci, or nix develop, or set TF_ACC_TERRAFORM_PATH.")
+			os.Exit(1)
+		}
+	}
 	resource.TestMain(m)
+}
+
+func terraformSweepRequested() bool {
+	for _, arg := range os.Args[1:] {
+		if arg == "-sweep" || strings.HasPrefix(arg, "-sweep=") {
+			return true
+		}
+	}
+	return false
+}
+
+func unitParallelTest(t *testing.T, tc resource.TestCase) {
+	t.Helper()
+	t.Parallel()
+	resource.UnitTest(t, tc)
 }
 
 func init() {

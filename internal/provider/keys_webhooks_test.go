@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"regexp"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
@@ -127,6 +129,7 @@ func TestKeysWebhooksHTTPFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.SetRetryBaseWait(0)
 	err = c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: "/projects/p1/keys/k1"})
 	if !client.IsNotFound(err) {
 		t.Fatalf("404 error = %v", err)
@@ -228,7 +231,7 @@ func TestKeysWebhooksProviderCRUD(t *testing.T) {
 	}))
 	defer server.Close()
 
-	resource.UnitTest(t, resource.TestCase{
+	unitParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
 			{
@@ -292,17 +295,38 @@ resource "kixel_webhook" "hook" {
 }
 
 func TestWebhookInvalidConfiguration(t *testing.T) {
-	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
-		{Config: `provider "kixel" {
-  token = "kixel_test"
-  endpoint = "https://example.com/v1"
-}
-resource "kixel_webhook" "bad" {
-  project_id = "p1"
-  url = "https://203.0.113.7/hook"
-  events = ["billing.created"]
-}`, ExpectError: regexp.MustCompile("Invalid")},
-	}})
+	server, err := factories["kixel"]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemas, err := server.GetProviderSchema(t.Context(), &tfprotov6.GetProviderSchemaRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := schemas.ResourceSchemas["kixel_webhook"]
+	values := map[string]tftypes.Value{}
+	fields := map[string]any{
+		"project_id": "p1",
+		"url":        "https://203.0.113.7/hook",
+		"events":     []tftypes.Value{tftypes.NewValue(tftypes.String, "billing.created")},
+	}
+	for _, attribute := range schema.Block.Attributes {
+		values[attribute.Name] = tftypes.NewValue(attribute.ValueType(), fields[attribute.Name])
+	}
+	config, err := tfprotov6.NewDynamicValue(schema.ValueType(), tftypes.NewValue(schema.ValueType(), values))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := server.ValidateResourceConfig(t.Context(), &tfprotov6.ValidateResourceConfigRequest{TypeName: "kixel_webhook", Config: &config})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, diagnostic := range resp.Diagnostics {
+		if diagnostic.Severity == tfprotov6.DiagnosticSeverityError && strings.Contains(diagnostic.Summary+" "+diagnostic.Detail, "Invalid") {
+			return
+		}
+	}
+	t.Fatalf("expected invalid webhook configuration diagnostic, got %v", resp.Diagnostics)
 }
 
 func pointer(s string) *string { return &s }
@@ -366,6 +390,7 @@ func bodyString(body map[string]any, key string) string {
 }
 
 func TestKeysWebhooksPostImport(t *testing.T) {
+	t.Parallel()
 	t.Run("signing key", func(t *testing.T) {
 		server, api := newPostImportServer(t, "key")
 		defer server.Close()
@@ -380,7 +405,7 @@ resource "kixel_signing_key" "test" {
   label = %q
 }`, server.URL+"/v1", jwk, label)
 		}
-		resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 			{ResourceName: "kixel_signing_key.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/k1", Config: config("", `{"kty":"EC","alg":"ES256","x":"x"}`)},
 			{Config: config("after-import", `{ "x": "x", "alg": "ES256", "kty": "EC" }`)},
 			{Config: config("after-import", `{ "x": "x", "alg": "ES256", "kty": "EC" }`), PlanOnly: true, PreConfig: func() { api.mu.Lock(); api.missing = true; api.mu.Unlock() }, ExpectNonEmptyPlan: true},
@@ -406,7 +431,7 @@ resource "kixel_webhook" "test" {
   events = ["recording.ready"]
 }`, server.URL+"/v1", url)
 		}
-		resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 			{ResourceName: "kixel_webhook.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/h1", Config: config("https://hooks.example.com/path")},
 			{Config: config("https://hooks.example.com/changed")},
 			{Config: config("https://hooks.example.com/changed"), PlanOnly: true, PreConfig: func() { api.mu.Lock(); api.origin = "https://other.example.com"; api.mu.Unlock() }, ExpectNonEmptyPlan: true},

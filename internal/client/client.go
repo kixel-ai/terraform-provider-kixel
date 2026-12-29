@@ -41,6 +41,14 @@ type Client struct {
 	attempts int
 	baseWait time.Duration
 	maxWait  time.Duration
+
+	maxResponseBytes int64
+}
+
+// SetRetryBaseWait configures the base delay used before retrying a request.
+// It is useful for deterministic tests that exercise retry behavior.
+func (c *Client) SetRetryBaseWait(wait time.Duration) {
+	c.baseWait = wait
 }
 
 func New(endpoint, token, userAgent string) (*Client, error) {
@@ -60,9 +68,10 @@ func New(endpoint, token, userAgent string) (*Client, error) {
 				return http.ErrUseLastResponse
 			},
 		},
-		attempts: 6,
-		baseWait: 200 * time.Millisecond,
-		maxWait:  30 * time.Second,
+		attempts:         6,
+		baseWait:         200 * time.Millisecond,
+		maxWait:          30 * time.Second,
+		maxResponseBytes: maxResponseBytes,
 	}, nil
 }
 
@@ -181,9 +190,9 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 				_ = res.Body.Close()
 				return redirectError(res, c.token)
 			}
-			data, err = io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+			data, err = io.ReadAll(io.LimitReader(res.Body, c.maxResponseBytes+1))
 			_ = res.Body.Close()
-			if len(data) > maxResponseBytes {
+			if int64(len(data)) > c.maxResponseBytes {
 				return fmt.Errorf("%s %s: response body exceeds 16 MiB", r.Method, r.Path)
 			}
 			floor = retryAfter(res.Header)

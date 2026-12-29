@@ -258,7 +258,7 @@ resource "kixel_auth_endpoint" "test" {
   timeout_ms = 1000
 }
 `, server.URL+"/v1")
-	resource.Test(t, resource.TestCase{
+	unitParallelTest(t, resource.TestCase{
 		IsUnitTest:                true,
 		ProtoV6ProviderFactories:  factories,
 		PreventPostDestroyRefresh: true,
@@ -366,7 +366,7 @@ resource "kixel_project" "test" {
   name = "Demo"
 }
 `, server.URL+"/v1")
-	resource.Test(t, resource.TestCase{
+	unitParallelTest(t, resource.TestCase{
 		IsUnitTest:               true,
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
@@ -392,6 +392,7 @@ resource "kixel_project" "test" {
 }
 
 func TestMockV1DeleteDiagnostics(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		status  int
@@ -416,7 +417,7 @@ resource "kixel_project" "test" {
   name = "Demo"
 }
 `, server.URL+"/v1")
-			resource.Test(t, resource.TestCase{
+			unitParallelTest(t, resource.TestCase{
 				IsUnitTest:               true,
 				ProtoV6ProviderFactories: factories,
 				Steps: []resource.TestStep{

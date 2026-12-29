@@ -19,6 +19,7 @@ import (
 )
 
 func TestSecretRotation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		kind, path, create, update string
 	}{
@@ -152,7 +153,7 @@ resource %q "test" {
 					resource.TestCheckResourceAttr(addr, "origin", "https://"+host+".example.com"),
 				)
 			}
-			resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+			unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 				{
 					Config:      config("one", "recording.ready", v1+"\n  secret_rotation_overlap_seconds = -1"),
 					ExpectError: regexp.MustCompile("between 0 and 604800"),
@@ -278,7 +279,7 @@ resource "kixel_auth_endpoint" "test" {
 }`, server.URL+"/v1", settings)
 	}
 	const addr = "kixel_auth_endpoint.test"
-	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 		{Config: config(""), Check: resource.TestCheckResourceAttr(addr, "secret", "initial")},
 		{Config: config("timeout_ms = 1000"), ExpectError: regexp.MustCompile("Auth endpoint was recreated")},
 		{Config: config("timeout_ms = 1000"), Check: resource.TestCheckResourceAttr(addr, "secret", "recreated")},
