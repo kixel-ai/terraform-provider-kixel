@@ -80,19 +80,25 @@ Implementation:
   - Restore the outer-slash drift-trap validator on `prefix` using
     `stringvalidator.RegexMatches(regexp.MustCompile("^$|^[^/](?:.*[^/])?$"), "must be empty or have no leading or trailing '/' (unlike kixel_bucket.prefix)")`
     (no length or policy validator; `/v1` owns policy).
-  - Implement `resource.ResourceWithModifyPlan` on `recordingRuleResource`:
+  - Implement `resource.ResourceWithModifyPlan` on `recordingRuleResource`
+    (detecting planned replacement directly from the immutable attributes
+    `!plan.Prefix.Equal(state.Prefix) || !plan.ProjectID.Equal(state.ProjectID)`
+    rather than `resp.RequiresReplace`, because `terraform-plugin-framework`
+    passes an empty `resp.RequiresReplace` into `ModifyPlan` and merges
+    attribute-level replacements only afterwards):
     - When `!req.State.Raw.IsNull() && !req.Plan.Raw.IsNull()`,
-      `len(resp.RequiresReplace) > 0`, and (`plan.ForceDestroy.IsUnknown()` or
+      `!plan.Prefix.Equal(state.Prefix) || !plan.ProjectID.Equal(state.ProjectID)`,
+      and (`plan.ForceDestroy.IsUnknown()` or
       `!plan.ForceDestroy.Equal(state.ForceDestroy)`): emit an attribute error
       at `path.Root("force_destroy")` explaining that Terraform destroys the
       prior instance using state's `force_destroy` value (explicitly warning
       that recordings would be deleted when `state.ForceDestroy` is `true`) and
       instructing the caller to apply `force_destroy` alone first before
       changing `prefix` or `project_id`.
-    - When `len(resp.RequiresReplace) == 0` and only `force_destroy` changed
-      (all server fields—`prefix`, `archive`, `hls`, `transcribe`, `enabled`—
-      equal state), restore `plan.UpdatedAt = state.UpdatedAt` so local-only
-      toggles do not plan spurious `(known after apply)` diffs.
+    - When all server fields—`project_id`, `prefix`, `archive`, `hls`,
+      `transcribe`, and `enabled`—equal state and only `force_destroy` changed,
+      restore `plan.UpdatedAt = state.UpdatedAt` so local-only toggles do not
+      plan spurious `(known after apply)` diffs.
   - Update `force_destroy`'s `MarkdownDescription` to state that changing
     `force_destroy` in the same apply as a replacement is refused at plan time.
   - Add offline tests in `internal/provider/recording_rule_resource_test.go`

@@ -10,13 +10,15 @@ while naming the exact browser billing URL or missing grant per `VISION.md`.
 
 Decided 2026-12-28 (afk, `/quest-afk`):
 
-- ✅ Restrict `http://` in `client.ValidateEndpoint` strictly to loopback hosts
-  (`localhost`, `localhost.`, `127.0.0.1`, `::1`, or any
-  `netip.Addr.IsLoopback()`) and require `https://` for all non-loopback hosts
-  — fails closed at `terraform validate`/`Configure` before a typo like
-  `http://api.kixel.ai/v1` transmits `Authorization: Bearer kixel_...` in
-  cleartext on the wire (alternatives: allowing any `http://` URL and relying
-  on redirect refusal after the token was already sent, or adding an
+- ✅ Restrict `http://` in `client.ValidateEndpoint` strictly to exact
+  lowercase `localhost` or a loopback IP literal (`127.0.0.1`, `::1`, or any
+  `netip.Addr.IsLoopback()`) and require `https://` for all other hosts —
+  fails closed at `terraform validate`/`Configure` before a typo like
+  `http://api.kixel.ai/v1` (or a proxy-routed `LOCALHOST` / `localhost.`)
+  transmits `Authorization: Bearer kixel_...` in cleartext on the wire
+  (alternatives: allowing any `http://` URL and relying on redirect refusal
+  after the token was already sent, allowing case-insensitive/`localhost.`
+  hosts that Go's `httpproxy` routes through `HTTP_PROXY`, or adding an
   `allow_insecure_http` toggle which invites insecure configs).
 - ✅ Decode `billingUrl` on `client.Error` and preserve `API error: %s` on all
   resource-level `403`/`409` diagnostics — aligns directly with `VISION.md`
@@ -29,16 +31,19 @@ Implementation:
 
 - **HTTPS enforcement for non-loopback endpoints (`internal/client/client.go`):**
   - In `ValidateEndpoint`, accept `u.Scheme == "http"` only when
-    `isLoopbackHost(u.Hostname())` is true (case-insensitive `"localhost"` /
-    `"localhost."`, or `netip.ParseAddr(host)` where `addr.IsLoopback()`);
-    otherwise reject `http://` with a clear error explaining that remote
-    endpoints must use `https://` and `http://` is permitted only for localhost
-    or loopback addresses.
+    `isLoopbackHost(u.Hostname())` is true: exact lowercase `"localhost"` or
+    `netip.ParseAddr(host)` where `addr.IsLoopback()` (matching Go's
+    `httpproxy.useProxy` bypass rules so `HTTP_PROXY` cannot intercept
+    `http://LOCALHOST/...` or `http://localhost./...` with a plaintext Bearer
+    token); otherwise reject `http://` with a clear error explaining that
+    remote endpoints must use `https://` and `http://` is permitted only for
+    `localhost` or loopback IP addresses.
   - Update `internal/client/client_test.go` and
     `internal/provider/config_test.go` to verify remote `http://` URLs
-    (`http://api.kixel.ai/v1`, `http://example.test/v1`) fail while loopback
-    `http://` URLs (`localhost`, `127.0.0.1`, `[::1]`) and `https://` URLs
-    pass.
+    (`http://api.kixel.ai/v1`, `http://example.test/v1`) and non-canonical
+    localhost forms (`http://LOCALHOST:8080/v1`, `http://localhost.:8080/v1`)
+    fail while loopback `http://` URLs (`localhost`, `127.0.0.1`, `[::1]`) and
+    `https://` URLs pass.
 - **`402 payment_required` `billingUrl` decoding & remediation (`internal/client/client.go`):**
   - Add `BillingURL string` (`json:"billingUrl"`) to `client.Error`, matching
     `/v1`'s `ApiError` schema.

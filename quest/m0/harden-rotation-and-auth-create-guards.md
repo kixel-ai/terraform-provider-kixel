@@ -75,9 +75,12 @@ Implementation:
     non-URL edits (`enabled`, `events`, `timeout_ms`, secret rotations) never
     cascade `(known after apply)` diffs to downstream resources.
   - In `bucketResource.ModifyPlan`, preserve `updated_at` from state whenever
-    `len(resp.RequiresReplace) == 0`, `prefix` and `readable` equal state, and
-    `credentials_version` is not requesting a rotation (including removing
-    `credentials_version` to `null`, where `Update` makes zero API calls).
+    all immutable and patched fields (`project_id`, `endpoint` after
+    `canonicalOriginPlanModifier`, `bucket`, `region`, `prefix`, `readable`)
+    equal state and `credentials_version` is known and not requesting a
+    rotation (covering removal of `credentials_version` to `null`, where
+    `Update` makes zero API calls; compare attribute values directly rather
+    than `resp.RequiresReplace`, which is empty during `ModifyPlan`).
 - **Fail-closed `kixel_auth_endpoint.Create` preflight & `kixel_webhook.Create` one-time secret check (`internal/provider/access_resources.go`, `internal/provider/webhook_resource.go`):**
   - In `authEndpointResource.Create`, call `GET /auth/endpoint` (`Safe: true`)
     before `PUT`; if `existing.Origin != nil`, fail closed before mutating with
