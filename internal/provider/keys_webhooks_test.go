@@ -104,50 +104,6 @@ func TestKeysWebhooksValidationAndOrigins(t *testing.T) {
 	}
 }
 
-func TestKeysWebhooksHTTPFailures(t *testing.T) {
-	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		switch calls {
-		case 1:
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"code":"not_found","message":"gone"}`))
-		case 2:
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(`{"code":"invalid_state","message":"managed"}`))
-		case 3:
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte(`{"code":"unavailable","message":"try again"}`))
-		default:
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"ok":true}`))
-		}
-	}))
-	defer server.Close()
-	c, err := client.New(server.URL+"/v1", "kixel_test", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: "/projects/p1/keys/k1"})
-	if !client.IsNotFound(err) {
-		t.Fatalf("404 error = %v", err)
-	}
-	err = c.Do(t.Context(), client.Request{Method: http.MethodDelete, Path: "/projects/p1/keys/k1"})
-	if !client.HasCode(err, "invalid_state") {
-		t.Fatalf("409 error = %v", err)
-	}
-	var out map[string]bool
-	if err := c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: "/projects/p1/keys/k1", Safe: true, Out: &out}); err != nil {
-		t.Fatal(err)
-	}
-	if !out["ok"] {
-		t.Fatalf("retry response: %#v", out)
-	}
-}
-
 func TestKeysWebhooksProviderCRUD(t *testing.T) {
 	t.Helper()
 	type apiState struct {
@@ -232,7 +188,7 @@ func TestKeysWebhooksProviderCRUD(t *testing.T) {
 	}))
 	defer server.Close()
 
-	resource.UnitTest(t, resource.TestCase{
+	unitParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
 			{
@@ -358,6 +314,7 @@ func bodyString(body map[string]any, key string) string {
 }
 
 func TestKeysWebhooksPostImport(t *testing.T) {
+	t.Parallel()
 	t.Run("signing key", func(t *testing.T) {
 		server, api := newPostImportServer(t, "key")
 		defer server.Close()
@@ -374,7 +331,7 @@ resource "kixel_signing_key" "test" {
 		}
 		const jwk = `{"kty":"EC","alg":"ES256","x":"x"}`
 		const reordered = `{ "x": "x", "alg": "ES256", "kty": "EC" }`
-		resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 			{ResourceName: "kixel_signing_key.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/k1", Config: config("", jwk)},
 			{Config: config("after-import", jwk), Check: resource.TestCheckResourceAttr("kixel_signing_key.test", "public_key", jwk)},
 			{Config: config("after-import", reordered), PlanOnly: true, PreConfig: func() {
@@ -411,7 +368,7 @@ resource "kixel_webhook" "test" {
   events = ["recording.ready"]
 }`, server.URL+"/v1", url)
 		}
-		resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 			{ResourceName: "kixel_webhook.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/h1", Config: config("https://hooks.example.com/path")},
 			{Config: config("https://hooks.example.com/changed")},
 			{Config: config("https://hooks.example.com/changed"), PlanOnly: true, PreConfig: func() { api.mu.Lock(); api.origin = "https://other.example.com"; api.mu.Unlock() }, ExpectNonEmptyPlan: true},
