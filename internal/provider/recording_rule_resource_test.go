@@ -21,6 +21,40 @@ import (
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
+func TestSimplifiedSchemas(t *testing.T) {
+	recording := resourceSchema(t, &recordingRuleResource{}).Attributes
+	format, ok := recording["format"].(resourceschema.StringAttribute)
+	if !ok || format.Optional || format.Required || !format.Computed {
+		t.Fatalf("format schema = %#v", format)
+	}
+
+	project := resourceSchema(t, &projectResource{}).Attributes
+	if _, ok := project["role"]; ok {
+		t.Fatal("managed project schema still exposes caller-dependent role")
+	}
+
+	auth, ok := resourceSchema(t, &authEndpointResource{}).Attributes["timeout_ms"].(resourceschema.Int64Attribute)
+	if !ok || !auth.Optional || !auth.Computed || auth.Default == nil {
+		t.Fatalf("timeout_ms schema = %#v", auth)
+	}
+
+	limits := resourceSchema(t, &sessionLimitsResource{}).Attributes
+	for _, name := range []string{"token", "remote"} {
+		attribute, ok := limits[name].(resourceschema.Int64Attribute)
+		if !ok || !attribute.Optional || attribute.Computed {
+			t.Fatalf("%s schema = %#v", name, attribute)
+		}
+	}
+
+	access := resourceSchema(t, &publicAccessResource{}).Attributes
+	for _, name := range []string{"publish", "subscribe"} {
+		attribute, ok := access[name].(resourceschema.SetAttribute)
+		if !ok || !attribute.Optional || !attribute.Computed || attribute.Default == nil {
+			t.Fatalf("%s schema = %#v", name, attribute)
+		}
+	}
+}
+
 func TestProviderPlansRecordingRuleCreateWithoutPriorState(t *testing.T) {
 	server, err := factories["kixel"]()
 	if err != nil {
@@ -235,9 +269,6 @@ func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
 	}
 }
 
-// A newly created bucket leaves bucket_id unknown while the recording rule is
-// planned. The omitted retention must not be copied from the managed archive
-// state into the HLS update.
 // A newly created bucket leaves bucket_id unknown while the recording rule is
 // planned. The omitted retention must not be copied from the managed archive
 // state into the HLS update.
