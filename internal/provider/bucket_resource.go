@@ -77,11 +77,11 @@ func (r *bucketResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			},
 			"readable": schema.BoolAttribute{MarkdownDescription: "Whether playback may read recordings from this bucket. Defaults to `false`. Cannot be disabled while a recording or transcription still requires read access.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
 			"access_key_id": schema.StringAttribute{
-				MarkdownDescription: "S3 access key ID (1 to 256 visible ASCII characters). Write-only.", Required: true, WriteOnly: true, Sensitive: true,
+				MarkdownDescription: "S3 access key ID (1 to 256 visible ASCII characters). Set or change `credentials_version` to rotate the key pair.", Required: true, WriteOnly: true, Sensitive: true,
 				Validators: []validator.String{stringvalidator.LengthBetween(1, 256), stringvalidator.RegexMatches(regexp.MustCompile(`^[!-~]+$`), "must contain visible ASCII characters only")},
 			},
 			"secret_access_key": schema.StringAttribute{
-				MarkdownDescription: "S3 secret access key (1 to 256 visible ASCII characters). Write-only.", Required: true, WriteOnly: true, Sensitive: true,
+				MarkdownDescription: "S3 secret access key (1 to 256 visible ASCII characters). Set or change `credentials_version` to rotate the key pair.", Required: true, WriteOnly: true, Sensitive: true,
 				Validators: []validator.String{stringvalidator.LengthBetween(1, 256), stringvalidator.RegexMatches(regexp.MustCompile(`^[!-~]+$`), "must contain visible ASCII characters only")},
 			},
 			"credentials_version": schema.StringAttribute{

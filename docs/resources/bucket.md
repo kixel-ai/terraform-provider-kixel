@@ -51,11 +51,11 @@ resource "kixel_bucket" "recordings" {
 
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
-- `access_key_id` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) S3 access key ID (1 to 256 visible ASCII characters). Write-only.
+- `access_key_id` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) S3 access key ID (1 to 256 visible ASCII characters). Set or change `credentials_version` to rotate the key pair.
 - `bucket` (String) Bucket name (3 to 63 lowercase letters, digits, dots, and hyphens). Changing this replaces the bucket.
 - `endpoint` (String) Canonical HTTPS S3 origin on a lowercase public ASCII/punycode hostname (up to 2000 characters, without credentials, IP literal, path, trailing slash, query, fragment, or default port `:443`). Changing this replaces the bucket.
 - `project_id` (String) The project's immutable ID. Changing this replaces the bucket.
-- `secret_access_key` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) S3 secret access key (1 to 256 visible ASCII characters). Write-only.
+- `secret_access_key` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) S3 secret access key (1 to 256 visible ASCII characters). Set or change `credentials_version` to rotate the key pair.
 
 ### Optional
 
