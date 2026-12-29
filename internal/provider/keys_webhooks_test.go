@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"sync"
+	"sync/atomic"
 	"testing"
 
+	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
@@ -278,19 +281,20 @@ func newPostImportServer(t *testing.T, kind string) (*httptest.Server, *postImpo
 		if r.Body != nil && r.ContentLength != 0 {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 		}
+		const publicJWK = `{"kty":"EC","alg":"ES256","kid":"k1","crv":"P-256","x":"x","y":"y"}`
 		switch kind + " " + r.Method + " " + r.URL.Path {
 		case "key GET /v1/projects/p1/keys/k1":
 			if api.missing {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			write(client.Key{ID: "k1", Algorithm: "ES256", Label: api.label, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`), CanSign: false, CreatedAt: "2026-01-01T00:00:00Z"})
+			write(client.Key{ID: "k1", Algorithm: "ES256", Label: api.label, PublicKey: json.RawMessage(publicJWK), CanSign: false, CreatedAt: "2026-01-01T00:00:00Z"})
 		case "key PATCH /v1/projects/p1/keys/k1":
 			api.patches = append(api.patches, body)
 			if value, ok := body["label"].(string); ok {
 				api.label = value
 			}
-			write(client.Key{ID: "k1", Algorithm: "ES256", Label: api.label, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`), CanSign: false, CreatedAt: "2026-01-01T00:00:00Z"})
+			write(client.Key{ID: "k1", Algorithm: "ES256", Label: api.label, PublicKey: json.RawMessage(publicJWK), CanSign: false, CreatedAt: "2026-01-01T00:00:00Z"})
 		case "key DELETE /v1/projects/p1/keys/k1":
 			api.deletes++
 			w.WriteHeader(http.StatusNoContent)
@@ -331,10 +335,16 @@ resource "kixel_signing_key" "test" {
   label = %q
 }`, server.URL+"/v1", jwk, label)
 		}
-		const jwk = `{"kty":"EC","alg":"ES256","x":"x"}`
-		const reordered = `{ "x": "x", "alg": "ES256", "kty": "EC" }`
+		const jwk = `{"kty":"EC","alg":"ES256","crv":"P-256","x":"x","y":"y"}`
+		const reordered = `{ "y": "y", "x": "x", "crv": "P-256", "alg": "ES256", "kty": "EC" }`
+		const different = `{"kty":"EC","alg":"ES256","crv":"P-256","x":"other","y":"y"}`
+		replace := resource.ConfigPlanChecks{PostApplyPreRefresh: []plancheck.PlanCheck{
+			plancheck.ExpectResourceAction("kixel_signing_key.test", plancheck.ResourceActionReplace),
+		}}
+		importKey := resource.TestStep{ResourceName: "kixel_signing_key.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/k1", Config: config("", jwk)}
 		unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
-			{ResourceName: "kixel_signing_key.test", ImportState: true, ImportStatePersist: true, ImportStateId: "p1/k1", Config: config("", jwk)},
+			importKey,
+			{Config: config("", different), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: replace},
 			{Config: config("after-import", jwk), Check: resource.TestCheckResourceAttr("kixel_signing_key.test", "public_key", jwk)},
 			{Config: config("after-import", reordered), PlanOnly: true, PreConfig: func() {
 				api.mu.Lock()
@@ -344,9 +354,7 @@ resource "kixel_signing_key" "test" {
 				}
 			}},
 			{Config: config("after-import", base64.RawURLEncoding.EncodeToString([]byte(jwk))), PlanOnly: true},
-			{Config: config("after-import", `{"kty":"EC","alg":"ES256","x":"other"}`), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPreRefresh: []plancheck.PlanCheck{
-				plancheck.ExpectResourceAction("kixel_signing_key.test", plancheck.ResourceActionReplace),
-			}}},
+			{Config: config("after-import", different), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: replace},
 			{Config: config("after-import", reordered), PlanOnly: true, PreConfig: func() { api.mu.Lock(); api.missing = true; api.mu.Unlock() }, ExpectNonEmptyPlan: true},
 		}})
 		api.mu.Lock()
@@ -387,4 +395,161 @@ resource "kixel_webhook" "test" {
 			t.Fatalf("post-import webhook URL patch: %#v", api.patches)
 		}
 	})
+}
+
+func TestSigningKeyBase64Adoption(t *testing.T) {
+	server, api := newPostImportServer(t, "key")
+	defer server.Close()
+	jwk := base64.RawURLEncoding.EncodeToString([]byte(`{"x":"x","y":"y","crv":"P-256","kty":"EC","use":"sig","kid":"caller"}`))
+	config := fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_signing_key" "test" {
+  project_id = "p1"
+  public_key = %q
+}`, server.URL+"/v1", jwk)
+	const addr = "kixel_signing_key.test"
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{ResourceName: addr, ImportState: true, ImportStatePersist: true, ImportStateId: "p1/k1", Config: config},
+		{Config: config, Check: resource.TestCheckResourceAttr(addr, "public_key", jwk)},
+		{Config: config, PlanOnly: true, PreConfig: func() {
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			if api.deletes != 0 || len(api.patches) != 0 {
+				t.Errorf("adoption sent %d deletes and %d patches", api.deletes, len(api.patches))
+			}
+		}},
+	}})
+}
+
+func TestSigningKeyGeneratedToPublic(t *testing.T) {
+	const jwk = `{"kty":"EC","alg":"ES256","crv":"P-256","x":"x","y":"y"}`
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/projects/p1/keys", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(client.Key{ID: "k1", Algorithm: "ES256", PublicKey: json.RawMessage(jwk), PrivateKey: "generated"})
+	})
+	mux.HandleFunc("GET /v1/projects/p1/keys/k1", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(client.Key{ID: "k1", Algorithm: "ES256", PublicKey: json.RawMessage(jwk)})
+	})
+	mux.HandleFunc("DELETE /v1/projects/p1/keys/k1", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	config := func(mode string) string {
+		return fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_signing_key" "test" {
+  project_id = "p1"
+  %s
+}`, server.URL+"/v1", mode)
+	}
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, PreventPostDestroyRefresh: true, Steps: []resource.TestStep{
+		{Config: config(`algorithm = "ES256"`)},
+		{Config: config(fmt.Sprintf("public_key = %q", jwk)), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: resource.ConfigPlanChecks{
+			PostApplyPreRefresh: []plancheck.PlanCheck{plancheck.ExpectResourceAction("kixel_signing_key.test", plancheck.ResourceActionReplace)},
+		}},
+	}})
+}
+
+func TestSigningKeyMissingPrivateKey(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   string
+	}{
+		{"deleted", http.StatusNoContent, `(?s)empty private key.*"k1".*key\s+was deleted`},
+		{"refused", http.StatusForbidden, `(?s)empty private key.*"k1".*Cleanup\s+failed.*refused`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var deletes atomic.Int32
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /v1/projects/p1/keys", func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(client.Key{ID: "k1", Algorithm: "ES256"})
+			})
+			mux.HandleFunc("DELETE /v1/projects/p1/keys/k1", func(w http.ResponseWriter, r *http.Request) {
+				deletes.Add(1)
+				w.WriteHeader(tc.status)
+				if tc.status == http.StatusForbidden {
+					_, _ = w.Write([]byte(`{"code":"forbidden","message":"refused"}`))
+				}
+			})
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			config := fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_signing_key" "test" {
+  project_id = "p1"
+  algorithm = "ES256"
+}`, server.URL+"/v1")
+			unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+				{Config: config, ExpectError: regexp.MustCompile(tc.want)},
+			}})
+			if deletes.Load() != 1 {
+				t.Errorf("cleanup deletes = %d", deletes.Load())
+			}
+		})
+	}
+}
+
+func TestSigningKeyAdoptionGuards(t *testing.T) {
+	const ec = `{"kty":"EC","crv":"P-256","x":"x","y":"y","alg":"ES256"}`
+	for _, tc := range []struct {
+		name, configured, returned string
+		match                      bool
+	}{
+		{"alg", `{"kty":"EC","crv":"P-256","x":"x","y":"y","alg":"ES384"}`, ec, false},
+		{"curve", `{"kty":"EC","crv":"P-384","x":"x","y":"y"}`, ec, false},
+		{"incomplete", `{"kty":"EC"}`, `{"kty":"EC"}`, false},
+		{"OKP", `{"kty":"OKP","crv":"Ed25519","x":"x","key_ops":["verify"]}`, `{"kty":"OKP","crv":"Ed25519","x":"x","scope":"other"}`, true},
+		{"RSA", `{"kty":"RSA","n":"n","e":"AQAB"}`, `{"kty":"RSA","n":"n","e":"AQAB","kid":"kid"}`, true},
+		{"exponent", `{"kty":"RSA","n":"n","e":"Aw"}`, `{"kty":"RSA","n":"n","e":"AQAB"}`, false},
+		{"future", `{"kty":"future","key":"a"}`, `{"kty":"future","key":"a","kid":"id"}`, true},
+		{"future mismatch", `{"kty":"future","key":"a"}`, `{"kty":"future","key":"b"}`, false},
+	} {
+		if equivalentPublicJWK(tc.configured, tc.returned) != tc.match {
+			t.Errorf("%s: want match = %t", tc.name, tc.match)
+		}
+	}
+	r := &signingKeyResource{}
+	s := resourceSchema(t, r)
+	for _, tc := range []struct {
+		name                     string
+		prior, returned, planned types.String
+		keyType                  string
+	}{
+		{"missing", types.StringNull(), types.StringNull(), types.StringValue(ec), "asymmetric"},
+		{"unknown", types.StringNull(), types.StringValue(ec), types.StringUnknown(), "asymmetric"},
+		{"symmetric", types.StringNull(), types.StringValue(ec), types.StringValue(ec), "symmetric"},
+		{"configured", types.StringValue(ec), types.StringValue(ec), types.StringValue(`{"kty":"EC","crv":"P-256","x":"other","y":"y"}`), "asymmetric"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, plan := nullResourceState(t, s), nullResourcePlan(t, s)
+			m := signingKeyModel{PublicKey: tc.prior, PublicJWK: tc.returned, KeyType: types.StringValue(tc.keyType)}
+			if d := state.Set(t.Context(), &m); d.HasError() {
+				t.Fatal(d)
+			}
+			m.PublicKey = tc.planned
+			if d := plan.Set(t.Context(), &m); d.HasError() {
+				t.Fatal(d)
+			}
+			if tc.prior.IsNull() {
+				resp := frameworkresource.ModifyPlanResponse{Plan: plan}
+				r.ModifyPlan(t.Context(), frameworkresource.ModifyPlanRequest{State: state, Plan: plan}, &resp)
+				if resp.Diagnostics.HasError() || len(resp.RequiresReplace) != 1 || resp.RequiresReplace[0].String() != "public_key" {
+					t.Fatalf("replacement = %v, diagnostics = %v", resp.RequiresReplace, resp.Diagnostics)
+				}
+			}
+			var update frameworkresource.UpdateResponse
+			r.Update(t.Context(), frameworkresource.UpdateRequest{State: state, Plan: plan}, &update)
+			if !update.Diagnostics.HasError() || update.Diagnostics[0].Summary() != "Signing key replacement required" {
+				t.Fatalf("update diagnostics = %v", update.Diagnostics)
+			}
+		})
+	}
 }

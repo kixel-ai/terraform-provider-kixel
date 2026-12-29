@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
@@ -22,6 +23,7 @@ import (
 type mockV1 struct {
 	mu               sync.Mutex
 	project          client.Project
+	projectPatches   int
 	public           client.PublicAccess
 	limits           client.SessionLimits
 	auth             client.AuthEndpoint
@@ -99,6 +101,7 @@ func (m *mockV1) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case http.MethodGet:
 			m.json(w, http.StatusOK, m.project)
 		case http.MethodPatch:
+			m.projectPatches++
 			var body map[string]any
 			if !m.decode(w, r, &body) {
 				return
@@ -486,13 +489,61 @@ func TestContractValidators(t *testing.T) {
 				fields["prefix"] = "live/"
 				validate(t, kind, fields, "")
 			}
+			if kind == "recording_rule" {
+				for _, prefix := range []string{"live/", "/live", "/"} {
+					fields["prefix"] = prefix
+					validate(t, kind, fields, "no leading or trailing '/'")
+				}
+				for _, prefix := range []string{"", "a", "live/demo", strings.Repeat("p", 201)} {
+					fields["prefix"] = prefix
+					validate(t, kind, fields, "")
+				}
+			}
 			for _, invalid := range []string{"", "a/b"} {
 				fields[id] = invalid
 				validate(t, kind, fields, "Invalid project ID")
 			}
 		})
 	}
-	validate(t, "project", map[string]any{"name": " project"}, "Invalid project name")
+	validate(t, "project", map[string]any{"name": ""}, "length must be at least 1")
+	for _, name := range []string{"   ", " project", "project "} {
+		validate(t, "project", map[string]any{"name": name}, "Invalid project name")
+	}
 	validate(t, "signing_key", map[string]any{"project_id": "p", "algorithm": "ES256", "label": "key "}, "Invalid label")
 	validate(t, "signing_key", map[string]any{"project_id": "p", "public_key": `{"kty":"EC","d":"secret"}`}, "Invalid public key")
+}
+
+func TestProjectOmittedName(t *testing.T) {
+	for _, imported := range []bool{false, true} {
+		t.Run(fmt.Sprintf("import_%t", imported), func(t *testing.T) {
+			mock, server := newMockV1()
+			defer server.Close()
+			const addr = "kixel_project.test"
+			config := fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_project" "test" {}`, server.URL+"/v1")
+			empty := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
+			start := resource.TestStep{Config: config, Check: resource.TestCheckResourceAttr(addr, "name", "Demo")}
+			if imported {
+				start = resource.TestStep{Config: config, ResourceName: addr, ImportState: true, ImportStatePersist: true, ImportStateId: "demo-project"}
+			}
+			unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+				start,
+				{Config: config, ConfigPlanChecks: empty},
+				{Config: strings.Replace(config, `"test" {}`, `"test" { name = "Demo" }`, 1), ConfigPlanChecks: empty},
+				{Config: config, ConfigPlanChecks: empty, PreConfig: func() {
+					mock.mu.Lock()
+					defer mock.mu.Unlock()
+					mock.project.Name = "Dashboard rename"
+				}, Check: resource.TestCheckResourceAttr(addr, "name", "Dashboard rename")},
+			}})
+			mock.mu.Lock()
+			defer mock.mu.Unlock()
+			if mock.projectPatches != 0 {
+				t.Errorf("unexpected project PATCH count = %d", mock.projectPatches)
+			}
+		})
+	}
 }
