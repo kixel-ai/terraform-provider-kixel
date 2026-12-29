@@ -10,8 +10,16 @@ permissions:
 
 jobs:
   drift:
+    name: "Drift: ${{ matrix.spec.name }}"
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        spec:
+          - { name: prod, url: "https://doc.kixel.ai/api.json" }
+          - { name: staging, url: "https://doc.kixel.wtf/api.json" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -19,12 +27,27 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache-dependency-path: tools/go.sum
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.*"
+          terraform_wrapper: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: "1.13.*"
+          tofu_wrapper: false
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
         with:
           just-version: "1.59.0"
-      - run: just sync-spec
+      - id: sync
+        run: just sync-spec
+        env:
+          KIXEL_OPENAPI_URL: ${{ matrix.spec.url }}
+      # The snapshot tracks production. Staging may be ahead of it.
       - name: Check published contract and generated types
+        if: matrix.spec.name == 'prod'
         run: |
           changes=$(git status --porcelain -- api/openapi.json internal/client/types_gen.go)
           if [[ -n "$changes" ]]; then
@@ -32,3 +55,7 @@ jobs:
             echo "Run just sync-spec and review the changes."
             exit 1
           fi
+      # Also after drift, to show whether the published contract breaks the provider.
+      - name: Check the provider against this contract
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: just check
