@@ -15,14 +15,18 @@ Decided 2026-12-28 (`quest-plan`, maintainer):
 
 - ✅ Prune server-policy and enum validators (keeping known values and ranges
   documented in attribute `MarkdownDescription`s for humans and cold-start
-  LLMs) AND upgrade `kixel_bucket.endpoint` and `kixel_signing_key.public_key`
-  to Plugin Framework `CustomType`s implementing
-  `basetypes.StringValuableWithSemanticEquals` (replacing
-  `jsonEquivalentPlanModifier` and accepting equivalent HTTPS origins like
-  `https://S3.EXAMPLE.COM:443/` with zero diff). (Rejected: keeping strict
-  non-canonical endpoint rejection and `jsonEquivalentPlanModifier`, or keeping
-  client-side policy/enum validators that block forward-compatible `/v1`
-  additions such as new `x-extensible-enum` webhook events or algorithms.)
+  LLMs) AND accept equivalent `kixel_bucket.endpoint` origins (such as
+  `https://S3.EXAMPLE.COM:443/`) and `kixel_signing_key.public_key` JWKs with
+  zero diff. Because `terraform-plugin-framework v1.19.0` runs
+  `StringSemanticEquals` only in `Create`/`Update`/`Read` (not in
+  `PlanResourceChange` or `stringplanmodifier.RequiresReplace()`), pair
+  plan-time equivalence modifiers (keeping `jsonEquivalentPlanModifier` with
+  its null-state import guard, and adding `canonicalOriginPlanModifier`) with
+  `canonicalOriginType` / `publicJWKType` `StringSemanticEquals` custom types
+  for `Create`/`Read` normalization. (Rejected: keeping strict non-canonical
+  endpoint rejection, or keeping client-side policy/enum validators that block
+  forward-compatible `/v1` additions such as new `x-extensible-enum` webhook
+  events or algorithms.)
 
 Implementation:
 
@@ -59,24 +63,42 @@ Implementation:
     (empty or ending in `/`), `publicJWKValidator` blocking private/symmetric
     JWK material (`d`, `k`, `p`, `q`, `dp`, `dq`, `qi`, `oth`, `kty == "oct"`),
     and provider `endpoint`/`token` validation.
-  - Add two minimal Framework custom string types implementing
-    `basetypes.StringValuableWithSemanticEquals`:
-    - `canonicalOriginType` for `kixel_bucket.endpoint` (reusing
-      `normalizeOrigin` / canonical HTTPS origin comparison so equivalent
-      origins like `https://S3.EXAMPLE.COM:443/` produce zero diff instead of
-      spurious replacement/drift).
-    - `publicJWKType` for `kixel_signing_key.public_key` (comparing parsed
-      public JWK JSON/base64url semantics and replacing
-      `jsonEquivalentPlanModifier`, with `RequiresReplace()` firing only when
-      semantic equality is false).
+  - Handle canonicalization drift traps safely across both planning and
+    apply/read (`terraform-plugin-framework v1.19.0` calls
+    `StringSemanticEquals` only in `Create`/`Update`/`Read`, never in
+    `PlanResourceChange`, and `stringplanmodifier.RequiresReplace()` uses
+    strict `Equal`):
+    - **`kixel_bucket.endpoint`:** Add a `canonicalOriginPlanModifier` that
+      compares normalized HTTPS origins (lowercase host, no trailing `/`, no
+      default `:443`), restores `req.StateValue` when equivalent, and sets
+      `resp.RequiresReplace = true` only when semantically different (replacing
+      plain `stringplanmodifier.RequiresReplace()`). Pair it with a
+      `canonicalOriginType` custom type (`StringSemanticEquals`) so `Create`
+      and `Read` accept the server's canonicalized origin without inconsistent
+      apply errors, and preserve `updated_at` and `credentials_updated_at` from
+      prior state during planning when no mutable bucket field changes so an
+      equivalent endpoint respelling yields a genuinely empty plan.
+    - **`kixel_signing_key.public_key`:** Keep `jsonEquivalentPlanModifier`
+      (including its `if req.StateValue.IsNull() { return }` guard so an
+      imported signing key whose `public_key` is null in state adopts the
+      configured JWK on first apply without triggering replacement), and pair
+      it with a `publicJWKType` custom type (`StringSemanticEquals`) only if
+      `Create`/`Read` normalization needs it.
 - **Tests (`internal/provider/`):**
   - Update validator tests (`mock_test.go`, `keys_webhooks_test.go`,
     `buckets_recordings_usage_test.go`, `secret_rotation_test.go`) to drop
     assertions on deleted server-policy validators and add tests covering:
-    semantic equality on `kixel_bucket.endpoint` and
-    `kixel_signing_key.public_key`, private-JWK rejection, uniform
-    `project_id` rejection across all resources, and forward-compatibility
-    (validating a hypothetical new webhook event and signing algorithm offline).
+    - equivalent respellings of `kixel_bucket.endpoint` (e.g.,
+      `https://s3.example.com` ↔ `https://S3.EXAMPLE.COM:443/`) producing an
+      empty plan (no replacement and no unknown `updated_at` /
+      `credentials_updated_at`), while a genuinely different endpoint still
+      plans replacement;
+    - equivalent respellings of `kixel_signing_key.public_key` producing an
+      empty plan (no replacement), and `terraform import` followed by first
+      apply adopting `public_key` with **zero `DELETE` calls**;
+    - private-JWK rejection, uniform `project_id` rejection across all
+      resources, and forward-compatibility (validating a hypothetical new
+      webhook event and signing algorithm offline).
   - Regenerate `docs/` with `just docs` if schema descriptions change.
 
 Verification: `just ci` passes with zero `docs/` or `examples/` drift,
