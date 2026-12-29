@@ -32,7 +32,7 @@ _ci: _committed _check docs
 _committed:
 	@test -z "$(git status --porcelain --untracked-files=all -- docs examples internal/client/types_gen.go)" || { git status --short --untracked-files=all -- docs examples internal/client/types_gen.go; echo "Commit or stash client types, docs or example changes before regeneration."; exit 1; }
 
-# Fuzz every target at once. Go accepts one package and one target per run.
+# Fuzz every target at once with one worker each. Go accepts one package and one target per run.
 fuzz time="15s": (_offline "_fuzz" time)
 
 _fuzz time:
@@ -42,7 +42,7 @@ _fuzz time:
 	for pkg in ./internal/client ./internal/provider; do
 	    targets=$(go test -list '^Fuzz' "$pkg" | grep '^Fuzz')
 	    for target in $targets; do
-	        go test "$pkg" -run '^$' -fuzz "^$target\$" -fuzztime "{{ time }}" -parallel "$GOMAXPROCS" 2>&1 | sed "s/^/$target: /" &
+	        go test "$pkg" -run '^$' -fuzz "^$target\$" -fuzztime "{{ time }}" -parallel 1 2>&1 | sed "s/^/$target: /" &
 	        pids+=($!)
 	    done
 	done

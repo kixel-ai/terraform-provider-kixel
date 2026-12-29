@@ -436,6 +436,11 @@ func (s *simulator) step(name string, step resource.TestStep) {
 // converge applies next and compares the result with the model.
 func (s *simulator) converge(name string, next simWorld, actions map[simKind]plancheck.ResourceActionType, before func()) {
 	s.world = next
+	// A new bucket's ID is unknown until apply, so a rule that refers to it is
+	// planned as an update even if the ID turns out to be the same.
+	if next.on[simRule] && next.hls && actions[simBucket] == plancheck.ResourceActionCreate && actions[simRule] == plancheck.ResourceActionNoop {
+		actions[simRule] = plancheck.ResourceActionUpdate // HLS rule follows its bucket
+	}
 	var checks []plancheck.PlanCheck
 	for kind, action := range actions {
 		checks = append(checks, plancheck.ExpectResourceAction(kind.addr(), action))

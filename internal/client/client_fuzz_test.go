@@ -26,6 +26,9 @@ func FuzzClientGuards(f *testing.F) {
 		{"http://[::1]/v1", "moqpro_x", "9223372037", "https://user:p@kixel.ai/", "\xff\xfe\x80\x80\x80\x80", 4},
 		{"http://api.kixel.ai/v1", "a b", "-1", "javascript:alert(1)", "", 3},
 		{"https://api.kixel.ai\n/v1", "a\x7f", "18446744073709551616", "https://kixel.ai/a\u0080b", "kixel_kixel_test", 8},
+		{DefaultEndpoint, "kixel_b", "", "javascript:alert(1)", "", 3},
+		{DefaultEndpoint, "kixel_c", "", "https://kixel.ai/a\u0080b", "", 3},
+		{DefaultEndpoint, "kixel_d", "", "https://kixel.ai:99999/", "", 3},
 		{"https://api.kixel.ai/v1?", "", "Mon, 01 Jan 0001 00:00:00 GMT", "https://kixel.ai:99999/", "x", 100},
 	} {
 		f.Add(seed.endpoint, seed.token, seed.header, seed.billing, seed.message, seed.limit)
