@@ -56,8 +56,10 @@ jobs:
     environment: acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # One run at a time: they share the staging account's project cap.
-    concurrency: acceptance
+    # Share the staging project cap and queue pending legs across main pushes.
+    concurrency:
+      group: acceptance
+      queue: max
     strategy:
       fail-fast: false
       max-parallel: 1

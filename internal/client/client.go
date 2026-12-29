@@ -293,7 +293,7 @@ func (e *Error) remediation(token string) string {
 		if strings.HasPrefix(token, "moqpro_") {
 			return "Replace the legacy moqpro_ token with a kixel_ Organization or Project token from https://kixel.ai/project."
 		}
-		return "Check that KIXEL_TOKEN is a valid kixel_... token for the configured endpoint."
+		return "Check that the provider's token or KIXEL_TOKEN is a valid kixel_... token for the configured endpoint."
 	case http.StatusForbidden:
 		return "Check the token's organization, project access and grants for this operation."
 	case http.StatusConflict:
