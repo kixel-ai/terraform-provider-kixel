@@ -238,6 +238,9 @@ func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
 // A newly created bucket leaves bucket_id unknown while the recording rule is
 // planned. The omitted retention must not be copied from the managed archive
 // state into the HLS update.
+// A newly created bucket leaves bucket_id unknown while the recording rule is
+// planned. The omitted retention must not be copied from the managed archive
+// state into the HLS update.
 func TestOfflineRecordingRuleManagedToNewBucket(t *testing.T) {
 	const ruleAddr = "kixel_recording_rule.test"
 	const bucketAddr = "kixel_bucket.second"

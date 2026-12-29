@@ -58,7 +58,7 @@ provider_installation {
 
 ## Development
 
-Requires Go and [just](https://just.systems) (`just ci` and `just docs` also require Terraform). When Go or Terraform is missing from `PATH`, `just ci` enters the pinned [Nix](https://nixos.org) development shell defined in `flake.nix`.
+Requires Go and [just](https://just.systems) (`just ci`, `just docs`, and `just acc` require Terraform). When Go or Terraform is missing from `PATH`, `just ci` enters the pinned [Nix](https://nixos.org) development shell defined in `flake.nix`.
 
 ```sh
 just check    # build, vet, race tests, lint

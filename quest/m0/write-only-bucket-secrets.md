@@ -60,7 +60,7 @@ Implementation:
     mid-body drop on a recreating `PUT` replays with the same `Idempotency-Key`
     and recovers the one-time signing secret instead of silently dropping it.
 - **Tests (`internal/provider/`):**
-  - Update bucket unit/offline lifecycle tests (`buckets_recordings_usage_test.go`)
+  - Update bucket unit/offline lifecycle tests (`bucket_resource_test.go` and `recording_rule_resource_test.go`)
     to cover `WriteOnly` create, non-credential `PATCH` without `PUT`,
     `credentials_version` rotation, partial `PATCH` + failed `PUT` leaving old
     `credentials_version` in state, and zero-diff `import`.

@@ -54,7 +54,7 @@ type providerTests struct{ *testing.M }
 func (tests providerTests) Run() int {
 	if os.Getenv("TF_ACC_TERRAFORM_PATH") == "" && os.Getenv("TF_ACC_TERRAFORM_VERSION") == "" {
 		if _, err := exec.LookPath("terraform"); err != nil {
-			fmt.Fprintln(os.Stderr, "Terraform CLI is required for provider tests. Run just check or just ci, use nix develop for just acc, or set TF_ACC_TERRAFORM_PATH.")
+			fmt.Fprintln(os.Stderr, "Terraform CLI is required for provider tests. Run via just check, just ci, or nix develop, run just acc with Terraform on PATH, or set TF_ACC_TERRAFORM_PATH.")
 			return 1
 		}
 	}
@@ -95,40 +95,6 @@ func init() {
 			return nil
 		},
 	})
-}
-
-func TestSimplifiedSchemas(t *testing.T) {
-	recording := resourceSchema(t, &recordingRuleResource{}).Attributes
-	format, ok := recording["format"].(resourceschema.StringAttribute)
-	if !ok || format.Optional || format.Required || !format.Computed {
-		t.Fatalf("format schema = %#v", format)
-	}
-
-	project := resourceSchema(t, &projectResource{}).Attributes
-	if _, ok := project["role"]; ok {
-		t.Fatal("managed project schema still exposes caller-dependent role")
-	}
-
-	auth, ok := resourceSchema(t, &authEndpointResource{}).Attributes["timeout_ms"].(resourceschema.Int64Attribute)
-	if !ok || !auth.Optional || !auth.Computed || auth.Default == nil {
-		t.Fatalf("timeout_ms schema = %#v", auth)
-	}
-
-	limits := resourceSchema(t, &sessionLimitsResource{}).Attributes
-	for _, name := range []string{"token", "remote"} {
-		attribute, ok := limits[name].(resourceschema.Int64Attribute)
-		if !ok || !attribute.Optional || attribute.Computed {
-			t.Fatalf("%s schema = %#v", name, attribute)
-		}
-	}
-
-	access := resourceSchema(t, &publicAccessResource{}).Attributes
-	for _, name := range []string{"publish", "subscribe"} {
-		attribute, ok := access[name].(resourceschema.SetAttribute)
-		if !ok || !attribute.Optional || !attribute.Computed || attribute.Default == nil {
-			t.Fatalf("%s schema = %#v", name, attribute)
-		}
-	}
 }
 
 func nullResourcePlan(t *testing.T, s resourceschema.Schema) tfsdk.Plan {

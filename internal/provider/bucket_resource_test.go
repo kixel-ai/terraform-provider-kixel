@@ -151,6 +151,8 @@ func TestOfflineCredentialOnlyRotationSkipsPatch(t *testing.T) {
 
 // Exercise Terraform's actual plan/apply cycle, including a reference that
 // only resolves once the bucket is created and a retention-only reset.
+// Exercise Terraform's actual plan/apply cycle, including a reference that
+// only resolves once the bucket is created and a retention-only reset.
 func TestOfflineBucketAndRuleLifecycle(t *testing.T) {
 	const bucketAddr = "kixel_bucket.test"
 	const ruleAddr = "kixel_recording_rule.test"
