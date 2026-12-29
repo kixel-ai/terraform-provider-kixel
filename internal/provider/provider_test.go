@@ -17,7 +17,7 @@ import (
 )
 
 // Acceptance tests create and destroy real projects. Run them with TF_ACC=1,
-// KIXEL_TOKEN set to a write token for an account that exists for testing, and
+// KIXEL_TOKEN set to an Owner-role Organization token for a test account, and
 // KIXEL_ENDPOINT for anything but production, such as https://api.moq.wtf/v1.
 
 var factories = map[string]func() (tfprotov6.ProviderServer, error){
@@ -31,7 +31,7 @@ const testPrefix = "tfacc-"
 func preCheck(t *testing.T) {
 	t.Helper()
 	if os.Getenv("KIXEL_TOKEN") == "" {
-		t.Fatal("KIXEL_TOKEN must be a write token for a test account")
+		t.Fatal("KIXEL_TOKEN must be an Owner-role Organization token for a test account")
 	}
 }
 

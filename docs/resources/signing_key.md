@@ -4,14 +4,14 @@ page_title: "kixel_signing_key Resource - kixel"
 subcategory: ""
 description: |-
   A key that signs the media tokens publishers and viewers present to the relay.
-  Generate a key with algorithm, or register your own asymmetric key with public_key and sign tokens yourself. Changing algorithm or public_key replaces the key and invalidates tokens it signed. To rotate without downtime, add a second kixel_signing_key resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
+  Generate a key with algorithm, or register your own asymmetric key with public_key and sign tokens yourself. Changing algorithm or replacing a configured public_key replaces the key and invalidates tokens it signed. To rotate without downtime, add a second kixel_signing_key resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
 ---
 
 # kixel_signing_key (Resource)
 
 A key that signs the media tokens publishers and viewers present to the relay.
 
-Generate a key with `algorithm`, or register your own asymmetric key with `public_key` and sign tokens yourself. Changing `algorithm` or `public_key` replaces the key and invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
+Generate a key with `algorithm`, or register your own asymmetric key with `public_key` and sign tokens yourself. Changing `algorithm` or replacing a configured `public_key` replaces the key and invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
 
 ## Example Usage
 
@@ -42,7 +42,7 @@ resource "kixel_signing_key" "external" {
 - `algorithm` (String) Algorithm for a generated key: `ES256`, `ES384`, or `HS256`. Exactly one of `algorithm` and `public_key` is required. Changing this replaces the key.
 - `enabled` (Boolean) Whether the relay accepts tokens signed by this key. Defaults to `true`. Disabling a signing key permanently deletes all stream keys created by its media tokens, even if re-enabled later.
 - `label` (String) Human-readable label (trimmed, at most 100 characters). Defaults to `""`.
-- `public_key` (String) Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Changing the key replaces the resource; semantically equivalent JSON formatting is preserved.
+- `public_key` (String) Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while semantically equivalent JSON or base64url formatting avoids replacement.
 
 ### Read-Only
 

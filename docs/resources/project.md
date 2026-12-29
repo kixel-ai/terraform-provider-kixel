@@ -27,7 +27,7 @@ resource "kixel_project" "example" {
 ### Optional
 
 - `id` (String) Immutable project ID used in API paths and relay URLs (4 to 32 lowercase letters, digits, and inner hyphens; cannot match the generated ID format). The API generates one when omitted. Changing this replaces the project.
-- `name` (String) Display name (1 to 100 trimmed characters, non-blank). Defaults to `Project` when omitted.
+- `name` (String) Display name (1 to 100 characters, non-blank, no leading or trailing whitespace). The API sets `Project` on creation when omitted.
 
 ### Read-Only
 

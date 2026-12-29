@@ -24,7 +24,7 @@ resource "kixel_recording_rule" "live" {
 }
 
 # HLS recordings in a customer bucket.
-resource "kixel_bucket" "recordings" {
+resource "kixel_bucket" "hls" {
   project_id        = kixel_project.example.id
   endpoint          = "https://s3.us-east-1.amazonaws.com"
   region            = "us-east-1"
@@ -37,7 +37,7 @@ resource "kixel_bucket" "recordings" {
 resource "kixel_recording_rule" "hls" {
   project_id = kixel_project.example.id
   prefix     = "events"
-  bucket_id  = kixel_bucket.recordings.id
+  bucket_id  = kixel_bucket.hls.id
 }
 ```
 
@@ -52,8 +52,8 @@ resource "kixel_recording_rule" "hls" {
 
 - `bucket_id` (String) A `kixel_bucket` ID for HLS recordings, or null for managed archive storage.
 - `enabled` (Boolean) Whether the rule records new broadcasts. Defaults to `true`.
-- `force_destroy` (Boolean) On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Apply any change to this flag successfully before destroying or replacing the rule (including before changing `prefix`); a same-apply change cannot affect that operation.
-- `prefix` (String) Broadcast path prefix relative to the project (up to 200 characters, no leading or trailing `/`). Defaults to `""`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.
+- `force_destroy` (Boolean) On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Apply any change to this flag successfully before destroying or replacing the rule (including before changing `prefix`); a same-apply change cannot affect that operation. With a Project token, requires both `write:recording` and `write:recordings`.
+- `prefix` (String) Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `""`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.
 - `retention_days` (Number) Retention window in days. Managed archive accepts `1`, `7`, `30`, `90`, `180`, or `365` (defaults to `7`). HLS accepts `1` to `3650` or `null` to keep recordings until deleted (defaults to `null`).
 - `transcribe` (Boolean) Batch-transcribe completed recordings. Defaults to `false`.
 

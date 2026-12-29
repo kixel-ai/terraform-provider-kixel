@@ -51,7 +51,7 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Validators:          []validator.String{customProjectIDValidator{}},
 			},
 			"name": schema.StringAttribute{
-				MarkdownDescription: "Display name (1 to 100 trimmed characters, non-blank). Defaults to `Project` when omitted.",
+				MarkdownDescription: "Display name (1 to 100 characters, non-blank, no leading or trailing whitespace). The API sets `Project` on creation when omitted.",
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},

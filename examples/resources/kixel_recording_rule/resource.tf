@@ -6,7 +6,7 @@ resource "kixel_recording_rule" "live" {
 }
 
 # HLS recordings in a customer bucket.
-resource "kixel_bucket" "recordings" {
+resource "kixel_bucket" "hls" {
   project_id        = kixel_project.example.id
   endpoint          = "https://s3.us-east-1.amazonaws.com"
   region            = "us-east-1"
@@ -19,5 +19,5 @@ resource "kixel_bucket" "recordings" {
 resource "kixel_recording_rule" "hls" {
   project_id = kixel_project.example.id
   prefix     = "events"
-  bucket_id  = kixel_bucket.recordings.id
+  bucket_id  = kixel_bucket.hls.id
 }

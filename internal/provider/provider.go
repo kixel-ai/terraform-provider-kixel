@@ -104,7 +104,7 @@ func (p *kixelProvider) Configure(ctx context.Context, req provider.ConfigureReq
 	token := config.Token.ValueString()
 	if token == "" {
 		resp.Diagnostics.AddAttributeError(path.Root("token"), "Missing API token",
-			"Set the provider's token or the KIXEL_TOKEN environment variable to an account API token from https://moq.pro/settings/tokens.")
+			"Set the provider's token or the KIXEL_TOKEN environment variable to an Organization or Project API token from https://kixel.ai/project.")
 		return
 	}
 

@@ -13,7 +13,7 @@ Manage [Kixel](https://kixel.ai) CDN resources through its `/v1` [management API
 Export an API token (`kixel_...`) as `KIXEL_TOKEN`, or set the `token` attribute:
 
 - **Organization token** (**Organization → API tokens** in [Kixel](https://kixel.ai/project)): recommended for Terraform and CI. Acts with the `owner` role within its permissions (granting `write:projects` covers creating and deleting `kixel_project` resources as well as all project sub-resources) and outlives individual members.
-- **Project token** (**Settings → API tokens** inside a project): scoped to one existing project. Cannot create or delete `kixel_project` resources.
+- **Project token** (**Settings → API tokens** inside a project): scoped to one existing project. Cannot create or delete `kixel_project` resources. Using `force_destroy = true` on `kixel_recording_rule` requires both `write:recording` and `write:recordings` (otherwise the rule is disabled before recording deletion fails with `403`).
 
 See [API tokens](https://doc.kixel.ai/tokens#api-tokens) for permission paths. Set `KIXEL_ENDPOINT` (or `endpoint`) to target a non-default `/v1` base URL.
 
@@ -74,7 +74,7 @@ Use `project_id`, `key_id`, and `private_key` to mint media tokens and broadcast
 
 ## Behavior
 
-- **Idempotency:** Every create and secret rotation sends an `Idempotency-Key`, so retries after a dropped connection do not duplicate resources or rotate twice.
+- **Idempotency:** Creates for `kixel_project`, `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_bucket`, `kixel_recording_rule`, and `kixel_webhook`, as well as endpoint secret rotations, send an `Idempotency-Key` reused across retries within one request's retry loop (`kixel_public_access` and `kixel_session_limits` use unkeyed `PUT`/`PATCH`). A new `terraform apply` generates a fresh key, so if a rotation commits after every response is lost, re-applying can rotate again and shorten the prior overlap window.
 - **Retries:** Transient failures (`429`, `409 held`, `503 unavailable`, and timeouts or `5xx` responses on requests safe to repeat) retry up to 6 attempts with capped exponential backoff up to 30 seconds, honoring `Retry-After`. HTTP redirects and permanent errors fail immediately.
 - **Imports and withheld values:** The API returns only the origin of webhook and auth endpoint URLs and never returns bucket credentials. After `terraform import`, the next apply writes the configured URLs and credentials back to state. Endpoint signing secrets (`kixel_webhook`, `kixel_auth_endpoint`) and imported asymmetric signing key `private_key` values remain `null` until rotated or replaced; imported symmetric (`HS256`) signing keys automatically refresh `private_key`.
 
