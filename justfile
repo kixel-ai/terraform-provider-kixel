@@ -20,7 +20,7 @@ _offline recipe:
 	    env -u TF_ACC nix develop --command just {{ recipe }}; \
 	fi
 
-_ci: _check _committed docs
+_ci: _check _committed docs validate-examples
 	@test -z "$(git status --porcelain --untracked-files=all -- docs examples)" || { git status --short --untracked-files=all -- docs examples; echo "Commit the regenerated docs/ and examples/."; exit 1; }
 
 # Regeneration deletes and rewrites docs/, so refuse to start over uncommitted work there.
@@ -30,6 +30,10 @@ _committed:
 # Regenerate docs/ from the schema, templates/, and examples/.
 docs:
 	cd tools && go generate ./...
+
+# Validate the quickstart and all resource/data-source snippets against the built provider.
+validate-examples:
+	./tools/validate-examples.sh
 
 # Acceptance tests: create and destroy real projects on KIXEL_ENDPOINT.
 [positional-arguments]

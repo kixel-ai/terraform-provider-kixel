@@ -114,4 +114,3 @@ new offline Terraform CLI and protocol validation tests pass.
 
 - [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - supersedes the `GET` preflight and `PUT` recreation recovery once upstream `POST`/`PATCH` deploys
 - [Fail closed on recording-rule replacement, signing-key mode switches, and prefix/name drift](/quest/m0/fail-closed-plan-and-drift-guards.md) - companion pre-`v0.1.0` fail-closed plan guards
-- [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - validates final `v0.1.0` Registry docs and examples after these guards land

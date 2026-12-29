@@ -30,14 +30,14 @@ Decided 2026-12-28 (afk, `/quest-afk`):
 - ✅ Restore drift-trap-only validators for `/v1` normalizations
   (`kixel_recording_rule.prefix` outer slashes trimmed by `rules.rs:rule_prefix`
   and `kixel_project.name` empty string rewritten to `"Project"` by
-  `projects.rs:create`) and give `kixel_project.name` an explicit
-  `Default: stringdefault.StaticString("Project")` (matching
-  `kixel_auth_endpoint.timeout_ms` and `/v1`'s `DEFAULT_NAME`) — eliminates
-  apply-time `inconsistent result` crashes that orphan newly created resources
-  and ensures removing `name` converges declaratively instead of freezing stale
-  state (alternatives: leaving `name` `Optional+Computed` with
-  `UseStateForUnknown()`, or re-adding server policy/length validators pruned
-  in PR #51).
+  `projects.rs:create`) and keep `kixel_project.name` `Optional+Computed` with
+  `UseStateForUnknown()` while rejecting explicit empty/whitespace values —
+  avoids apply-time `inconsistent result` crashes without surprising renames of
+  imported or dashboard-renamed projects. (Maintainer decision on PR #60,
+  issuecomment-8173310263; alternatives: using
+  `Default: stringdefault.StaticString("Project")`, which would plan
+  surprising renames when `name` is omitted, or re-adding server policy/length
+  validators pruned in PR #51).
 
 Implementation:
 
@@ -126,4 +126,3 @@ new offline Terraform CLI and protocol validation tests cover every guard above.
 
 - [Harden rotation version/overlap guards, origin stability, and auth-endpoint create safety](/quest/m0/harden-rotation-and-auth-create-guards.md) - companion pre-`v0.1.0` anti-misuse guards for secret rotation and auth endpoints
 - [Require HTTPS for non-loopback endpoints and surface billingUrl and grant errors](/quest/m0/harden-client-tls-and-error-contracts.md) - companion pre-`v0.1.0` client TLS and error-contract hardening
-- [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - validates final `v0.1.0` Registry docs and examples after these guards land

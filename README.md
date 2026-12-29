@@ -39,10 +39,17 @@ Not yet published to the Terraform or OpenTofu registries (pre-1.0). See [docs/i
 
 ## Local Installation
 
-Build and install the provider binary into `GOBIN` (or `$(go env GOPATH)/bin`):
+Build and install the provider binary into `GOBIN` (or `$(go env GOPATH)/bin`) with `just install` before configuring `dev_overrides`:
 
 ```sh
 just install
+```
+
+For a checkout-local plugin directory, build the binary there instead:
+
+```sh
+mkdir -p .terraform.d/kixel
+go build -o .terraform.d/kixel/terraform-provider-kixel .
 ```
 
 Then point a Terraform or OpenTofu CLI config (`~/.terraformrc` or `TF_CLI_CONFIG_FILE`) at that directory:
@@ -50,7 +57,9 @@ Then point a Terraform or OpenTofu CLI config (`~/.terraformrc` or `TF_CLI_CONFI
 ```hcl
 provider_installation {
   dev_overrides {
+    # Use /path/to/go/bin after `just install`, or the checkout-local directory.
     "kixel-ai/kixel" = "/path/to/go/bin"
+    # "kixel-ai/kixel" = "/path/to/repository/.terraform.d/kixel"
   }
   direct {}
 }

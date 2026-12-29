@@ -21,6 +21,14 @@ Decided 2026-12-27 (`quest-plan`, maintainer):
   dogfooding demonstrates demand. (Rejected: holding first publish for
   additional `m1` resources, or pausing the repo indefinitely.)
 
+## Required
+
+- [Fail closed on recording-rule replacement, signing-key mode switches, and prefix/name drift](/quest/m0/fail-closed-plan-and-drift-guards.md)
+- [Harden rotation version/overlap guards, origin stability, and auth-endpoint create safety](/quest/m0/harden-rotation-and-auth-create-guards.md)
+- [Require HTTPS for non-loopback endpoints and surface billingUrl and grant errors](/quest/m0/harden-client-tls-and-error-contracts.md)
+
+These three pre-`v0.1.0` anti-misuse quests must land before the release validation below.
+
 Implementation (runs once `v0.1.0` is tagged and published):
 
 - **Registry install & staging dogfood check:**
@@ -34,9 +42,8 @@ Implementation (runs once `v0.1.0` is tagged and published):
     confirm a follow-up `plan` reports zero diff, and destroy cleanly.
 - **Post-publish repository updates (`README.md`, `AGENTS.md`):**
   - Remove the "Not yet published to the registries" note from `README.md`
-    (the `version = "~> 0.1.0"` example constraint and regenerated `docs/`
-    already landed before the tag in
-    [registry-docs-and-examples.md](/quest/m0/registry-docs-and-examples.md)).
+    after the `version = "~> 0.1.0"` example constraint and regenerated `docs/`
+    land before the tag.
   - Update `AGENTS.md` to replace "The provider is unpublished (pre-1.0)" with
     the published `0.x` policy: keep `0.1.x` patch releases backwards-compatible
     and reserve breaking schema changes for `0.x` minor bumps until `1.0`.
@@ -50,11 +57,7 @@ the public registries with `version = "~> 0.1.0"`.
 
 ## Waiting
 
-- Maintainer (action): once `registry-docs-and-examples.md` and #38 (`kixel_sync_target` removal) have landed and the `Tests` workflow on `main` is green across `build`, `Acceptance: terraform`, and `Acceptance: tofu`, confirm the `release` GitHub environment holds an **RSA** `GPG_PRIVATE_KEY` (not ECC/ed25519, which the Terraform Registry rejects) and `PASSPHRASE`, register the RSA public key on both the Terraform Registry and OpenTofu Registry *before* tagging, then push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
-
-## Required
-
-- [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - finalizes `kixel.ai` defaults, staging acceptance CI, Registry docs, and `~> 0.1.0`-pinned validated examples ahead of tagging `v0.1.0`
+- Maintainer (action): once #38 (`kixel_sync_target` removal) has landed, the three required anti-misuse quests above are complete, and the `Tests` workflow on `main` is green across `build`, `Acceptance: terraform`, and `Acceptance: tofu`, confirm the `release` GitHub environment holds an **RSA** `GPG_PRIVATE_KEY` (not ECC/ed25519, which the Terraform Registry rejects) and `PASSPHRASE`, register the RSA public key on both the Terraform Registry and OpenTofu Registry *before* tagging, then push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
 
 ## Related
 
