@@ -1,7 +1,8 @@
 terraform {
   required_providers {
     kixel = {
-      source = "kixel-ai/kixel"
+      source  = "kixel-ai/kixel"
+      version = "~> 0.1.0"
     }
   }
 }
