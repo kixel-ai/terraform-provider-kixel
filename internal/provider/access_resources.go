@@ -57,15 +57,15 @@ func (r *publicAccessResource) Schema(_ context.Context, _ resource.SchemaReques
 		}
 	}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Anonymous publish and subscribe access for a project. Each prefix covers itself and its subtree. This is a per-project singleton.",
+		MarkdownDescription: "Anonymous publish and subscribe access for a project. Each prefix covers itself and its subtree. This is a per-project singleton; destroying it clears all public access prefixes.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": schema.StringAttribute{
-				MarkdownDescription: "The project's immutable ID.",
+				MarkdownDescription: "The project's immutable ID. Changing this replaces the resource.",
 				Required:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
-			"publish":   prefixes("Prefixes anyone may publish to. An empty set clears public publishing."),
-			"subscribe": prefixes("Prefixes anyone may subscribe to. An empty set clears public subscriptions."),
+			"publish":   prefixes("Prefixes anyone may publish to (at most 20; each up to 256 bytes without leading/trailing `/`, empty segments, `*` wildcards, or control characters). Defaults to `[]`."),
+			"subscribe": prefixes("Prefixes anyone may subscribe to (at most 20; each up to 256 bytes without leading/trailing `/`, empty segments, `*` wildcards, or control characters). Defaults to `[]`."),
 		},
 	}
 }
@@ -203,11 +203,11 @@ func (r *sessionLimitsResource) Schema(_ context.Context, _ resource.SchemaReque
 		return schema.Int64Attribute{MarkdownDescription: description, Optional: true, Validators: []validator.Int64{int64validator.Between(1, 1_000_000)}}
 	}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Per-project limits on live sessions held by one token or one remote address. Null is unlimited. This is a per-project singleton.",
+		MarkdownDescription: "Per-project limits on live sessions held by one token or one remote address. Null is unlimited. This is a per-project singleton; destroying it resets both limits to unlimited.",
 		Attributes: map[string]schema.Attribute{
-			"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
-			"token":      limit("Maximum live sessions one media token may hold on each relay, or null for unlimited."),
-			"remote":     limit("Maximum live sessions one remote address may hold on each relay, or null for unlimited."),
+			"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID. Changing this replaces the resource.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
+			"token":      limit("Maximum live sessions one media token may hold on each relay (1 to 1,000,000), or null for unlimited."),
+			"remote":     limit("Maximum live sessions one remote address may hold on each relay (1 to 1,000,000), or null for unlimited."),
 		},
 	}
 }
@@ -373,23 +373,23 @@ func (r *authEndpointResource) Metadata(_ context.Context, req resource.Metadata
 
 func (r *authEndpointResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "The HTTPS endpoint that authorizes tokenless sessions. This is a per-project singleton. Never use `create_before_destroy` because replacement can delete the live endpoint. Change `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures, or set `secret_rotation_overlap_seconds = 0` when rotating after a leak.",
+		MarkdownDescription: "The HTTPS endpoint that authorizes tokenless sessions for a project.\n\nThis is a per-project singleton. Never use `create_before_destroy` because replacement can delete the live endpoint. Change `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures, or set `secret_rotation_overlap_seconds = 0` when rotating after a leak.",
 		Attributes: map[string]schema.Attribute{
-			"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
+			"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID. Changing this replaces the resource.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
 			"url": schema.StringAttribute{
-				MarkdownDescription: "HTTPS URL on a public host name. Its path or query may carry a credential.",
+				MarkdownDescription: "HTTPS URL on a public hostname (up to 2000 characters, without userinfo, IP literal, private host, or fragment). Sensitive because its path or query may carry a credential.",
 				Required:            true,
 				Sensitive:           true,
 				Validators:          []validator.String{authEndpointURLValidator{}},
 			},
 			"timeout_ms": schema.Int64Attribute{
-				MarkdownDescription: "How long an edge waits for the endpoint, in milliseconds. Defaults to the server's 5-second edge timeout.",
+				MarkdownDescription: "How long an edge waits for the endpoint, in milliseconds (100 to 10000). Defaults to `5000`.",
 				Optional:            true,
 				Computed:            true,
 				Default:             int64default.StaticInt64(authEndpointDefaultTimeoutMs),
 				Validators:          []validator.Int64{int64validator.Between(100, 10_000)},
 			},
-			"origin": schema.StringAttribute{MarkdownDescription: "The normalized URL origin.", Computed: true},
+			"origin": schema.StringAttribute{MarkdownDescription: "The normalized URL origin returned by the API.", Computed: true},
 		},
 	}
 	addSecretRotation(resp.Schema.Attributes)

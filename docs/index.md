@@ -1,14 +1,23 @@
 ---
-page_title: "MoQ Pro Provider"
+page_title: "Kixel Provider"
 description: |-
-  Manage MoQ Pro CDN projects, public access, session limits, auth endpoints, signing keys, customer buckets, recording rules, and webhooks.
+  Manage Kixel CDN projects, public access, session limits, auth endpoints, signing keys, customer buckets, recording rules, and webhooks.
 ---
 
-# MoQ Pro Provider
+# Kixel Provider
 
-Manage [MoQ Pro](https://moq.pro) CDN resources through its `/v1` [management API](https://doc.moq.pro/api): projects, the signing keys that mint media tokens, customer buckets, recording rules, and webhooks. Works with Terraform and OpenTofu.
+Manage [Kixel](https://kixel.ai) CDN resources through its `/v1` [management API](https://doc.kixel.ai/api): projects, public access, session limits, auth endpoints, signing keys, customer buckets, recording rules, and webhooks. Works with Terraform and OpenTofu.
 
-Create a **write** account token with access to all projects in [account settings](https://moq.pro/settings/tokens) and export it as `KIXEL_TOKEN`. Point `KIXEL_ENDPOINT` at another `/v1` base, such as staging, to manage that environment instead.
+## Authentication
+
+Export an API token (`kixel_...`) as `KIXEL_TOKEN`, or set the `token` attribute:
+
+- **Organization token** (**Organization → API tokens** in [Kixel](https://kixel.ai/project)): recommended for Terraform and CI. Acts with the `owner` role within its permissions (granting `write:projects` covers creating and deleting `kixel_project` resources as well as all project sub-resources) and outlives individual members.
+- **Project token** (**Settings → API tokens** inside a project): scoped to one existing project. Cannot create or delete `kixel_project` resources. Using `force_destroy = true` on `kixel_recording_rule` requires both `write:recording` and `write:recordings` (otherwise the rule is disabled before recording deletion fails with `403`).
+
+See [API tokens](https://doc.kixel.ai/tokens#api-tokens) for permission paths. Set `KIXEL_ENDPOINT` (or `endpoint`) to target a non-default `/v1` base URL.
+
+## Example Usage
 
 ```terraform
 terraform {
@@ -19,14 +28,14 @@ terraform {
   }
 }
 
-# Reads the account token from KIXEL_TOKEN. Set KIXEL_ENDPOINT, or endpoint here,
-# for anything but production.
+# Reads the API token from KIXEL_TOKEN. Set KIXEL_ENDPOINT, or endpoint here,
+# for anything other than the default /v1 endpoint.
 provider "kixel" {}
 ```
 
 ## Quickstart
 
-Create a project and a signing key that mints publish and watch tokens. This is the [quickstart](https://doc.moq.pro/quickstart)'s Terraform section:
+Create a project and an `HS256` signing key to mint publish and watch media tokens:
 
 ```terraform
 terraform {
@@ -54,25 +63,38 @@ output "project_id" {
 output "key_id" {
   value = kixel_signing_key.publish.id
 }
+
+output "private_key" {
+  value     = kixel_signing_key.publish.private_key
+  sensitive = true
+}
 ```
 
-The quickstart continues from `project_id` and `key_id` to a live broadcast.
+Use `project_id`, `key_id`, and `private_key` to mint media tokens and broadcast; see the [Kixel quickstart](https://doc.kixel.ai/quickstart).
 
 ## Behavior
 
-- Every create sends an `Idempotency-Key`, so a create retried after a dropped connection makes one resource.
-- Transient failures (rate limits, timeouts, and 5xx responses on requests safe to repeat) retry with capped exponential backoff, honoring `Retry-After`. Everything else fails at once.
-- The API returns only the origin of webhook and auth endpoint URLs and never returns bucket credentials. After `terraform import`, the next apply records endpoint URLs and credentials from configuration, such as webhook or auth endpoint URLs and bucket credentials. Server-generated endpoint secrets remain null after import until rotation.
+- **Idempotency:** Creates for `kixel_project`, `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_bucket`, `kixel_recording_rule`, and `kixel_webhook`, as well as endpoint secret rotations, send an `Idempotency-Key` reused across retries within one request's retry loop (`kixel_public_access` and `kixel_session_limits` use unkeyed `PUT`/`PATCH`). A new `terraform apply` generates a fresh key, so if a rotation commits after every response is lost, re-applying can rotate again and shorten the prior overlap window.
+- **Retries:** Transient failures (`429`, `409 held`, `503 unavailable`, and timeouts or `5xx` responses on requests safe to repeat) retry up to 6 attempts with capped exponential backoff up to 30 seconds, honoring `Retry-After`. HTTP redirects and permanent errors fail immediately.
+- **Imports and withheld values:** The API returns only the origin of webhook and auth endpoint URLs and never returns bucket credentials. After `terraform import`, the next apply writes the configured URLs and credentials back to state. Endpoint signing secrets (`kixel_webhook`, `kixel_auth_endpoint`) and imported asymmetric signing key `private_key` values remain `null` until rotated or replaced; imported symmetric (`HS256`) signing keys automatically refresh `private_key`.
 
-## Rotate a signing secret
+## Secret Rotation
 
-On an existing `kixel_webhook` or `kixel_auth_endpoint`, set or change `secret_rotation_version` and apply. The endpoint keeps its identity and Terraform updates its sensitive `secret` in place. A version set at creation establishes the initial value. After import, `secret` stays null until rotation.
+### Webhooks and auth endpoints
 
-During the overlap, requests carry Standard Webhooks signatures from both secrets. Deploy the new secret to your receiver before `previous_secret_expires_at`. The API defaults to 24 hours. Set `secret_rotation_overlap_seconds` to choose a different window, or use `0` with a version change for immediate cutover after a leak. Removing the version or changing only the overlap leaves the current secret in place.
+On an existing `kixel_webhook` or `kixel_auth_endpoint`, set or change `secret_rotation_version` and apply. The endpoint keeps its identity and Terraform updates its sensitive `secret` in place. Setting a version at creation establishes the initial value; after import, `secret` stays `null` until rotation.
 
-The API retains one previous secret. Deploy the current secret before changing `secret_rotation_version` again, or the older overlap can end sooner than expected.
+During the overlap window, requests carry Standard Webhooks signatures from both secrets. Deploy the new secret to your receiver before `previous_secret_expires_at`. The API defaults to 24 hours (`86400` seconds). Set `secret_rotation_overlap_seconds` to choose another window, or `0` with a version change for immediate cutover after a leak. Removing `secret_rotation_version` or changing only the overlap leaves the current secret in place.
 
-Avoid replacing endpoints to rotate secrets. Replacement loses webhook delivery history and can interrupt authentication. Never use `create_before_destroy` on the per-project auth endpoint singleton because it can delete the live endpoint.
+The API retains one previous secret. Deploy the current secret before changing `secret_rotation_version` again, or the older overlap can end sooner than expected. Avoid replacing endpoints to rotate secrets: replacement loses webhook delivery history and can interrupt authentication. Never use `create_before_destroy` on `kixel_auth_endpoint` because the per-project singleton replacement can delete the live endpoint.
+
+### Signing keys
+
+Changing `algorithm` or `public_key` on `kixel_signing_key` replaces the key and immediately invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, update token signers to use the new key, wait for existing tokens to expire, then remove the old resource in a second apply.
+
+### Bucket credentials
+
+Updating `access_key_id` or `secret_access_key` on `kixel_bucket` rotates credentials in place without replacing the bucket. If a rotation loses its HTTP response, apply the new credential pair again before revoking the old pair.
 
 <!-- schema generated by tfplugindocs -->
 ## Schema
@@ -80,4 +102,4 @@ Avoid replacing endpoints to rotate secrets. Replacement loses webhook delivery 
 ### Optional
 
 - `endpoint` (String) API base URL including `/v1`. Defaults to the `KIXEL_ENDPOINT` environment variable, then `https://api.moq.pro/v1`.
-- `token` (String, Sensitive) Account API token (`moqpro_...`) from [account settings](https://moq.pro/settings/tokens). Managing resources needs a `write` token; creating projects needs one with access to all projects. Defaults to the `KIXEL_TOKEN` environment variable.
+- `token` (String, Sensitive) API token (`kixel_...`) from [Kixel](https://kixel.ai/project). Use an Organization token (**Organization → API tokens**) to create or delete projects and manage all project resources, or a Project token (**Settings → API tokens**) for one existing project. Defaults to the `KIXEL_TOKEN` environment variable.

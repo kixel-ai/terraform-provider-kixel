@@ -38,10 +38,10 @@ func (p *kixelProvider) Metadata(_ context.Context, _ provider.MetadataRequest, 
 
 func (p *kixelProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manage [MoQ Pro](https://moq.pro) CDN projects, public access, session limits, auth endpoints, signing keys, buckets, recording rules, and webhooks through the `/v1` management API.",
+		MarkdownDescription: "Manage [Kixel](https://kixel.ai) CDN projects, public access, session limits, auth endpoints, signing keys, customer buckets, recording rules, and webhooks through the `/v1` management API.",
 		Attributes: map[string]schema.Attribute{
 			"token": schema.StringAttribute{
-				MarkdownDescription: "Account API token (`moqpro_...`) from [account settings](https://moq.pro/settings/tokens). Managing resources needs a `write` token; creating projects needs one with access to all projects. Defaults to the `KIXEL_TOKEN` environment variable.",
+				MarkdownDescription: "API token (`kixel_...`) from [Kixel](https://kixel.ai/project). Use an Organization token (**Organization → API tokens**) to create or delete projects and manage all project resources, or a Project token (**Settings → API tokens**) for one existing project. Defaults to the `KIXEL_TOKEN` environment variable.",
 				Optional:            true,
 				Sensitive:           true,
 			},
@@ -104,7 +104,7 @@ func (p *kixelProvider) Configure(ctx context.Context, req provider.ConfigureReq
 	token := config.Token.ValueString()
 	if token == "" {
 		resp.Diagnostics.AddAttributeError(path.Root("token"), "Missing API token",
-			"Set the provider's token or the KIXEL_TOKEN environment variable to an account API token from https://moq.pro/settings/tokens.")
+			"Set the provider's token or the KIXEL_TOKEN environment variable to an Organization or Project API token from https://kixel.ai/project.")
 		return
 	}
 
