@@ -43,7 +43,7 @@ type mockV1 struct {
 	public      client.PublicAccessResponse
 	limits      client.SessionLimits
 	auth        client.AuthEndpoint
-	keys        map[string]client.Key
+	keys        map[string]client.SigningKey
 	streamKeys  map[string]client.StreamKey
 	hook        client.Webhook
 	buckets     map[string]client.Bucket
@@ -75,7 +75,7 @@ func newMockV1(t *testing.T) (*mockV1, *httptest.Server) {
 		t:           t,
 		project:     client.Project{ID: "demo-project", Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: createdAt},
 		public:      client.PublicAccessResponse{Publish: []string{}, Subscribe: []string{}},
-		keys:        make(map[string]client.Key),
+		keys:        make(map[string]client.SigningKey),
 		streamKeys:  make(map[string]client.StreamKey),
 		buckets:     make(map[string]client.Bucket),
 		rules:       make(map[string]client.RecordingRule),
@@ -265,20 +265,20 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 	case "deleteAuthEndpoint":
 		m.auth = client.AuthEndpoint{}
 	case "createKey":
-		var input client.KeyInput
+		input := client.KeyInput{Label: new(string)}
 		decode(&input)
-		key := client.Key{ID: "k1", Label: input.Label, Algorithm: input.Algorithm, CanSign: true, CreatedAt: createdAt, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`)}
+		key := client.SigningKey{ID: "k1", Label: *input.Label, Algorithm: input.Algorithm, CanSign: true, CreatedAt: createdAt, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`)}
 		m.keys[key.ID] = key
 		key.PrivateKey = new(m.issued + "generated")
 		return jsonReply(201, key)
 	case "importKey":
-		var input client.ImportInput
+		input := client.ImportInput{Label: new(string)}
 		decode(&input)
 		public := []byte(input.PublicKey)
 		if decoded, err := base64.RawURLEncoding.DecodeString(input.PublicKey); err == nil {
 			public = decoded
 		}
-		key := client.Key{ID: "k2", Label: input.Label, Algorithm: "ES256", CreatedAt: createdAt, PublicKey: public}
+		key := client.SigningKey{ID: "k2", Label: *input.Label, Algorithm: "ES256", CreatedAt: createdAt, PublicKey: public}
 		m.keys[key.ID] = key
 		return jsonReply(201, key)
 	case "updateKey", "getKey":
@@ -309,10 +309,10 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 	case "deleteKey":
 		delete(m.keys, id)
 	case "createStreamKey":
-		var input client.StreamKeyInput
+		input := client.StreamKeyInput{Label: new(string)}
 		decode(&input)
 		m.streams++
-		key := client.StreamKey{ID: fmt.Sprintf("mk_p1_%d", m.streams), Path: input.Path, Label: input.Label, CreatedAt: createdAt}
+		key := client.StreamKey{ID: fmt.Sprintf("mk_p1_%d", m.streams), Path: input.Path, Label: *input.Label, CreatedAt: createdAt}
 		if input.ExpiresAt != nil {
 			at, err := time.Parse(time.RFC3339Nano, *input.ExpiresAt)
 			if err != nil {

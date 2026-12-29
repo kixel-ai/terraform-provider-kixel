@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"errors"
-	"net/http"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -134,7 +133,8 @@ func rotationRequested(version, prior types.String) bool {
 	return !version.IsNull() && !version.IsUnknown() && !version.Equal(prior)
 }
 
-func (plan *secretRotation) applyRotation(ctx context.Context, c *client.Client, endpoint string, prior secretRotation) error {
+// applyRotation calls the endpoint's rotate operation when the version changed.
+func (plan *secretRotation) applyRotation(prior secretRotation, rotate func(client.RotateInput, *client.RotatedSecret) error) error {
 	if !rotationRequested(plan.SecretRotationVersion, prior.SecretRotationVersion) {
 		plan.Secret = prior.Secret
 		plan.PreviousSecretExpiresAt = prior.PreviousSecretExpiresAt
@@ -142,12 +142,7 @@ func (plan *secretRotation) applyRotation(ctx context.Context, c *client.Client,
 	}
 
 	var rotated client.RotatedSecret
-	err := c.Do(ctx, client.Request{
-		Method: http.MethodPost, Path: endpoint + "/rotate",
-		Body:           client.RotateInput{OverlapSeconds: plan.SecretRotationOverlapSeconds.ValueInt64Pointer()},
-		IdempotencyKey: client.NewIdempotencyKey(), Out: &rotated,
-	})
-	if err != nil {
+	if err := rotate(client.RotateInput{OverlapSeconds: plan.SecretRotationOverlapSeconds.ValueInt64Pointer()}, &rotated); err != nil {
 		return err
 	}
 	if rotated.Secret == "" {

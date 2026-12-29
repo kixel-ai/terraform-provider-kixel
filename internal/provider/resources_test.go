@@ -74,7 +74,8 @@ resource "kixel_project" "test" {
 
 func TestAccProjectAccess(t *testing.T) {
 	project := testProjectName()
-	config := func(prefix, token string, timeout int) string {
+	var initialSecret string
+	config := func(prefix, token string, timeout int, version string) string {
 		return fmt.Sprintf(`
 resource "kixel_project" "test" {
   id   = %[1]q
@@ -93,11 +94,13 @@ resource "kixel_session_limits" "test" {
 }
 
 resource "kixel_auth_endpoint" "test" {
-  project_id = kixel_project.test.id
-  url        = "https://auth.example.com/path"
-  timeout_ms = %[4]d
+  project_id                      = kixel_project.test.id
+  url                             = "https://auth.example.com/path"
+  timeout_ms                      = %[4]d
+  secret_rotation_version         = %[5]q
+  secret_rotation_overlap_seconds = 3600
 }
-`, project, prefix, token, timeout)
+`, project, prefix, token, timeout, version)
 	}
 	importSingleton := func(address string, withheld ...string) resource.TestStep {
 		return resource.TestStep{
@@ -110,35 +113,45 @@ resource "kixel_auth_endpoint" "test" {
 		}
 	}
 
-	// Run before the parallel cases so this project doesn't raise the staging peak.
-	resource.Test(t, resource.TestCase{
+	importEndpoint := importSingleton("kixel_auth_endpoint.test", "url", "secret", "secret_rotation_version", "secret_rotation_overlap_seconds")
+
+	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { preCheck(t) },
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
 			{
-				Config: config("live", "10", 1000),
+				Config: config("live", "10", 1000, "v1"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckTypeSetElemAttr("kixel_public_access.test", "subscribe.*", "live"),
 					resource.TestCheckResourceAttr("kixel_session_limits.test", "token", "10"),
 					resource.TestCheckResourceAttr("kixel_session_limits.test", "remote", "100"),
 					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "origin", "https://auth.example.com"),
 					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "timeout_ms", "1000"),
-					resource.TestCheckResourceAttrSet("kixel_auth_endpoint.test", "secret"),
+					checkSecret("kixel_auth_endpoint.test", &initialSecret),
 				),
 			},
 			importSingleton("kixel_public_access.test"),
 			importSingleton("kixel_session_limits.test"),
-			importSingleton("kixel_auth_endpoint.test", "url", "secret"),
+			importEndpoint,
 			{
-				Config: config("demo", "null", 2000),
+				Config: config("demo", "null", 2000, "v1"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckTypeSetElemAttr("kixel_public_access.test", "subscribe.*", "demo"),
 					resource.TestCheckNoResourceAttr("kixel_session_limits.test", "token"),
 					resource.TestCheckResourceAttr("kixel_session_limits.test", "remote", "100"),
 					resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "timeout_ms", "2000"),
-					resource.TestCheckResourceAttrSet("kixel_auth_endpoint.test", "secret"),
+					checkUnchanged("kixel_auth_endpoint.test", &initialSecret),
 				),
 			},
+			{
+				Config: config("demo", "null", 2000, "v2"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("kixel_auth_endpoint.test", plancheck.ResourceActionUpdate),
+				}},
+				Check: checkRotated("kixel_auth_endpoint.test", &initialSecret),
+			},
+			// Import must reproduce the expiry from the rotation response verbatim.
+			importEndpoint,
 		},
 	})
 }
@@ -385,13 +398,7 @@ resource "kixel_webhook" "test" {
 					resource.TestCheckResourceAttr("kixel_webhook.test", "origin", "https://hooks.example.com"),
 					resource.TestCheckResourceAttr("kixel_webhook.test", "enabled", "false"),
 					resource.TestCheckResourceAttr("kixel_webhook.test", "events.#", "2"),
-					resource.TestCheckResourceAttrWith("kixel_webhook.test", "secret", func(v string) error {
-						if !strings.HasPrefix(v, "whsec_") {
-							return fmt.Errorf("webhook secret lacks the whsec_ prefix")
-						}
-						initialSecret = v
-						return nil
-					}),
+					checkSecret("kixel_webhook.test", &initialSecret),
 				),
 			},
 			verifyImport,
@@ -401,12 +408,7 @@ resource "kixel_webhook" "test" {
 					resource.TestCheckResourceAttr("kixel_webhook.test", "enabled", "true"),
 					resource.TestCheckTypeSetElemAttr("kixel_webhook.test", "events.*", "recording.failed"),
 					resource.TestCheckResourceAttr("kixel_webhook.test", "events.#", "1"),
-					resource.TestCheckResourceAttrWith("kixel_webhook.test", "secret", func(v string) error {
-						if v != initialSecret {
-							return fmt.Errorf("webhook secret changed without rotation")
-						}
-						return nil
-					}),
+					checkUnchanged("kixel_webhook.test", &initialSecret),
 				),
 			},
 			{
@@ -414,33 +416,60 @@ resource "kixel_webhook" "test" {
 				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectResourceAction("kixel_webhook.test", plancheck.ResourceActionUpdate),
 				}},
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttrWith("kixel_webhook.test", "secret", func(v string) error {
-						if !strings.HasPrefix(v, "whsec_") || v == initialSecret {
-							return fmt.Errorf("webhook secret did not change during rotation")
-						}
-						return nil
-					}),
-					resource.TestCheckResourceAttrWith("kixel_webhook.test", "previous_secret_expires_at", func(v string) error {
-						expires, err := time.Parse(time.RFC3339Nano, v)
-						if err != nil {
-							return fmt.Errorf("previous secret expiry is not RFC 3339: %w", err)
-						}
-						remaining := time.Until(expires)
-						// Allow the full 15-minute acceptance test budget (just acc and Tests)
-						// for elapsed time and clock skew, well clear of the API's 24-hour default.
-						const tolerance = 15 * time.Minute
-						if remaining < time.Hour-tolerance || remaining > time.Hour+tolerance {
-							return fmt.Errorf("previous secret expiry is %s from now, want about one hour", remaining)
-						}
-						return nil
-					}),
-				),
+				Check: checkRotated("kixel_webhook.test", &initialSecret),
 			},
 			// Import must reproduce the expiry from the rotation response verbatim.
 			verifyImport,
 		},
 	})
+}
+
+// checkSecret records a freshly issued Standard Webhooks signing secret.
+func checkSecret(address string, secret *string) resource.TestCheckFunc {
+	return resource.TestCheckResourceAttrWith(address, "secret", func(v string) error {
+		if !strings.HasPrefix(v, "whsec_") {
+			return fmt.Errorf("signing secret lacks the whsec_ prefix")
+		}
+		*secret = v
+		return nil
+	})
+}
+
+// checkUnchanged compares without printing either secret, as
+// TestCheckResourceAttrPtr would.
+func checkUnchanged(address string, initial *string) resource.TestCheckFunc {
+	return resource.TestCheckResourceAttrWith(address, "secret", func(v string) error {
+		if v != *initial {
+			return fmt.Errorf("signing secret changed without rotation")
+		}
+		return nil
+	})
+}
+
+// checkRotated expects a secret other than initial and a one-hour overlap.
+func checkRotated(address string, initial *string) resource.TestCheckFunc {
+	return resource.ComposeAggregateTestCheckFunc(
+		resource.TestCheckResourceAttrWith(address, "secret", func(v string) error {
+			if !strings.HasPrefix(v, "whsec_") || v == *initial {
+				return fmt.Errorf("signing secret did not change during rotation")
+			}
+			return nil
+		}),
+		resource.TestCheckResourceAttrWith(address, "previous_secret_expires_at", func(v string) error {
+			expires, err := time.Parse(time.RFC3339Nano, v)
+			if err != nil {
+				return fmt.Errorf("previous secret expiry is not RFC 3339: %w", err)
+			}
+			remaining := time.Until(expires)
+			// Allow the full 15-minute acceptance test budget (just acc and Tests)
+			// for elapsed time and clock skew, well clear of the API's 24-hour default.
+			const tolerance = 15 * time.Minute
+			if remaining < time.Hour-tolerance || remaining > time.Hour+tolerance {
+				return fmt.Errorf("previous secret expiry is %s from now, want about one hour", remaining)
+			}
+			return nil
+		}),
+	)
 }
 
 func TestWebhookURL(t *testing.T) {

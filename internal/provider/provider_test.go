@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -24,6 +23,7 @@ import (
 // Acceptance tests create and destroy real projects. Run them with TF_ACC=1,
 // KIXEL_TOKEN set to an Owner-role Organization token for a test account, and
 // KIXEL_ENDPOINT for anything but production, such as https://api.kixel.wtf/v1.
+// TestAccBucket also needs the KIXEL_ACC_BUCKET_* variables in accBucketEnv.
 
 var factories = map[string]func() (tfprotov6.ProviderServer, error){
 	"kixel": providerserver.NewProtocol6WithError(New("test")()),
@@ -80,7 +80,7 @@ func init() {
 				return err
 			}
 			ctx := context.Background()
-			projects, err := client.List[client.Project](ctx, c, "/projects", nil)
+			projects, err := c.ListProjects(ctx, client.ListProjectsQuery{})
 			if err != nil {
 				return err
 			}
@@ -88,7 +88,7 @@ func init() {
 				if !strings.HasPrefix(p.ID, testPrefix) && !strings.HasPrefix(p.Name, testPrefix) {
 					continue
 				}
-				if err := c.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(p.ID)}); err != nil && !client.IsNotFound(err) {
+				if err := c.DeleteProject(ctx, p.ID); err != nil && !client.IsNotFound(err) {
 					return fmt.Errorf("sweeping %s: %w", p.ID, err)
 				}
 			}

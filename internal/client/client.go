@@ -154,17 +154,19 @@ func HasCode(err error, code string) bool {
 	return errors.As(err, &e) && e.Code == code
 }
 
-// NewIdempotencyKey returns a fresh key for one logical create, rotation, or upsert.
-// Reuse it with identical bytes for every attempt of that operation.
-func NewIdempotencyKey() string {
+// newIdempotencyKey returns a fresh key for one logical create, rotation, or upsert.
+// do reuses it with identical bytes for every attempt of that operation.
+func newIdempotencyKey() string {
 	b := make([]byte, 16)
 	_, _ = crand.Read(b)
 	return "terraform-" + hex.EncodeToString(b)
 }
 
-// Request is one API call. Path is relative to the endpoint, such as
-// "/projects". Body is JSON encoded when non-nil; Out is decoded when non-nil.
-type Request struct {
+// request is one API call. Only the generated operations in ops_gen.go build
+// one, so callers cannot name a path or body the contract lacks. Path is
+// relative to the endpoint, such as "/projects". Body is JSON encoded when
+// non-nil; Out is decoded when non-nil.
+type request struct {
 	Method         string
 	Path           string
 	Query          url.Values
@@ -174,7 +176,16 @@ type Request struct {
 	Out            any
 }
 
-func (c *Client) Do(ctx context.Context, r Request) error {
+// call decodes the response into out. A nil out discards it. Members the
+// response omits keep their prior value in out.
+func call[T any](ctx context.Context, c *Client, r request, out *T) error {
+	if out != nil {
+		r.Out = out
+	}
+	return c.do(ctx, r)
+}
+
+func (c *Client) do(ctx context.Context, r request) error {
 	var body []byte
 	if r.Body != nil {
 		var err error
@@ -184,6 +195,13 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 	}
 	if r.IdempotencyKey != "" && !idempotencyKey.MatchString(r.IdempotencyKey) {
 		return errors.New("invalid Idempotency-Key: must be 1-255 visible ASCII characters")
+	}
+	// Escaping leaves these segments alone, and a server or proxy that
+	// normalizes them would apply the call to the parent resource.
+	for _, segment := range strings.Split(r.Path, "/")[1:] {
+		if segment == "" || segment == "." || segment == ".." {
+			return fmt.Errorf("%s %s: invalid path segment %q", r.Method, r.Path, segment)
+		}
 	}
 	target := c.endpoint + r.Path
 	if len(r.Query) > 0 {
@@ -241,7 +259,7 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 				apiErr.BillingURL = sanitizeBillingURL(apiErr.BillingURL, c.token)
 			}
 			if last || floor > c.maxWait || !retryable(r.Method, apiErr.Status, apiErr.Code, safe) {
-				apiErr.hint = apiErr.remediation(c.token)
+				apiErr.hint = apiErr.remediation()
 				return apiErr
 			}
 		}
@@ -309,7 +327,7 @@ func truncateDiagnostic(message string, limit int) string {
 	return message[:cut] + suffix
 }
 
-func (c *Client) send(ctx context.Context, r Request, target string, body []byte) (*http.Response, error) {
+func (c *Client) send(ctx context.Context, r request, target string, body []byte) (*http.Response, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -330,12 +348,9 @@ func (c *Client) send(ctx context.Context, r Request, target string, body []byte
 	return c.http.Do(req)
 }
 
-func (e *Error) remediation(token string) string {
+func (e *Error) remediation() string {
 	switch e.Status {
 	case http.StatusUnauthorized:
-		if strings.HasPrefix(token, "moqpro_") {
-			return "Replace the legacy moqpro_ token with a kixel_ Organization or Project token from https://kixel.ai/project."
-		}
 		return "Check that the provider's token or KIXEL_TOKEN is a valid kixel_... token for the configured endpoint."
 	case http.StatusPaymentRequired:
 		if e.BillingURL != "" {
@@ -430,11 +445,11 @@ type page[T any] struct {
 	NextCursor *string `json:"nextCursor"`
 }
 
-// List reads every page of a paginated collection.
-func List[T any](ctx context.Context, c *Client, path string, query url.Values) ([]T, error) {
+// list reads every page of a paginated collection.
+func list[T any](ctx context.Context, c *Client, r request) ([]T, error) {
 	var all []T
 	q := url.Values{}
-	for k, v := range query {
+	for k, v := range r.Query {
 		q[k] = v
 	}
 	if _, ok := q["limit"]; !ok {
@@ -446,7 +461,8 @@ func List[T any](ctx context.Context, c *Client, path string, query url.Values) 
 	}
 	for {
 		var p page[T]
-		if err := c.Do(ctx, Request{Method: http.MethodGet, Path: path, Query: q, Out: &p}); err != nil {
+		r.Query, r.Out = q, &p
+		if err := c.do(ctx, r); err != nil {
 			return nil, err
 		}
 		all = append(all, p.Items...)
@@ -463,8 +479,4 @@ func List[T any](ctx context.Context, c *Client, path string, query url.Values) 
 		seen[cursor] = struct{}{}
 		q.Set("cursor", cursor)
 	}
-}
-
-func Escape(segment string) string {
-	return url.PathEscape(segment)
 }

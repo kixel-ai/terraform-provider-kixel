@@ -81,7 +81,3 @@ Implementation:
 Verification: `just ci` passes on Terraform and OpenTofu with zero drift in
 `llms.txt` and `docs/`; `TestOpenAPICoverage` accounts for 100% of operations
 in `api/openapi.json`; and the eval harness passes its offline fixture suite.
-
-## Related
-
-- [Compile-time typed OpenAPI wire client and legacy cleanup](/quest/m0/typed-openapi-client-and-cleanup.md) - sibling `m0` contract proof quest

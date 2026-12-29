@@ -174,7 +174,7 @@ func TestListPaginationProperties(t *testing.T) {
 			body, err := json.Marshal(pages[p])
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body))}, err
 		})
-		got, err := List[int](t.Context(), c, "/projects", nil)
+		got, err := list[int](t.Context(), c, request{Path: "/projects"})
 		if wantErr == "" && (err != nil || !slices.Equal(got, want)) || wantErr != "" && (err == nil || !strings.Contains(err.Error(), wantErr) || got != nil) || calls != wantCalls {
 			t.Fatalf("seed %d, case %d: got %v, %v in %d calls; want %v, %q in %d calls", seed, i, got, err, calls, want, wantErr, wantCalls)
 		}

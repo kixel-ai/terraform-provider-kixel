@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,8 @@ import (
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/getkin/kin-openapi/routers/gorillamux"
+
+	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
 // kin-openapi enables JSON Schema 2020-12 for OpenAPI 3.1. Ignore only the
@@ -69,6 +72,90 @@ func validateResponse(in *openapi3filter.RequestValidationInput, reply mockReply
 		Options: &openapi3filter.Options{IncludeResponseStatus: true, ExcludeResponseBody: reply.skipBodyValidation},
 	}
 	return openapi3filter.ValidateResponse(in.Request.Context(), out.SetBodyBytes([]byte(reply.body)))
+}
+
+// Call every operation on the client and match what it sent against the
+// contract, parsed here by kin-openapi rather than the generator's ogen.
+func TestOpenAPIOperations(t *testing.T) {
+	router, err := contract()
+	if err != nil {
+		t.Fatal(err)
+	}
+	methods := reflect.TypeFor[*client.Client]()
+	if methods.NumMethod() == 0 {
+		t.Fatal("the client has no operations")
+	}
+	for i := range methods.NumMethod() {
+		method := methods.Method(i)
+		t.Run(method.Name, func(t *testing.T) {
+			t.Parallel()
+			var keys []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				keys = append(keys, r.Header.Get("Idempotency-Key"))
+				route, params, err := router.FindRoute(r)
+				if err != nil {
+					t.Errorf("%s %s: %v", r.Method, r.URL, err)
+					return
+				}
+				op := route.Operation
+				if !strings.EqualFold(op.OperationID, method.Name) {
+					t.Errorf("%s %s reached %s", r.Method, r.URL, op.OperationID)
+				}
+				// Arguments are numbered in order: path parameters, then queries.
+				for name, want := range map[string]string{"oid": "arg-1", "pid": "arg-1", "id": "arg-2"} {
+					if got, ok := params[name]; ok && got != want {
+						t.Errorf("%s = %q, want %q", name, got, want)
+					}
+				}
+				query := r.URL.Query()
+				for name := range query {
+					if op.Parameters.GetByInAndName("query", name) == nil {
+						t.Errorf("undeclared query parameter %q", name)
+					}
+				}
+				for _, p := range op.Parameters {
+					if p.Value.In == "query" && p.Value.Required && query.Get(p.Value.Name) == "" {
+						t.Errorf("missing query parameter %q", p.Value.Name)
+					}
+				}
+				if (r.ContentLength > 0) != (op.RequestBody != nil) {
+					t.Errorf("body length %d, declared body %t", r.ContentLength, op.RequestBody != nil)
+				}
+				if declared := op.Parameters.GetByInAndName("header", "Idempotency-Key") != nil; declared != (keys[0] != "") {
+					t.Errorf("Idempotency-Key = %q, declared %t", keys[0], declared)
+				}
+				// Only a repeatable request retries an ambiguous 500.
+				if len(keys) == 1 {
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+				_, _ = w.Write([]byte("{}"))
+			}))
+			defer server.Close()
+			c, err := client.New(server.URL+"/v1", "kixel_test", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := []reflect.Value{reflect.ValueOf(c), reflect.ValueOf(t.Context())}
+			for i := len(args); i < method.Type.NumIn(); i++ {
+				arg := method.Type.In(i)
+				switch arg.Kind() {
+				case reflect.String:
+					args = append(args, reflect.ValueOf(fmt.Sprintf("arg-%d", i-1)))
+				case reflect.Pointer:
+					args = append(args, reflect.New(arg.Elem()))
+				default:
+					args = append(args, reflect.Zero(arg))
+				}
+			}
+			results := method.Func.Call(args)
+			if err := results[len(results)-1]; !err.IsNil() {
+				t.Fatal(err)
+			}
+			if len(keys) != 2 || keys[0] != keys[1] {
+				t.Errorf("Idempotency-Keys = %q, want the same one twice", keys)
+			}
+		})
+	}
 }
 
 func TestOpenAPIRequest(t *testing.T) {

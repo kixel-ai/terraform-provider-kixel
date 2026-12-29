@@ -182,4 +182,3 @@ Terraform and OpenTofu) passes `TestAccSigningKey`.
 ## Related
 
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - gated on this quest so `v0.1.0` ships on the frozen signing-key contract
-- [Compile-time typed OpenAPI wire client and legacy cleanup](/quest/m0/typed-openapi-client-and-cleanup.md) - sibling wire-contract cleanup quest

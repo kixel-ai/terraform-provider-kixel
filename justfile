@@ -1,6 +1,3 @@
-# Bound Go parallelism on shared hosts unless the caller sets it.
-export GOMAXPROCS := env("GOMAXPROCS", "4")
-
 # Build, vet, race-test, lint and validate examples on both CLIs.
 check: (_offline "_check")
 
@@ -26,11 +23,11 @@ _offline recipe *args:
 
 _ci: _committed _check docs
 	go generate ./internal/client
-	@test -z "$(git status --porcelain --untracked-files=all -- docs examples internal/client/types_gen.go)" || { git status --short --untracked-files=all -- docs examples internal/client/types_gen.go; echo "Commit the regenerated client types, docs and examples."; exit 1; }
+	@test -z "$(git status --porcelain --untracked-files=all -- docs examples 'internal/client/*_gen.go')" || { git status --short --untracked-files=all -- docs examples 'internal/client/*_gen.go'; echo "Commit the regenerated client types, docs and examples."; exit 1; }
 
 # Refuse to regenerate over uncommitted work.
 _committed:
-	@test -z "$(git status --porcelain --untracked-files=all -- docs examples internal/client/types_gen.go)" || { git status --short --untracked-files=all -- docs examples internal/client/types_gen.go; echo "Commit or stash client types, docs or example changes before regeneration."; exit 1; }
+	@test -z "$(git status --porcelain --untracked-files=all -- docs examples 'internal/client/*_gen.go')" || { git status --short --untracked-files=all -- docs examples 'internal/client/*_gen.go'; echo "Commit or stash client types, docs or example changes before regeneration."; exit 1; }
 
 # Fuzz every target at once with one worker each. Go accepts one package and one target per run.
 fuzz time="15s": (_offline "_fuzz" time)
