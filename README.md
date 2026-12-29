@@ -21,7 +21,7 @@ resource "kixel_signing_key" "publish" {
 }
 ```
 
-Not yet published to the Terraform or OpenTofu registries (pre-1.0). See [docs/index.md](docs/index.md) for authentication, behavior, secret rotation, and provider configuration.
+Not yet published to the Terraform or OpenTofu registries (pre-1.0). See [docs/index.md](docs/index.md) for authentication, behavior, secret rotation, and provider configuration. Agents can read the whole schema in [llms.txt](llms.txt).
 
 ## Resources and Data Sources
 
@@ -73,17 +73,20 @@ Install Go and [just](https://just.systems). Offline checks and example validati
 
 ```sh
 just check              # build, vet, race tests, lint and validate examples on both CLIs
-just ci                 # run check and fail on client, docs or example drift (used by .githooks/pre-push)
+just ci                 # run check and fail on client, docs, llms.txt or example drift (used by .githooks/pre-push)
 just fuzz 15s           # fuzz every parser and client guard at once for the given time
 just sync-spec          # fetch the OpenAPI snapshot with curl and jq, then regenerate client types
-just docs               # format examples/ and regenerate docs/ from schemas, templates/, and examples/
+just docs               # format examples/ and regenerate docs/ and llms.txt from schemas, templates/, and examples/
+just eval-hcl           # have a model write HCL from llms.txt and docs/ alone, then apply it offline on both CLIs
 just validate-examples  # validate the quickstart and resource/data-source snippets against the built provider
 just install            # install the provider binary into GOBIN for dev_overrides
 just acc                # run real-API acceptance tests against KIXEL_ENDPOINT (TF_ACC=1)
 just sweep              # delete leftover tfacc-* projects from failed acceptance runs
 ```
 
-The offline tests validate the fake API against [api/openapi.json](api/openapi.json). `TestLifecycleSimulation` drives every resource through random changes, drift, and faults from a fixed seed. Set `KIXEL_SIM_SEED` to replay a failure or explore other sequences. Run `go generate ./internal/client` after editing the generator. To refresh from staging or a local export, set `KIXEL_OPENAPI_URL` to an HTTPS or `file://` URL before running `just sync-spec`. Review and commit the snapshot and generated types together. [OpenAPI Drift](.github/workflows/openapi-drift.yml) runs daily. It fails if production has drifted from the snapshot, and runs `just check` against both the production and staging specs.
+The offline tests validate the fake API against [api/openapi.json](api/openapi.json). `TestOpenAPICoverage` fails until every `/v1` operation is classified as implemented, planned, deferred, or a non-goal. `TestLifecycleSimulation` drives every resource through random changes, drift, and faults from a fixed seed. Set `KIXEL_SIM_SEED` to replay a failure or explore other sequences. Run `go generate ./internal/client` after editing the generator. To refresh from staging or a local export, set `KIXEL_OPENAPI_URL` to an HTTPS or `file://` URL before running `just sync-spec`. Review and commit the snapshot and generated types together. [OpenAPI Drift](.github/workflows/openapi-drift.yml) runs daily. It fails if production has drifted from the snapshot, and runs `just check` against both the production and staging specs.
+
+`just eval-hcl` makes paid model calls and defaults to the `claude` CLI. Set `KIXEL_EVAL_HCL_CMD` to any shell command that reads a prompt on stdin and prints the reply.
 
 Acceptance tests create and destroy real projects named `tfacc-*`. Before running `just acc` or `just sweep`, set `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and set `KIXEL_TOKEN` to a dedicated staging Organization token with `write:projects`.
 

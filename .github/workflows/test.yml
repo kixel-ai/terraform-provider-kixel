@@ -43,6 +43,7 @@ jobs:
         with:
           version: v2.16.0
       - run: cd tools && go generate ./...
+      - run: go run ./internal/llmsgen
       - run: bash tools/validate-examples.sh
       - run: TERRAFORM_BIN=tofu bash tools/validate-examples.sh
       - run: go generate ./internal/client

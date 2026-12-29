@@ -10,7 +10,7 @@ _check:
 	@deps=$(go list -deps .) && ! echo "$deps" | grep -E 'github.com/(getkin/kin-openapi|ogen-go/ogen|santhosh-tekuri/jsonschema)/'
 	just validate-examples
 
-# Run the checks and verify that regenerated client types, docs and examples match the commit.
+# Run the checks and verify that regenerated client types, docs, llms.txt and examples match the commit.
 ci: (_offline "_ci")
 
 # Offline tests need both CLIs. Clear TF_ACC left over from acceptance runs.
@@ -23,11 +23,11 @@ _offline recipe *args:
 
 _ci: _committed _check docs
 	go generate ./internal/client
-	@test -z "$(git status --porcelain --untracked-files=all -- docs examples 'internal/client/*_gen.go')" || { git status --short --untracked-files=all -- docs examples 'internal/client/*_gen.go'; echo "Commit the regenerated client types, docs and examples."; exit 1; }
+	@test -z "$(git status --porcelain --untracked-files=all -- docs examples llms.txt 'internal/client/*_gen.go')" || { git status --short --untracked-files=all -- docs examples llms.txt 'internal/client/*_gen.go'; echo "Commit the regenerated client types, docs, llms.txt and examples."; exit 1; }
 
 # Refuse to regenerate over uncommitted work.
 _committed:
-	@test -z "$(git status --porcelain --untracked-files=all -- docs examples 'internal/client/*_gen.go')" || { git status --short --untracked-files=all -- docs examples 'internal/client/*_gen.go'; echo "Commit or stash client types, docs or example changes before regeneration."; exit 1; }
+	@test -z "$(git status --porcelain --untracked-files=all -- docs examples llms.txt 'internal/client/*_gen.go')" || { git status --short --untracked-files=all -- docs examples llms.txt 'internal/client/*_gen.go'; echo "Commit or stash client types, docs, llms.txt or example changes before regeneration."; exit 1; }
 
 # Fuzz every target at once with one worker each. Go accepts one package and one target per run.
 fuzz time="15s": (_offline "_fuzz" time)
@@ -57,9 +57,23 @@ sync-spec:
 	mv "$tmp" api/openapi.json
 	go generate ./internal/client
 
-# Regenerate docs/ from the schema, templates/, and examples/.
+# Regenerate docs/ and llms.txt from the schema, templates/, and examples/.
 docs:
 	cd tools && go generate ./...
+	go run ./internal/llmsgen
+
+# Ask a model to write HCL from the generated docs alone, then apply it offline on both CLIs.
+# Makes paid model calls. KIXEL_EVAL_HCL_CMD overrides the command that reads a prompt on stdin.
+eval-hcl: (_offline "_eval-hcl")
+
+[parallel]
+_eval-hcl: _eval-hcl-terraform _eval-hcl-tofu
+
+_eval-hcl-terraform:
+	KIXEL_EVAL_HCL=1 go test -count=1 -v -run '^TestEvalHCL$' ./internal/provider
+
+_eval-hcl-tofu:
+	KIXEL_EVAL_HCL=1 TF_ACC_PROVIDER_HOST=registry.opentofu.org TF_ACC_TERRAFORM_PATH=$(command -v tofu) go test -count=1 -v -run '^TestEvalHCL$' ./internal/provider
 
 # Validate the quickstart and all resource/data-source snippets against the built provider.
 validate-examples:

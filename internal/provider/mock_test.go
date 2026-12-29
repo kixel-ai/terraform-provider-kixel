@@ -155,6 +155,9 @@ func (m *mockV1) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.t.Error(err)
 		return
 	}
+	if route := r.Method + " " + in.Route.Path; implementedRoutes[route] == "" {
+		m.t.Errorf("the provider calls %s, which implementedRoutes omits", route)
+	}
 	call := mockCall{r.Method + " " + r.URL.RequestURI(), string(data), r.Header.Get("Idempotency-Key")}
 	reply := m.respond(in.Route.Operation.OperationID, in.PathParams["id"], call)
 	if err := validateResponse(in, reply); err != nil {
