@@ -352,6 +352,10 @@ func (e *Error) remediation(token string) string {
 			if e.RetryAfter == 0 {
 				return "Wait for the current holder to finish before retrying."
 			}
+		case "invalid_state":
+			// A state refresh cannot lift a ban or remove a managed key.
+			// The resource supplies the operation-specific guidance.
+			return ""
 		case "already_exists":
 			return "Import the existing resource or choose a different name."
 		case "limit_reached":
