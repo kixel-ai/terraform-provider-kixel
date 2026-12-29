@@ -10,8 +10,8 @@ pre-rename `moqpro_` token shim.
 
 Non-goals: pulling `ogen`, `kin-openapi`, or `jsonschema` into the compiled
 provider binary (`go list -deps .` must stay clean), or deleting the local
-`ApiError.billingUrl` `jq` patch in `justfile:39` before production
-`doc.kixel.ai/api.json` deploys it (handled in
+`ApiError.billingUrl` `jq` patch in `just sync-spec` (`justfile`) before
+production `doc.kixel.ai/api.json` deploys it (handled in
 [align-signing-keys-pre-freeze.md](/quest/m0/align-signing-keys-pre-freeze.md)).
 
 ## Plan
@@ -23,9 +23,9 @@ Decided 2026-12-29 (`quest-plan`, maintainer):
   `tools/wire` cleanly rather than bolting more struct special cases onto it
   as new resources land in `m1`. (Rejected: keeping untyped string paths +
   `Body: any` calls across resources, or waiting until post-`v0.1.0`.)
-- ✅ Delete the legacy `moqpro_` token prefix hint in
-  `internal/client/client.go:315-317` (and `TestLegacyTokenHint` in
-  `internal/client/client_test.go:378-400`)—the provider is unpublished under
+- ✅ Delete the legacy `moqpro_` token prefix hint in `Error.remediation`
+  (`internal/client/client.go`) and `TestLegacyTokenHint`
+  (`internal/client/client_test.go`)—the provider is unpublished under
   `kixel-ai/kixel` and carries no pre-rename shims per `VISION.md` and
   `AGENTS.md`. (Rejected: keeping pre-rename `moqpro_` diagnostics.)
 
@@ -55,9 +55,9 @@ Implementation:
     `internal/client/*_gen.go`, while preserving the `go list -deps .`
     exclusion gate.
 - **Prune legacy `moqpro_` shim (`internal/client/client.go`, `internal/client/client_test.go`):**
-  - Delete the `strings.HasPrefix(token, "moqpro_")` remediation branch in
-    `internal/client/client.go:315-317` and `TestLegacyTokenHint` in
-    `internal/client/client_test.go:378-400`.
+  - Delete the `strings.HasPrefix(token, "moqpro_")` branch in
+    `Error.remediation` (`internal/client/client.go`) and
+    `TestLegacyTokenHint` (`internal/client/client_test.go`).
 
 Verification: `just ci` passes on Terraform and OpenTofu with zero drift in
 `internal/client/*_gen.go`, `docs/`, and `examples/`; `go list -deps .`

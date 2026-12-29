@@ -12,16 +12,19 @@ rules to reflect the published 0.x lifecycle.
 Decided 2026-12-27 (`quest-plan`, maintainer) and refined 2026-12-29
 (`quest-plan`, delegated maintainer follow-up):
 
-- ✅ Ship a lean `v0.1.0` on the settled `m0` declarative surface first
-  (`kixel_project`, `kixel_public_access`, `kixel_session_limits`,
-  `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_bucket`,
-  `kixel_recording_rule`, `kixel_webhook`, `data.kixel_project`;
-  `kixel_sync_target` was removed via
-  [#38](https://github.com/kixel-ai/terraform-provider-kixel/issues/38)) backed
-  by OpenAPI-aligned wire types
-  and the frozen signing-key contract ([align-signing-keys-pre-freeze.md](/quest/m0/align-signing-keys-pre-freeze.md)).
-  (Rejected: holding first publish for additional `m1` resources, or tagging
-  `v0.1.0` before the upstream `/v1` pre-publish cut.)
+- ✅ Ship `v0.1.0` from `main` once the `m0` core surface (`kixel_project`,
+  `kixel_public_access`, `kixel_session_limits`, `kixel_auth_endpoint`,
+  `kixel_signing_key`, `kixel_bucket`, `kixel_recording_rule`, `kixel_webhook`,
+  `data.kixel_project`; `kixel_sync_target` was removed via
+  [#38](https://github.com/kixel-ai/terraform-provider-kixel/issues/38)) is
+  aligned with the frozen signing-key contract
+  ([align-signing-keys-pre-freeze.md](/quest/m0/align-signing-keys-pre-freeze.md))
+  and gated CI/release checks
+  ([harden-ci-acceptance-and-release.md](/quest/m0/harden-ci-acceptance-and-release.md)),
+  including any decoupled `m1` resources already landed on `main` at tag time
+  (rather than holding `v0.1.0` for `m1` or holding `m1` merges behind the
+  tag). (Rejected: holding first publish for `m1` waits, or tagging `v0.1.0`
+  before the upstream `/v1` pre-publish cut.)
 - ✅ Gate `v0.1.0` on
   [harden-ci-acceptance-and-release.md](/quest/m0/harden-ci-acceptance-and-release.md)
   and

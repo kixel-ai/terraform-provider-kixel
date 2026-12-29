@@ -58,9 +58,9 @@ Implementation:
 
 - **Sync OpenAPI snapshot & wire types (`api/openapi.json`, `justfile`, `internal/client/*_gen.go`):**
   - Remove the temporary local `jq` patch injecting `ApiError.billingUrl` from
-    `justfile:39` (staging `https://doc.kixel.wtf/api.json` already publishes
-    `ApiError.billingUrl` natively, and the same upstream deploy brings it to
-    `https://doc.kixel.ai/api.json`).
+    `just sync-spec` (`justfile`) (staging `https://doc.kixel.wtf/api.json`
+    already publishes `ApiError.billingUrl` natively, and the same upstream
+    deploy brings it to `https://doc.kixel.ai/api.json`).
   - Run `just sync-spec` once `signing-key-contract-hardening.md` (PR #8003) is
     published in `https://doc.kixel.ai/api.json` so generated wire types/ops
     include `KeyInput.custody`, `KeyInput.scope`, `ImportInput.jwk`,

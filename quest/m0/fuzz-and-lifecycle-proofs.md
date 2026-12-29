@@ -46,8 +46,12 @@ Implementation:
   - `FuzzParsePublicJWK` and `FuzzEquivalentPublicJWK`: assert `parsePublicJWK`
     never accepts `kty == "oct"` or any private parameter (`d`, `k`, `p`, `q`,
     `dp`, `dq`, `qi`, `oth`) across raw JSON, arbitrary whitespace, and
-    base64url inputs; assert `equivalentPublicJWK` is reflexive and symmetric
-    under key reordering and server metadata additions (`kid`, `use`, `key_ops`).
+    base64url inputs; assert `equivalentPublicJWK` is reflexive on complete
+    valid public JWKs, symmetric when both sides specify the same `alg` (or
+    both omit it) under key reordering and server metadata additions (`kid`,
+    `use`, `key_ops`), and preserves its intentional asymmetry when the
+    configured key omits `alg` while the server key supplies it
+    (`internal/provider/validators.go`).
   - `FuzzBucketOrigin`: assert `canonicalBucketEndpoint` is idempotent
     (`f(f(x)) == f(x)`), `sameBucketOrigin` satisfies reflexivity, symmetry,
     and transitivity on generated origin equivalence classes, and any URL with

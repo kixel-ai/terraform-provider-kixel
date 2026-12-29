@@ -35,14 +35,15 @@ Decided 2026-12-29 (`quest-plan`, maintainer):
 
 Implementation:
 
-- **Schema-generated `llms.txt` (`tools/llms/main.go`, `tools/tools.go`, `justfile`, `.github/workflows/test.yml`):**
-  - Add a small generator under `tools/llms` invoked by `go:generate` in
-    `tools/tools.go` (so `just docs` updates `docs/` and `llms.txt` together)
-    that inspects `provider.New("docs")()` live schemas and writes root
-    `llms.txt`: provider source & auth env vars, every resource and data-source
-    attribute table (type, required/optional/computed, sensitive, write-only,
-    `RequiresReplace` hints, import ID format), zero-downtime rotation rules,
-    and doc links.
+- **Schema-generated `llms.txt` (`internal/llmsgen/main.go`, `justfile`, `.github/workflows/test.yml`):**
+  - Add a small generator in the **root module** (`internal/llmsgen/main.go`,
+    not under the separate `tools/` module, so it can import
+    `internal/provider` directly while remaining outside `go list -deps .`)
+    invoked by `just docs` (`go run ./internal/llmsgen`) that inspects
+    `provider.New("docs")()` live schemas and writes root `llms.txt`: provider
+    source & auth env vars, every resource and data-source attribute table
+    (type, required/optional/computed, sensitive, write-only, `RequiresReplace`
+    hints, import ID format), zero-downtime rotation rules, and doc links.
   - Add `llms.txt` to `justfile`'s `_committed` and `_ci` git-status drift
     checks and `.github/workflows/test.yml` so schema changes cannot drift from
     `llms.txt`.
@@ -52,22 +53,30 @@ Implementation:
     1. `implementedRoutes` (mapped to the `kixel_*` resource/data source using
        it),
     2. `plannedRoutes` (pointing to its active `/quest/...` file—e.g. tokens,
-       stream keys, org billing settings, or upstream `pipelines-spike.md`), or
-    3. `nonGoalRoutes` (runtime/ephemeral operations, media JWT minting, usage/
+       stream keys, org billing settings),
+    3. `deferredRoutes` (static `VISION.md` surfaces awaiting `/v1` ergonomics
+       or upstream spikes—e.g. `POST`/`PATCH`/`DELETE /v1/orgs`,
+       `/v1/orgs/{oid}/members/{accountId}`, and `/v1/projects/{pid}/transcribe/rules`
+       under `pipelines-spike.md`—with a one-line upstream reason), or
+    4. `nonGoalRoutes` (runtime/ephemeral operations, media JWT minting, usage/
        recording browsing, interactive OAuth/device/invite/payment flows, with
        a concise rationale).
   - Fail if any route in `api/openapi.json` is unclassified or if a listed
     route no longer exists in `api/openapi.json`.
-- **Cold-start HCL eval harness (`tools/eval-hcl/`, `justfile`):**
-  - Add a `just eval-hcl` recipe and small Go/bash harness with a fixed prompt
-    suite (e.g., full project topology with public access, session limits, auth
-    endpoint, signing key, BYOB bucket + HLS recording rule, webhook, and
-    secret rotation) that gives a cold-start LLM only `llms.txt` + `docs/`,
-    extracts HCL, and runs `apply` -> `plan` (asserting exit 0 and empty second
-    plan) against an embedded `mockV1` on Terraform and OpenTofu.
-  - Add deterministic unit tests exercising the HCL extraction + `mockV1`
-    apply/second-plan verifier against canned HCL fixtures inside `just check`
-    so the eval runner stays verified without network access.
+- **Cold-start HCL eval harness (`internal/provider/eval_hcl_test.go`, `justfile`):**
+  - Add an opt-in Go test in `internal/provider/eval_hcl_test.go` (gated behind
+    `KIXEL_EVAL_HCL=1`, invoked by `just eval-hcl`) so it directly uses
+    `mockV1` and `factories` without crossing module boundaries or exporting
+    test helpers. Provide a fixed prompt suite (full project topology with
+    public access, session limits, auth endpoint, signing key, BYOB bucket +
+    HLS recording rule, webhook, and secret rotation) that gives a cold-start
+    LLM only `llms.txt` + `docs/`, extracts HCL, and runs `apply` -> `plan`
+    (asserting exit 0 and empty second plan) against `mockV1` on Terraform and
+    OpenTofu.
+  - Keep deterministic unit tests in `internal/provider/eval_hcl_test.go`
+    exercising the HCL extraction + `mockV1` apply/second-plan verifier against
+    canned HCL fixtures inside `just check` so the eval runner stays verified
+    without network access.
 
 Verification: `just ci` passes on Terraform and OpenTofu with zero drift in
 `llms.txt` and `docs/`; `TestOpenAPICoverage` accounts for 100% of operations
