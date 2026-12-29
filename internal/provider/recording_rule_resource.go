@@ -212,6 +212,10 @@ func (r *recordingRuleResource) Delete(ctx context.Context, req resource.DeleteR
 			if client.IsNotFound(err) {
 				return
 			}
+			if client.HasCode(err, "forbidden") {
+				resp.Diagnostics.AddError("Deleting recordings", fmt.Sprintf("The rule was disabled before recording deletion failed. For force_destroy, use a Project token with both write:recording and write:recordings or an Organization token. API error: %s", err))
+				return
+			}
 			if err != nil {
 				addRuleDeleteError(&resp.Diagnostics, err, true)
 				return

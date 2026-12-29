@@ -158,15 +158,29 @@ func TestOfflineRecordingRuleForceDestroyBatchesAndDisablesFirst(t *testing.T) {
 }
 
 func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
-	for _, force := range []bool{false, true} {
-		t.Run(fmt.Sprintf("force_%t", force), func(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		force, forbidden bool
+		want             []string
+	}{
+		{"recordings remain", false, false, []string{"force_destroy"}},
+		{"concurrent recording", true, false, []string{"concurrent"}},
+		{"missing grant", true, true, []string{"rule was disabled", "Project token", "write:recording and write:recordings", "Organization token", "API error: 403 forbidden: deletion refused"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			force := tc.force
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if r.Method == http.MethodPatch && force {
 					w.WriteHeader(http.StatusNoContent)
 					return
 				}
-				if r.Method == http.MethodDelete && r.URL.Path == "/v1/projects/p/recordings" && force {
+				if r.Method == http.MethodDelete && r.URL.RequestURI() == "/v1/projects/p/recordings?rule=r" && force {
+					if tc.forbidden {
+						w.WriteHeader(http.StatusForbidden)
+						_, _ = w.Write([]byte(`{"code":"forbidden","message":"deletion refused"}`))
+						return
+					}
 					_, _ = w.Write([]byte(`{"pending":1,"more":false}`))
 					return
 				}
@@ -194,11 +208,10 @@ func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
 			if !response.Diagnostics.HasError() {
 				t.Fatal("expected refusal diagnostic")
 			}
-			if force && !strings.Contains(response.Diagnostics[0].Detail(), "concurrent") {
-				t.Fatalf("detail = %s", response.Diagnostics[0].Detail())
-			}
-			if !force && !strings.Contains(response.Diagnostics[0].Detail(), "force_destroy") {
-				t.Fatalf("detail = %s", response.Diagnostics[0].Detail())
+			for _, want := range tc.want {
+				if !strings.Contains(response.Diagnostics[0].Detail(), want) {
+					t.Errorf("detail = %s, want %q", response.Diagnostics[0].Detail(), want)
+				}
 			}
 		})
 	}
