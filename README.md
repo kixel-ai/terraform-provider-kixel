@@ -82,17 +82,19 @@ just acc                # run real-API acceptance tests against KIXEL_ENDPOINT (
 just sweep              # delete leftover tfacc-* projects from failed acceptance runs
 ```
 
-The offline tests validate the fake API against [api/openapi.json](api/openapi.json). Run `go generate ./internal/client` after editing the generator. To refresh from staging or a local export, set `KIXEL_OPENAPI_URL` to an HTTPS or `file://` URL before running `just sync-spec`. Review and commit the snapshot and generated types together. [OpenAPI Drift](.github/workflows/openapi-drift.yml) checks the published spec daily.
+The offline tests validate the fake API against [api/openapi.json](api/openapi.json). Run `go generate ./internal/client` after editing the generator. To refresh from staging or a local export, set `KIXEL_OPENAPI_URL` to an HTTPS or `file://` URL before running `just sync-spec`. Review and commit the snapshot and generated types together. [OpenAPI Drift](.github/workflows/openapi-drift.yml) runs daily. It fails if production has drifted from the snapshot, and runs `just check` against both the production and staging specs.
 
 Acceptance tests create and destroy real projects named `tfacc-*`. Before running `just acc` or `just sweep`, set `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and set `KIXEL_TOKEN` to a dedicated staging Organization token with `write:projects`.
 
 `TestAccOrgBillingSettings` changes the token's own organization, so it is opt-in. Run it with `KIXEL_ACC_ORG_BILLING=1 just acc -run '^TestAccOrgBillingSettings$'` and a token that also has `write:orgs/<org_id>/billing`. It restores the previous billing contact when it finishes.
 
-On pushes to `main` and manual runs on `main`, [Tests](.github/workflows/test.yml) runs acceptance tests on staging with Terraform and OpenTofu using the `acceptance` environment's `KIXEL_WTF_TOKEN`. Bucket tests use a local HTTP server and need no S3 credentials.
+`TestAccBucket` needs a real S3-compatible bucket, because the API writes a probe object to it (and reads it back when `readable = true`) before saving a bucket, prefix or key pair. Set `KIXEL_ACC_BUCKET_ENDPOINT`, `KIXEL_ACC_BUCKET_NAME`, `KIXEL_ACC_BUCKET_REGION`, and two key pairs that can read and write it: `KIXEL_ACC_BUCKET_ACCESS_KEY_ID` and `KIXEL_ACC_BUCKET_SECRET_ACCESS_KEY`, then `KIXEL_ACC_BUCKET_ROTATED_ACCESS_KEY_ID` and `KIXEL_ACC_BUCKET_ROTATED_SECRET_ACCESS_KEY` for the rotation. It leaves small `tfacc-*/**/.moq-probe` objects behind, so give the bucket an expiry rule. The offline bucket tests need none of this.
+
+On pushes to `main` and manual runs on `main`, [Tests](.github/workflows/test.yml) runs acceptance tests on staging with Terraform and OpenTofu using the `acceptance` environment's `KIXEL_WTF_TOKEN`. Both legs share one Organization, so a separate job sweeps after they finish.
 
 ## Releasing
 
-Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs GoReleaser to build all target platforms, GPG-sign the checksums using the `release` environment, and publish a GitHub release with `terraform-registry-manifest.json` (Protocol 6.0).
+Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which first requires the tagged commit to be on `main` with a green Tests run, then runs `just ci` and an unsigned GoReleaser snapshot. If Tests is still running, rerun the failed job once it passes. Only then does it run GoReleaser to build all target platforms, GPG-sign the checksums using the `release` environment, and publish a GitHub release with `terraform-registry-manifest.json` (Protocol 6.0).
 
 ## License
 

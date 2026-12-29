@@ -23,6 +23,7 @@ import (
 // Acceptance tests create and destroy real projects. Run them with TF_ACC=1,
 // KIXEL_TOKEN set to an Owner-role Organization token for a test account, and
 // KIXEL_ENDPOINT for anything but production, such as https://api.kixel.wtf/v1.
+// TestAccBucket also needs the KIXEL_ACC_BUCKET_* variables in accBucketEnv.
 
 var factories = map[string]func() (tfprotov6.ProviderServer, error){
 	"kixel": providerserver.NewProtocol6WithError(New("test")()),

@@ -1,6 +1,3 @@
-# Bound Go parallelism on shared hosts unless the caller sets it.
-export GOMAXPROCS := env("GOMAXPROCS", "4")
-
 # Build, vet, race-test, lint and validate examples on both CLIs.
 check: (_offline "_check")
 
