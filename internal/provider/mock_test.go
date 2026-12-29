@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -371,7 +373,7 @@ func TestMockV1DeleteDiagnostics(t *testing.T) {
 		message string
 		want    string
 	}{
-		{"forbidden owner role", http.StatusForbidden, "forbidden", "owner required", "requires the Owner role"},
+		{"missing grant", http.StatusForbidden, "forbidden", "grant missing", "requires the Owner role.*write:projects.*Organization token"},
 		{"banned project", http.StatusConflict, "invalid_state", "banned", "project is banned"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -398,11 +400,34 @@ resource "kixel_project" "test" {
 						PreConfig: func() {
 							mock.failNext(http.MethodDelete, tc.status, tc.code, tc.message)
 						},
-						ExpectError: regexp.MustCompile(tc.want),
+						ExpectError: regexp.MustCompile(fmt.Sprintf(`(?s)%s.*API\s+error:\s+%d\s+%s:\s+%s`, tc.want, tc.status, tc.code, strings.ReplaceAll(tc.message, " ", `\s+`))),
 					},
 				},
 			})
 		})
+	}
+}
+
+func TestSigningKeyDeleteDiagnostics(t *testing.T) {
+	mock, server := newMockV1()
+	defer server.Close()
+	mock.failures["DELETE /v1/projects/demo-project/keys/k"] = []mockFailure{
+		{status: http.StatusConflict, code: "invalid_state", message: "managed by Kixel"},
+	}
+	c, err := client.New(server.URL+"/v1", "kixel_test", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &signingKeyResource{client: c}
+	state := nullResourceState(t, resourceSchema(t, r))
+	model := signingKeyModel{ProjectID: types.StringValue("demo-project"), ID: types.StringValue("k")}
+	if diags := state.Set(t.Context(), &model); diags.HasError() {
+		t.Fatal(diags)
+	}
+	var resp frameworkresource.DeleteResponse
+	r.Delete(t.Context(), frameworkresource.DeleteRequest{State: state}, &resp)
+	if !resp.Diagnostics.HasError() || !strings.Contains(resp.Diagnostics[0].Detail(), "API error: 409 invalid_state: managed by Kixel") {
+		t.Fatalf("delete diagnostics: %v", resp.Diagnostics)
 	}
 }
 

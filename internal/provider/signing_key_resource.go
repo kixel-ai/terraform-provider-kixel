@@ -255,7 +255,7 @@ func (r *signingKeyResource) Delete(ctx context.Context, req resource.DeleteRequ
 		return
 	}
 	if client.HasCode(err, "invalid_state") {
-		resp.Diagnostics.AddError("Deleting managed signing key", "The Dashboard previews signing key cannot be deleted. Disable it or rotate it instead.")
+		resp.Diagnostics.AddError("Deleting managed signing key", fmt.Sprintf("The Dashboard previews signing key cannot be deleted. Disable it or rotate it instead. API error: %s", err))
 		return
 	}
 	resp.Diagnostics.AddError("Deleting signing key", err.Error())

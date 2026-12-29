@@ -54,7 +54,6 @@ the public registries with `version = "~> 0.1.0"`.
 ## Required
 
 - [Harden rotation version/overlap guards, origin stability, and auth-endpoint create safety](/quest/m0/harden-rotation-and-auth-create-guards.md)
-- [Require HTTPS for non-loopback endpoints and surface billingUrl and grant errors](/quest/m0/harden-client-tls-and-error-contracts.md)
 
 ## Related
 
