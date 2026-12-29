@@ -63,6 +63,8 @@ jobs:
     environment: acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # The legs peak at 14 projects. /v1 has no per-org cap yet, but one is planned:
+    # https://github.com/moq-dev/moq.pro/issues/8020
     strategy:
       fail-fast: false
       matrix:
