@@ -54,8 +54,8 @@ Implementation:
         and `state.PublicJWK` and verify cryptographic JWK equivalence—matching
         `kty`, `alg` (when present in `plan.PublicKey`), key-type-specific
         public parameters (`crv`/`x`/`y` for `EC`, `crv`/`x` for `OKP`,
-        `n`/`e` for `RSA`, or all configured fields for any future `kty`), and
-        the public key material and algorithm only. Ignore caller or
+        `n`/`e` for `RSA`, or all configured public-key fields except metadata
+        for any future `kty`). Ignore caller or
         server metadata such as `kid`, `scope`, `key_ops`, and `use`, because
         the API may canonicalize or synthesize those fields. Ignore JSON key
         order, whitespace, and base64url encoding. Adopt in place only when equivalent; append
