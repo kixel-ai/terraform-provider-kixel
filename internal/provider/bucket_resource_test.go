@@ -301,6 +301,7 @@ resource "kixel_recording_rule" "test" {
 			resource.TestCheckResourceAttr(ruleAddr, "archive.retention_days", "30"),
 			resource.TestCheckNoResourceAttr(ruleAddr, "hls.bucket_id"),
 		)},
+		importRule,
 		{Config: config(second, "archive = {}"), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(ruleAddr, "archive.retention_days", "7")},
 		{Config: config(second, "hls = { bucket_id = kixel_bucket.test.id, retention_days = 7 }"), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(ruleAddr, "hls.retention_days", "7")},
 		{Config: config(second, byob), ConfigPlanChecks: update, Check: hls},
