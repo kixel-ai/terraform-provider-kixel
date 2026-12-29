@@ -90,7 +90,7 @@ func ValidateEndpoint(endpoint string) error {
 // ValidateToken checks that a token can be sent in an HTTP header.
 func ValidateToken(token string) error {
 	if token == "" {
-		return errors.New("an account API token is required")
+		return errors.New("an API token is required")
 	}
 	for _, r := range token {
 		if unicode.IsSpace(r) || unicode.IsControl(r) {

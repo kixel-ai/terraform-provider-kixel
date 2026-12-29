@@ -3,12 +3,12 @@
 page_title: "kixel_webhook Resource - kixel"
 subcategory: ""
 description: |-
-  An endpoint that receives a project's media and recording events.
+  An HTTPS endpoint that receives a project's media and recording events.
 ---
 
 # kixel_webhook (Resource)
 
-An endpoint that receives a project's media and recording events.
+An HTTPS endpoint that receives a project's media and recording events.
 
 ## Example Usage
 
@@ -35,12 +35,12 @@ output "webhook_secret" {
 ### Required
 
 - `events` (Set of String) Events to deliver, one or more of `broadcast.started`, `broadcast.ended`, `recording.started`, `recording.ready`, `recording.failed`, or `recording.deleted`.
-- `project_id` (String) The project's immutable ID.
-- `url` (String, Sensitive) An HTTPS URL on a public hostname. Sensitive because it may carry a credential.
+- `project_id` (String) The project's immutable ID. Changing this replaces the webhook.
+- `url` (String, Sensitive) HTTPS URL on a public hostname (up to 2000 characters, without userinfo, IP literal, private host, or fragment). Sensitive because it may carry a credential.
 
 ### Optional
 
-- `enabled` (Boolean) Whether the endpoint receives deliveries. Repeated failures disable it, and the next apply re-enables it while this remains `true`.
+- `enabled` (Boolean) Whether the endpoint receives deliveries. Defaults to `true`. Repeated failures disable it, and the next apply re-enables it while this remains `true`.
 - `secret_rotation_overlap_seconds` (Number) How long to sign with both secrets on the next rotation (0 to 604800 seconds). Requires `secret_rotation_version`. Omit for the API default of 86400 seconds, or set to 0 for immediate cutover after a leak. Changing only the overlap does not rotate the secret.
 - `secret_rotation_version` (String) On creation this sets the initial version. On an existing endpoint, set or change this value to rotate the signing secret in place. Removing it does not rotate the secret.
 
@@ -48,7 +48,7 @@ output "webhook_secret" {
 
 - `id` (String) Webhook endpoint ID.
 - `origin` (String) The URL origin returned by the API.
-- `previous_secret_expires_at` (String) When the previous secret stops signing, or null if there is no overlap.
+- `previous_secret_expires_at` (String) When the previous secret stops signing, RFC 3339, or null if there is no overlap.
 - `secret` (String, Sensitive) The signing secret returned on creation or in-place rotation. After import it remains null until you set `secret_rotation_version` to rotate it.
 
 ## Import

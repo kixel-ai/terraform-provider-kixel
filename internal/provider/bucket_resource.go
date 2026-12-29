@@ -53,34 +53,34 @@ func (r *bucketResource) Metadata(_ context.Context, req resource.MetadataReques
 func (r *bucketResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manage a customer's S3-compatible recording bucket. Changing `endpoint`, `bucket`, or `region` replaces the bucket. Move any recording rules to another bucket first or set `lifecycle { create_before_destroy = true }` on this bucket.\n\nCredentials rotate in place. The API never returns them. If a rotation loses its response, apply the new pair again before revoking the old pair. To roll back, restore the old pair in configuration and apply again after the new pair has been confirmed.",
+		MarkdownDescription: "A customer-owned S3-compatible bucket for HLS recordings.\n\nChanging `project_id`, `endpoint`, `bucket`, or `region` replaces the bucket. Deletion fails while any active recording rule or pending transcription references the bucket, so move recording rules first or set `lifecycle { create_before_destroy = true }`.\n\nCredentials rotate in place and are never returned by the API. If a rotation loses its response, apply the new pair again before revoking the old pair.",
 		Attributes: map[string]schema.Attribute{
-			"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID.", Required: true, PlanModifiers: replace},
+			"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID. Changing this replaces the bucket.", Required: true, PlanModifiers: replace},
 			"id":         schema.StringAttribute{MarkdownDescription: "Bucket ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"endpoint": schema.StringAttribute{
-				MarkdownDescription: "Canonical HTTPS S3 origin on a lowercase public host, without credentials, a path, a trailing slash, a query, a fragment, or the default port `:443`.",
+				MarkdownDescription: "Canonical HTTPS S3 origin on a lowercase public ASCII/punycode hostname (up to 2000 characters, without credentials, IP literal, path, trailing slash, query, fragment, or default port `:443`). Changing this replaces the bucket.",
 				Required:            true, PlanModifiers: replace,
 				Validators: []validator.String{canonicalEndpointValidator{}},
 			},
 			"bucket": schema.StringAttribute{
-				MarkdownDescription: "Bucket name.", Required: true, PlanModifiers: replace,
+				MarkdownDescription: "Bucket name (3 to 63 lowercase letters, digits, dots, and hyphens). Changing this replaces the bucket.", Required: true, PlanModifiers: replace,
 				Validators: []validator.String{stringvalidator.LengthBetween(3, 63), stringvalidator.RegexMatches(regexp.MustCompile(`^[a-z0-9.-]+$`), "must contain only lowercase letters, digits, dots, and hyphens")},
 			},
 			"region": schema.StringAttribute{
-				MarkdownDescription: "S3 region, or an empty string for the provider default.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace,
+				MarkdownDescription: "S3 region (up to 64 letters, digits, underscores, and hyphens). Defaults to `\"\"` for the provider default. Changing this replaces the bucket.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace,
 				Validators: []validator.String{stringvalidator.LengthAtMost(64), stringvalidator.RegexMatches(regexp.MustCompile(`^[A-Za-z0-9_-]*$`), "must contain only letters, digits, underscores, and hyphens")},
 			},
 			"prefix": schema.StringAttribute{
-				MarkdownDescription: "Object key prefix. It must be empty or end in `/`, and is stored with a trailing slash.", Optional: true, Computed: true, Default: stringdefault.StaticString(""),
+				MarkdownDescription: "Object key prefix (up to 256 characters, empty or `/`-separated segments of letters, digits, `.`, `_`, `=`, and `-` ending in `/`). Defaults to `\"\"`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""),
 				Validators: []validator.String{stringvalidator.LengthAtMost(256), stringvalidator.RegexMatches(regexp.MustCompile(`^(?:[A-Za-z0-9._=-]+(?:/[A-Za-z0-9._=-]+)*/)?$`), "must contain path segments made of letters, digits, dots, underscores, equals signs, and hyphens, ending in `/")},
 			},
-			"readable": schema.BoolAttribute{MarkdownDescription: "Whether playback may read recordings from this bucket.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
+			"readable": schema.BoolAttribute{MarkdownDescription: "Whether playback may read recordings from this bucket. Defaults to `false`. Cannot be disabled while a recording or transcription still requires read access.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
 			"access_key_id": schema.StringAttribute{
-				MarkdownDescription: "Visible-ASCII access key ID.", Required: true, Sensitive: true,
+				MarkdownDescription: "S3 access key ID (1 to 256 visible ASCII characters). Updates rotate credentials in place.", Required: true, Sensitive: true,
 				Validators: []validator.String{stringvalidator.LengthBetween(1, 256), stringvalidator.RegexMatches(regexp.MustCompile(`^[!-~]+$`), "must contain visible ASCII characters only")},
 			},
 			"secret_access_key": schema.StringAttribute{
-				MarkdownDescription: "Visible-ASCII secret access key.", Required: true, Sensitive: true,
+				MarkdownDescription: "S3 secret access key (1 to 256 visible ASCII characters). Updates rotate credentials in place.", Required: true, Sensitive: true,
 				Validators: []validator.String{stringvalidator.LengthBetween(1, 256), stringvalidator.RegexMatches(regexp.MustCompile(`^[!-~]+$`), "must contain visible ASCII characters only")},
 			},
 			"credentials_updated_at": schema.StringAttribute{MarkdownDescription: "When credentials were last saved, RFC 3339.", Computed: true},

@@ -3,15 +3,18 @@
 page_title: "kixel_bucket Resource - kixel"
 subcategory: ""
 description: |-
-  Manage a customer's S3-compatible recording bucket. Changing endpoint, bucket, or region replaces the bucket. Move any recording rules to another bucket first or set lifecycle { create_before_destroy = true } on this bucket.
-  Credentials rotate in place. The API never returns them. If a rotation loses its response, apply the new pair again before revoking the old pair. To roll back, restore the old pair in configuration and apply again after the new pair has been confirmed.
+  A customer-owned S3-compatible bucket for HLS recordings.
+  Changing project_id, endpoint, bucket, or region replaces the bucket. Deletion fails while any active recording rule or pending transcription references the bucket, so move recording rules first or set lifecycle { create_before_destroy = true }.
+  Credentials rotate in place and are never returned by the API. If a rotation loses its response, apply the new pair again before revoking the old pair.
 ---
 
 # kixel_bucket (Resource)
 
-Manage a customer's S3-compatible recording bucket. Changing `endpoint`, `bucket`, or `region` replaces the bucket. Move any recording rules to another bucket first or set `lifecycle { create_before_destroy = true }` on this bucket.
+A customer-owned S3-compatible bucket for HLS recordings.
 
-Credentials rotate in place. The API never returns them. If a rotation loses its response, apply the new pair again before revoking the old pair. To roll back, restore the old pair in configuration and apply again after the new pair has been confirmed.
+Changing `project_id`, `endpoint`, `bucket`, or `region` replaces the bucket. Deletion fails while any active recording rule or pending transcription references the bucket, so move recording rules first or set `lifecycle { create_before_destroy = true }`.
+
+Credentials rotate in place and are never returned by the API. If a rotation loses its response, apply the new pair again before revoking the old pair.
 
 ## Example Usage
 
@@ -33,17 +36,17 @@ resource "kixel_bucket" "recordings" {
 
 ### Required
 
-- `access_key_id` (String, Sensitive) Visible-ASCII access key ID.
-- `bucket` (String) Bucket name.
-- `endpoint` (String) Canonical HTTPS S3 origin on a lowercase public host, without credentials, a path, a trailing slash, a query, a fragment, or the default port `:443`.
-- `project_id` (String) The project's immutable ID.
-- `secret_access_key` (String, Sensitive) Visible-ASCII secret access key.
+- `access_key_id` (String, Sensitive) S3 access key ID (1 to 256 visible ASCII characters). Updates rotate credentials in place.
+- `bucket` (String) Bucket name (3 to 63 lowercase letters, digits, dots, and hyphens). Changing this replaces the bucket.
+- `endpoint` (String) Canonical HTTPS S3 origin on a lowercase public ASCII/punycode hostname (up to 2000 characters, without credentials, IP literal, path, trailing slash, query, fragment, or default port `:443`). Changing this replaces the bucket.
+- `project_id` (String) The project's immutable ID. Changing this replaces the bucket.
+- `secret_access_key` (String, Sensitive) S3 secret access key (1 to 256 visible ASCII characters). Updates rotate credentials in place.
 
 ### Optional
 
-- `prefix` (String) Object key prefix. It must be empty or end in `/`, and is stored with a trailing slash.
-- `readable` (Boolean) Whether playback may read recordings from this bucket.
-- `region` (String) S3 region, or an empty string for the provider default.
+- `prefix` (String) Object key prefix (up to 256 characters, empty or `/`-separated segments of letters, digits, `.`, `_`, `=`, and `-` ending in `/`). Defaults to `""`.
+- `readable` (Boolean) Whether playback may read recordings from this bucket. Defaults to `false`. Cannot be disabled while a recording or transcription still requires read access.
+- `region` (String) S3 region (up to 64 letters, digits, underscores, and hyphens). Defaults to `""` for the provider default. Changing this replaces the bucket.
 
 ### Read-Only
 

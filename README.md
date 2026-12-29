@@ -1,6 +1,6 @@
-# Terraform provider for MoQ Pro
+# Terraform Provider for Kixel
 
-Manage [MoQ Pro](https://moq.pro) CDN resources with Terraform or OpenTofu: projects, signing keys, customer buckets, recording rules, and webhooks. The provider is hand-written against the `/v1` [management API](https://doc.moq.pro/api).
+Manage [Kixel](https://kixel.ai) CDN resources with Terraform or OpenTofu using the `/v1` [management API](https://doc.kixel.ai/api).
 
 ```hcl
 terraform {
@@ -11,7 +11,7 @@ terraform {
   }
 }
 
-provider "kixel" {} # KIXEL_TOKEN, and KIXEL_ENDPOINT for anything but production
+provider "kixel" {} # Reads KIXEL_TOKEN, and KIXEL_ENDPOINT for non-default /v1 bases
 
 resource "kixel_project" "app" {}
 
@@ -21,22 +21,31 @@ resource "kixel_signing_key" "publish" {
 }
 ```
 
-Not yet published to the registries: the first release waits for the `/v1` contract to settle. [docs/](docs/index.md) holds the generated reference.
+Not yet published to the Terraform or OpenTofu registries (pre-1.0). See [docs/index.md](docs/index.md) for authentication, behavior, secret rotation, and provider configuration.
 
-## Development
+## Resources and Data Sources
 
-Requires Go and [just](https://just.systems). `just ci`, which runs what CI runs and which the pre-push hook calls, also needs Terraform. Without Go and Terraform on `PATH`, it enters the pinned [Nix](https://nixos.org) development shell.
+| Type | Kind | Description |
+| --- | --- | --- |
+| [`kixel_project`](docs/resources/project.md) | Resource | Project namespace |
+| [`kixel_public_access`](docs/resources/public_access.md) | Resource | Anonymous publish/subscribe prefixes (project singleton) |
+| [`kixel_session_limits`](docs/resources/session_limits.md) | Resource | Per-token and per-remote live session caps (project singleton) |
+| [`kixel_auth_endpoint`](docs/resources/auth_endpoint.md) | Resource | Tokenless session authorization endpoint (project singleton) |
+| [`kixel_signing_key`](docs/resources/signing_key.md) | Resource | Media token signing keys (`ES256`, `ES384`, `HS256`, or imported JWK) |
+| [`kixel_bucket`](docs/resources/bucket.md) | Resource | Customer S3-compatible bucket for HLS recordings |
+| [`kixel_recording_rule`](docs/resources/recording_rule.md) | Resource | Path-prefix recording rules (managed archive or HLS bucket) |
+| [`kixel_webhook`](docs/resources/webhook.md) | Resource | Signed event delivery endpoints |
+| [`kixel_project`](docs/data-sources/project.md) | Data Source | Read an existing project |
+
+## Local Installation
+
+Build and install the provider binary into `GOBIN` (or `$(go env GOPATH)/bin`):
 
 ```sh
-just check   # build, vet, unit tests, lint
-just ci      # check, then fail if regenerated docs/ or examples/ differ from what is committed
-just docs    # regenerate docs/ from the schema, templates/, and examples/
-just acc     # acceptance tests: real projects on KIXEL_ENDPOINT
+just install
 ```
 
-Acceptance tests create and destroy real projects. Run them with `KIXEL_TOKEN` set to a write token for an account that exists only for testing, and `KIXEL_ENDPOINT` set to a non-production `/v1` base such as `https://api.moq.wtf/v1` or a local `just dev` API. Test projects are named `tfacc-*`; `just sweep` deletes any a failed run left behind. CI runs them against staging with Terraform and OpenTofu only on a manual run on `main`, until the provider matches the settled `/v1` contract, using `MOQ_WTF_TOKEN` from the `acceptance` environment.
-
-To try a local build, point a CLI config's `dev_overrides` at it:
+Then point a Terraform or OpenTofu CLI config (`~/.terraformrc` or `TF_CLI_CONFIG_FILE`) at that directory:
 
 ```hcl
 provider_installation {
@@ -47,9 +56,24 @@ provider_installation {
 }
 ```
 
+## Development
+
+Requires Go and [just](https://just.systems) (`just ci` and `just docs` also require Terraform). When Go or Terraform is missing from `PATH`, `just ci` enters the pinned [Nix](https://nixos.org) development shell defined in `flake.nix`.
+
+```sh
+just check    # build, vet, race tests, lint
+just ci       # run check, regenerate docs/ and examples/, and fail on drift (used by .githooks/pre-push)
+just docs     # format examples/ and regenerate docs/ from schemas, templates/, and examples/
+just install  # install the provider binary into GOBIN for dev_overrides
+just acc      # run real-API acceptance tests against KIXEL_ENDPOINT (TF_ACC=1)
+just sweep    # delete leftover tfacc-* projects from failed acceptance runs
+```
+
+Acceptance tests create and destroy real projects named `tfacc-*`. Set `KIXEL_TOKEN` to an **Owner-role Organization token** for a dedicated test account and `KIXEL_ENDPOINT` to a non-production `/v1` base such as `https://api.moq.wtf/v1` or a local `/v1` API.
+
 ## Releasing
 
-Pushing a `v*` tag runs goreleaser, which builds every platform, signs the checksums with the GPG key from the `release` environment, and publishes a GitHub release. Only maintainers can push `v*` tags, and only those tags can deploy to `release`. The Terraform registry picks it up by webhook; the OpenTofu registry reads releases once the provider and its signing key are registered there.
+Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs GoReleaser to build all target platforms, GPG-sign the checksums using the `release` environment, and publish a GitHub release with `terraform-registry-manifest.json` (Protocol 6.0).
 
 ## License
 

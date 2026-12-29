@@ -3,18 +3,18 @@
 page_title: "kixel_session_limits Resource - kixel"
 subcategory: ""
 description: |-
-  Per-project limits on live sessions held by one token or one remote address. Null is unlimited. This is a per-project singleton.
+  Per-project limits on live sessions held by one token or one remote address. Null is unlimited. This is a per-project singleton; destroying it resets both limits to unlimited.
 ---
 
 # kixel_session_limits (Resource)
 
-Per-project limits on live sessions held by one token or one remote address. Null is unlimited. This is a per-project singleton.
+Per-project limits on live sessions held by one token or one remote address. Null is unlimited. This is a per-project singleton; destroying it resets both limits to unlimited.
 
 ## Example Usage
 
 ```terraform
 resource "kixel_session_limits" "example" {
-  project_id = "p123example"
+  project_id = kixel_project.example.id
   token      = 10
   remote     = 100
 }
@@ -25,12 +25,12 @@ resource "kixel_session_limits" "example" {
 
 ### Required
 
-- `project_id` (String) The project's immutable ID.
+- `project_id` (String) The project's immutable ID. Changing this replaces the resource.
 
 ### Optional
 
-- `remote` (Number) Maximum live sessions one remote address may hold on each relay, or null for unlimited.
-- `token` (Number) Maximum live sessions one media token may hold on each relay, or null for unlimited.
+- `remote` (Number) Maximum live sessions one remote address may hold on each relay (1 to 1,000,000), or null for unlimited.
+- `token` (Number) Maximum live sessions one media token may hold on each relay (1 to 1,000,000), or null for unlimited.
 
 ## Import
 

@@ -3,12 +3,15 @@
 page_title: "kixel_project Resource - kixel"
 subcategory: ""
 description: |-
-  A MoQ Pro project, a namespace for broadcasts with its own keys, recordings, usage, and bill.
+  A project namespace for broadcasts with its own keys, buckets, recording rules, and webhooks.
+  Deleting a project requires the owner role (use an Organization token rather than a write-role Account token) and fails if the project is banned.
 ---
 
 # kixel_project (Resource)
 
-A MoQ Pro project, a namespace for broadcasts with its own keys, recordings, usage, and bill.
+A project namespace for broadcasts with its own keys, buckets, recording rules, and webhooks.
+
+Deleting a project requires the `owner` role (use an Organization token rather than a write-role Account token) and fails if the project is banned.
 
 ## Example Usage
 
@@ -23,8 +26,8 @@ resource "kixel_project" "example" {
 
 ### Optional
 
-- `id` (String) Immutable project ID, used in API paths and relay URLs. The API generates one when omitted.
-- `name` (String) Display name. The API uses `Project` when omitted.
+- `id` (String) Immutable project ID used in API paths and relay URLs (4 to 32 lowercase letters, digits, and inner hyphens; cannot match the generated ID format). The API generates one when omitted. Changing this replaces the project.
+- `name` (String) Display name (1 to 100 characters, non-blank, no leading or trailing whitespace). The API sets `Project` on creation when omitted.
 
 ### Read-Only
 

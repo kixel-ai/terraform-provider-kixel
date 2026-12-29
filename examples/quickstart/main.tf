@@ -23,3 +23,8 @@ output "project_id" {
 output "key_id" {
   value = kixel_signing_key.publish.id
 }
+
+output "private_key" {
+  value     = kixel_signing_key.publish.private_key
+  sensitive = true
+}
