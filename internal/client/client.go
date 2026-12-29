@@ -14,6 +14,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -75,19 +76,37 @@ func ValidateEndpoint(endpoint string) error {
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
 		return errors.New("the endpoint must be an HTTP or HTTPS URL with a host")
 	}
+	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) {
+		return errors.New("remote endpoints must use https://. Use http:// only for localhost or loopback IP addresses")
+	}
 	// Empty query and fragment delimiters also swallow an appended path.
 	if u.User != nil || strings.ContainsAny(endpoint, "?#") {
 		return errors.New("the endpoint must not include userinfo, a query string, or a fragment")
 	}
-	if port := u.Port(); port != "" {
-		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-			return errors.New("the endpoint has an invalid port")
-		}
+	if !validPort(u) {
+		return errors.New("the endpoint has an invalid port")
 	}
 	if !strings.HasSuffix(strings.TrimRight(u.EscapedPath(), "/"), "/v1") {
 		return fmt.Errorf("the endpoint must end in /v1, for example %s", DefaultEndpoint)
 	}
 	return nil
+}
+
+func validPort(u *url.URL) bool {
+	if u.Port() == "" {
+		return true
+	}
+	_, err := strconv.ParseUint(u.Port(), 10, 16)
+	return err == nil
+}
+
+// Match the Go HTTP proxy bypass, including the exact spelling of localhost.
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }
 
 // ValidateToken checks that a token can be sent in an HTTP header.
@@ -108,6 +127,7 @@ type Error struct {
 	Status     int           `json:"-"`
 	Code       string        `json:"code"`
 	Message    string        `json:"message"`
+	BillingURL string        `json:"billingUrl"`
 	RetryAfter time.Duration `json:"-"`
 	hint       string
 }
@@ -213,10 +233,12 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 		default:
 			apiErr := &Error{Status: res.StatusCode, RetryAfter: floor}
 			if json.Unmarshal(data, apiErr) != nil || apiErr.Code == "" {
+				apiErr.BillingURL = ""
 				apiErr.Code = "unknown"
 				apiErr.Message = truncateDiagnostic(scrubToken(strings.TrimSpace(string(data)), c.token), 512)
 			} else {
 				apiErr.Message = scrubToken(apiErr.Message, c.token)
+				apiErr.BillingURL = sanitizeBillingURL(apiErr.BillingURL, c.token)
 			}
 			if last || floor > c.maxWait || !retryable(r.Method, apiErr.Status, apiErr.Code, safe) {
 				apiErr.hint = apiErr.remediation(c.token)
@@ -227,6 +249,26 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 			return err
 		}
 	}
+}
+
+func sanitizeBillingURL(raw, token string) string {
+	if raw == "" || len(raw) > 512 {
+		return ""
+	}
+	for _, r := range raw {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return ""
+		}
+	}
+	raw = scrubToken(raw, token)
+	u, err := url.Parse(raw)
+	if err != nil || len(raw) > 512 || u.Hostname() == "" || u.User != nil || !validPort(u) {
+		return ""
+	}
+	if u.Scheme == "https" || (u.Scheme == "http" && isLoopbackHost(u.Hostname())) {
+		return raw
+	}
+	return ""
 }
 
 func redirectError(res *http.Response, token string) error {
@@ -297,6 +339,11 @@ func (e *Error) remediation(token string) string {
 			return "Replace the legacy moqpro_ token with a kixel_ Organization or Project token from https://kixel.ai/project."
 		}
 		return "Check that the provider's token or KIXEL_TOKEN is a valid kixel_... token for the configured endpoint."
+	case http.StatusPaymentRequired:
+		if e.BillingURL != "" {
+			return fmt.Sprintf("Add or update a payment method at %s and retry.", e.BillingURL)
+		}
+		return "Add or update a payment method in the Kixel dashboard and retry."
 	case http.StatusForbidden:
 		return "Check the token's organization, project access and grants for this operation."
 	case http.StatusConflict:
@@ -305,6 +352,10 @@ func (e *Error) remediation(token string) string {
 			if e.RetryAfter == 0 {
 				return "Wait for the current holder to finish before retrying."
 			}
+		case "invalid_state":
+			// A state refresh cannot lift a ban or remove a managed key.
+			// The resource supplies the operation-specific guidance.
+			return ""
 		case "already_exists":
 			return "Import the existing resource or choose a different name."
 		case "limit_reached":

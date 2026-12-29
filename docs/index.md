@@ -111,5 +111,5 @@ Creation records the optional `credentials_version` in state. To rotate credenti
 
 ### Optional
 
-- `endpoint` (String) API base URL including `/v1`. Defaults to the `KIXEL_ENDPOINT` environment variable, then `https://api.kixel.ai/v1`.
+- `endpoint` (String) API base URL including `/v1`. Use HTTPS. HTTP is allowed only for exact lowercase `localhost` or a loopback IP address. Defaults to the `KIXEL_ENDPOINT` environment variable, then `https://api.kixel.ai/v1`.
 - `token` (String, Sensitive) API token (`kixel_...`). Defaults to `KIXEL_TOKEN`. For CI, use an Organization token (**Organization → API tokens** in [Kixel](https://kixel.ai/project)). It outlives individual members and has the `owner` role required to delete projects. Use a Project token (**Settings → API tokens** inside a project) for one existing project without creating or deleting projects. [Personal Account tokens](https://kixel.ai/settings/tokens) depend on one member's access and cannot delete projects without the `owner` role.

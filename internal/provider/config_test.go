@@ -39,6 +39,13 @@ func TestValidateProviderConfig(t *testing.T) {
 		want                  string
 	}{
 		{name: "offline without credentials"},
+		{name: "plaintext API", endpoint: "http://api.kixel.ai/v1", want: "endpoint"},
+		{name: "plaintext environment", envEndpoint: "http://example.test/v1", want: "endpoint"},
+		{name: "uppercase localhost", endpoint: "http://LOCALHOST:8080/v1", want: "endpoint"},
+		{name: "absolute localhost", endpoint: "http://localhost.:8080/v1", want: "endpoint"},
+		{name: "localhost", endpoint: "http://localhost:8080/v1"},
+		{name: "loopback IPv4", endpoint: "http://127.0.0.1/v1"},
+		{name: "loopback IPv6", envEndpoint: "http://[::1]/v1"},
 		{name: "endpoint", endpoint: "https://user:secret@example.test/v1", want: "endpoint"},
 		{name: "token", token: "secret\n", want: "token"},
 		{name: "empty token", token: "", want: "token"},

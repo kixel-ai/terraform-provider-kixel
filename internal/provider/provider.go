@@ -46,7 +46,7 @@ func (p *kixelProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp
 				Sensitive:           true,
 			},
 			"endpoint": schema.StringAttribute{
-				MarkdownDescription: "API base URL including `/v1`. Defaults to the `KIXEL_ENDPOINT` environment variable, then `" + client.DefaultEndpoint + "`.",
+				MarkdownDescription: "API base URL including `/v1`. Use HTTPS. HTTP is allowed only for exact lowercase `localhost` or a loopback IP address. Defaults to the `KIXEL_ENDPOINT` environment variable, then `" + client.DefaultEndpoint + "`.",
 				Optional:            true,
 			},
 		},

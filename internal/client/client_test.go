@@ -584,3 +584,76 @@ func TestPaginationCollectsPages(t *testing.T) {
 		t.Fatalf("items = %v, err = %v, calls = %d", got, err, calls.Load())
 	}
 }
+
+func TestValidateEndpointHTTPOnlyLoopback(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint string
+		ok       bool
+	}{
+		{"http://localhost/v1", true},
+		{"http://127.0.0.1:8080/v1", true},
+		{"http://127.12.34.56/v1", true},
+		{"http://192.0.2.1/v1", false},
+		{"http://[::1]:8080/v1", true},
+		{"http://api.kixel.ai/v1", false},
+		{"http://example.test/v1", false},
+		{"http://LOCALHOST:8080/v1", false},
+		{"http://localhost.:8080/v1", false},
+		{"https://api.kixel.ai/v1", true},
+	} {
+		t.Run(tc.endpoint, func(t *testing.T) {
+			if err := ValidateEndpoint(tc.endpoint); (err == nil) != tc.ok {
+				t.Fatalf("ValidateEndpoint(%q) = %v, want ok %t", tc.endpoint, err, tc.ok)
+			}
+		})
+	}
+}
+
+func TestPaymentRequiredBillingURL(t *testing.T) {
+	const prefix = "https://kixel.ai/"
+	limit := prefix + strings.Repeat("a", 512-len(prefix))
+	for _, tc := range []struct {
+		name, billing, wantURL string
+	}{
+		{"https", "https://kixel.ai/billing?org=demo#card", "https://kixel.ai/billing?org=demo#card"},
+		{"token", "https://kixel.ai/billing?token=kixel_test", "https://kixel.ai/billing?token=[REDACTED]"},
+		{"loopback", "http://localhost:8080/billing", "http://localhost:8080/billing"},
+		{"limit", limit, limit},
+		{"too long", limit + "a", ""},
+		{"whitespace", prefix + "one\u00a0two", ""},
+		{"control", prefix + "one\u0080two", ""},
+		{"missing host", "https:///billing", ""},
+		{"userinfo", "https://user:pass@kixel.ai/", ""},
+		{"invalid port", "https://kixel.ai:65536/", ""},
+		{"malformed", prefix + "%zz", ""},
+		{"remote HTTP", "http://kixel.ai/billing", ""},
+		{"noncanonical loopback", "http://LOCALHOST/billing", ""},
+		{"unsafe scheme", "javascript:alert(1)", ""},
+		{"absent", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusPaymentRequired)
+				body := map[string]string{"code": "payment_required", "message": "payment needed"}
+				if tc.billing != "" {
+					body["billingUrl"] = tc.billing
+				}
+				_ = json.NewEncoder(w).Encode(body)
+			}))
+			err := c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
+			var apiErr *Error
+			if !errors.As(err, &apiErr) || apiErr.BillingURL != tc.wantURL {
+				t.Fatalf("error = %#v, want billing URL %q", err, tc.wantURL)
+			}
+			want := "402 payment_required: payment needed\nAdd or update a payment method "
+			if tc.wantURL == "" {
+				want += "in the Kixel dashboard and retry."
+			} else {
+				want += "at " + tc.wantURL + " and retry."
+			}
+			if err.Error() != want {
+				t.Errorf("error = %q, want %q", err, want)
+			}
+		})
+	}
+}

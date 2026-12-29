@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -167,11 +168,11 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 		return
 	}
 	if client.HasCode(err, "forbidden") {
-		resp.Diagnostics.AddError("Deleting project requires the Owner role", "DELETE /v1/projects/{pid} requires an Owner role. Use an Organization token from Organization → API tokens, which acts as Owner, instead of a write-role Account token.")
+		resp.Diagnostics.AddError("Project deletion forbidden", fmt.Sprintf("Deleting a project requires the Owner role and the write:projects grant. An Organization token acts as Owner. API error: %s", err))
 		return
 	}
 	if client.HasCode(err, "invalid_state") {
-		resp.Diagnostics.AddError("Project cannot be deleted", "The project is banned and the API refuses DELETE /v1/projects/{pid}.")
+		resp.Diagnostics.AddError("Project cannot be deleted", fmt.Sprintf("The project is banned and the API refuses DELETE /v1/projects/{pid}. API error: %s", err))
 		return
 	}
 	resp.Diagnostics.AddError("Deleting project", err.Error())
