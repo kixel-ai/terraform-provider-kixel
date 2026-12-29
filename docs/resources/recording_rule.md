@@ -24,13 +24,13 @@ resource "kixel_recording_rule" "live" {
 }
 
 # HLS recordings in a customer bucket.
-variable "recording_access_key_id" {
+variable "hls_access_key_id" {
   type      = string
   sensitive = true
   ephemeral = true
 }
 
-variable "recording_secret_access_key" {
+variable "hls_secret_access_key" {
   type      = string
   sensitive = true
   ephemeral = true
@@ -41,8 +41,8 @@ resource "kixel_bucket" "hls" {
   endpoint            = "https://s3.us-east-1.amazonaws.com"
   region              = "us-east-1"
   bucket              = "example-recordings"
-  access_key_id       = var.recording_access_key_id
-  secret_access_key   = var.recording_secret_access_key
+  access_key_id       = var.hls_access_key_id
+  secret_access_key   = var.hls_secret_access_key
   credentials_version = "v1" # Change this when rotating the key pair.
   readable            = true
 }

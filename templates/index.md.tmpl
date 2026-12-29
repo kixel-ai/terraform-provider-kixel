@@ -12,7 +12,7 @@ Manage [Kixel](https://kixel.ai) CDN resources through its `/v1` [management API
 
 Export an API token (`kixel_...`) as `KIXEL_TOKEN`, or set the `token` attribute:
 
-- **Organization token** (**Organization → API tokens** in [Kixel](https://kixel.ai/project)): recommended for Terraform and CI. Acts with the `owner` role within its permissions (granting `write:projects` covers creating and deleting `kixel_project` resources as well as all project sub-resources) and outlives individual members.
+- **Organization token** (**Organization → API tokens** in [Kixel](https://kixel.ai/project)): recommended for Terraform and CI. Its `Owner` role is required to destroy `kixel_project`; `write:projects` permits creating and managing projects and their sub-resources. It outlives individual members.
 - **Project token** (**Settings → API tokens** inside a project): scoped to one existing project. Cannot create or delete `kixel_project` resources. Using `force_destroy = true` on `kixel_recording_rule` requires both `write:recording` and `write:recordings` (otherwise the rule is disabled before recording deletion fails with `403`).
 
 [Personal Account tokens](https://kixel.ai/settings/tokens) tie CI to one member's access. They cannot delete projects unless the member has the `owner` role. See [API tokens](https://doc.kixel.ai/tokens#api-tokens) for permissions.
@@ -49,12 +49,12 @@ The API retains one previous secret. Deploy the current secret before changing `
 
 ### Signing keys
 
-Changing `algorithm` or `public_key` on `kixel_signing_key` replaces the key and immediately invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, update token signers to use the new key, wait for existing tokens to expire, then remove the old resource in a second apply.
+Changing `algorithm` or `public_key` on `kixel_signing_key` replaces the key and immediately invalidates tokens it signed. To rotate without downtime, keep two `kixel_signing_key` resources overlapping. Add the new key, move token signers to it, wait for existing tokens to expire, then remove the old key in a second apply. Never use a single-resource `create_before_destroy` rotation.
 
 ### Bucket credentials
 
 The write-only `access_key_id` and `secret_access_key` arguments on `kixel_bucket` require Terraform >= 1.11 or OpenTofu >= 1.11. Supply them through ephemeral variables to keep the inputs out of saved plans and state.
 
-Creation records the optional `credentials_version` in state. To rotate credentials in place, supply the new pair and set or change this non-secret version. Changing only the keys or removing the version leaves the current credentials in place. If a rotation loses its HTTP response, apply the new credential pair again before revoking the old pair.
+Creation records the optional `credentials_version` in state. To rotate credentials in place, supply the new pair and set or change this non-secret version. The provider sends the credential update with an in-place `PUT`. Changing only the keys or removing the version leaves the current credentials in place. If a rotation loses its HTTP response, apply the new credential pair again before revoking the old pair.
 
 {{ .SchemaMarkdown | trimspace }}
