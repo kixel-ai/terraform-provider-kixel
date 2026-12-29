@@ -296,6 +296,8 @@ func scrubToken(message, token string) string {
 }
 
 func truncateDiagnostic(message string, limit int) string {
+	// A proxy can answer in any encoding. Diagnostics must be valid UTF-8.
+	message = strings.ToValidUTF8(message, "\uFFFD")
 	if len(message) <= limit {
 		return message
 	}

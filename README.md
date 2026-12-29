@@ -74,6 +74,7 @@ Install Go and [just](https://just.systems). Offline checks and example validati
 ```sh
 just check              # build, vet, race tests, lint and validate examples on both CLIs
 just ci                 # run check and fail on client, docs or example drift (used by .githooks/pre-push)
+just fuzz 15s           # fuzz every parser and client guard at once for the given time
 just sync-spec          # fetch the OpenAPI snapshot with curl and jq, then regenerate client types
 just docs               # format examples/ and regenerate docs/ from schemas, templates/, and examples/
 just validate-examples  # validate the quickstart and resource/data-source snippets against the built provider
@@ -82,7 +83,7 @@ just acc                # run real-API acceptance tests against KIXEL_ENDPOINT (
 just sweep              # delete leftover tfacc-* projects from failed acceptance runs
 ```
 
-The offline tests validate the fake API against [api/openapi.json](api/openapi.json). Run `go generate ./internal/client` after editing the generator. To refresh from staging or a local export, set `KIXEL_OPENAPI_URL` to an HTTPS or `file://` URL before running `just sync-spec`. Review and commit the snapshot and generated types together. [OpenAPI Drift](.github/workflows/openapi-drift.yml) checks the published spec daily.
+The offline tests validate the fake API against [api/openapi.json](api/openapi.json). `TestLifecycleSimulation` drives every resource through random changes, drift, and faults from a fixed seed. Set `KIXEL_SIM_SEED` to replay a failure or explore other sequences. Run `go generate ./internal/client` after editing the generator. To refresh from staging or a local export, set `KIXEL_OPENAPI_URL` to an HTTPS or `file://` URL before running `just sync-spec`. Review and commit the snapshot and generated types together. [OpenAPI Drift](.github/workflows/openapi-drift.yml) checks the published spec daily.
 
 Acceptance tests create and destroy real projects named `tfacc-*`. Before running `just acc` or `just sweep`, set `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and set `KIXEL_TOKEN` to a dedicated staging Organization token with `write:projects`.
 

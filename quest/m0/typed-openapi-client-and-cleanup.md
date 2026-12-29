@@ -67,4 +67,3 @@ contains zero raw string API paths or `Body: any` client calls.
 ## Related
 
 - [Align kixel_signing_key with pre-freeze /v1 custody, scope, jwk, and enabled contracts](/quest/m0/align-signing-keys-pre-freeze.md) - drops the temporary `ApiError.billingUrl` `jq` patch when syncing `doc.kixel.ai/api.json`
-- [Add fuzz, property, lifecycle simulation, and applied-example proofs](/quest/m0/fuzz-and-lifecycle-proofs.md) - sibling `m0` verification quest

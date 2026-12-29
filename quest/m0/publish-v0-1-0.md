@@ -76,7 +76,6 @@ the public registries with `version = "~> 0.1.0"`.
 
 ## Related
 
-- [Add fuzz, property, lifecycle simulation, and applied-example proofs](/quest/m0/fuzz-and-lifecycle-proofs.md) - parallel `m0` verification quest
 - [Compile-time typed OpenAPI wire client and legacy cleanup](/quest/m0/typed-openapi-client-and-cleanup.md) - parallel `m0` codegen and cleanup quest
 - [Add schema-generated llms.txt, OpenAPI route coverage gate, and cold-start HCL eval](/quest/m0/agent-hcl-eval-and-coverage.md) - parallel `m0` agent-ergonomics proof quest
 - [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - additive wire migration once `moq-dev/moq.pro#7938` deploys

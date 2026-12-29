@@ -101,4 +101,3 @@ Verification: `just ci` passes with zero drift; `goreleaser release --snapshot
 ## Related
 
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - gated on this quest
-- [Add fuzz, property, lifecycle simulation, and applied-example proofs](/quest/m0/fuzz-and-lifecycle-proofs.md) - offline counterpart to live staging acceptance

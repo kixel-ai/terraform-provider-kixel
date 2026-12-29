@@ -64,7 +64,7 @@ func TestOfflineBucketFailedRotation(t *testing.T) {
 
 func testBucketFailedRotation(t *testing.T, patch bool) {
 	mock, server := newMockV1(t)
-	mock.bucket = client.Bucket{ID: "b", Endpoint: "https://s3.example.com", Bucket: "recordings", Region: "us", Prefix: "old/", CredentialsUpdatedAt: createdAt, CreatedAt: createdAt, UpdatedAt: createdAt}
+	mock.buckets["b"] = client.Bucket{ID: "b", Endpoint: "https://s3.example.com", Bucket: "recordings", Region: "us", Prefix: "old/", CredentialsUpdatedAt: createdAt, CreatedAt: createdAt, UpdatedAt: createdAt}
 	mock.inject("PUT /v1/projects/p/buckets/b/credentials", failure(400, "invalid_request", "bad credentials"))
 	c, err := client.New(server.URL+"/v1", "token", "test")
 	if err != nil {

@@ -1,0 +1,1284 @@
+package provider
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
+)
+
+// Simulate the life of every managed resource against the mock API.
+//
+// The simulator generates a sequence of configurations from a seed, together
+// with the drift and faults that precede each apply. A model of the desired
+// configuration predicts every planned action and the resulting API state.
+// The test harness additionally requires an empty plan after every apply, and
+// the mock validates every exchange against the OpenAPI contract.
+//
+// Set KIXEL_SIM_SEED to replay a failure or explore other sequences.
+
+const (
+	simID    = "sim-project"
+	simPath  = "/v1/projects/" + simID
+	simOrg   = "org-test"
+	simToken = "kixel_sim_token_7f3a"
+
+	// Every secret contains one of these markers, so a leak is unmistakable.
+	simURLSecret = "sim-url-credential"
+	simS3Secret  = "sim-s3-credential"
+	simIssued    = "sim-issued-secret-"
+)
+
+type simKind int
+
+const (
+	simProject simKind = iota
+	simPublic
+	simLimits
+	simBilling
+	simAuth
+	simKey
+	simStream
+	simBucket
+	simRule
+	simHook
+	simKinds
+)
+
+var simTypes = [simKinds]string{
+	"kixel_project", "kixel_public_access", "kixel_session_limits", "kixel_org_billing_settings",
+	"kixel_auth_endpoint", "kixel_signing_key", "kixel_stream_key", "kixel_bucket", "kixel_recording_rule", "kixel_webhook",
+}
+
+func (k simKind) addr() string  { return simTypes[k] + ".sim" }
+func (k simKind) rotates() bool { return k == simAuth || k == simHook || k == simBucket }
+
+// simWorld is the desired configuration and what state should know about it.
+// Copies are independent because slices are replaced, never modified.
+type simWorld struct {
+	on, forget, adopt [simKinds]bool
+
+	name               string
+	publish, subscribe []string
+	token, remote      int64  // 0 is unlimited
+	contact            string // empty is null
+	auth, hook         simEndpoint
+	timeout            int64 // 0 is the default
+	events             []string
+	hookEnabled        bool
+
+	algorithm, label       string // no algorithm registers a public key
+	material, encoding     int
+	keyEnabled, privateKey bool
+
+	streams                         int    // number created, which determines the ID
+	streamPath, streamLabel, expiry string // no expiry is null
+	streamSecret                    bool
+
+	spelling, credentials int
+	region, bucketPrefix  string
+	readable              bool
+	credentialsVersion    int // 0 is null
+
+	rulePrefix                     string
+	hls                            bool
+	retention                      int64 // 0 is the default
+	transcribe, ruleEnabled, force bool
+}
+
+type simEndpoint struct {
+	url     string
+	version int   // 0 is null
+	overlap int64 // -1 is null
+	secret  bool  // whether state holds the current secret
+}
+
+func (w *simWorld) endpoint(kind simKind) *simEndpoint {
+	if kind == simAuth {
+		return &w.auth
+	}
+	return &w.hook
+}
+
+var (
+	simNames    = []string{"One", "Two", "Three"}
+	simPrefixes = [][]string{nil, {"live"}, {"live", "demo"}, {"demo", "events/a"}}
+	simLimitSet = []int64{0, 10, 1000}
+	simTimeouts = []int64{0, 1000, 2500}
+	simURLs     = []string{"https://a.example.com", "https://a.example.com/hook?key=" + simURLSecret, "https://b.example.com/" + simURLSecret}
+	simEvents   = [][]string{{"recording.ready"}, {"recording.ready", "recording.failed"}, {"broadcast.started"}}
+	simOverlaps = []int64{-1, 60, 604800}
+	simContacts = []string{"", "billing@example.com", "ops@example.com"}
+	simPaths    = []string{"live/a", "live/b"}
+	simExpiries = []string{"", "2030-01-01T00:00:00Z", "2030-01-01T01:00:00.000+01:00", "2031-01-01T00:00:00Z"}
+	simBuckets  = []string{"https://s3.example.com", "https://S3.example.com/", "https://s3.example.com:443"}
+)
+
+func simJWK(material, encoding int) string {
+	switch encoding {
+	case 0:
+		return fmt.Sprintf(`{"kty":"EC","alg":"ES256","crv":"P-256","x":"x%d","y":"y"}`, material)
+	case 1:
+		return fmt.Sprintf(`{ "y": "y", "x": "x%d", "crv": "P-256", "alg": "ES256", "kty": "EC" }`, material)
+	default:
+		return base64.RawURLEncoding.EncodeToString([]byte(simJWK(material, 0)))
+	}
+}
+
+// render writes the configuration as HCL.
+func (w simWorld) render(endpoint string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "provider \"kixel\" {\n  endpoint = %q\n  token = %q\n}\n", endpoint, simToken)
+	set := func(name string, value any) { fmt.Fprintf(&b, "  %s = %v\n", name, value) }
+	quoted := func(name, value string) { set(name, strconv.Quote(value)) }
+	list := func(name string, values []string) {
+		if data, _ := json.Marshal(values); values != nil {
+			set(name, string(data))
+		}
+	}
+	// Forgetting a resource leaves it in place, so refer to it by its ID.
+	reference := func(kind simKind, id string) string {
+		if w.on[kind] {
+			return kind.addr() + ".id"
+		}
+		return strconv.Quote(id)
+	}
+	rotation := func(e simEndpoint) {
+		quoted("url", e.url)
+		if e.version != 0 {
+			quoted("secret_rotation_version", fmt.Sprint("v", e.version))
+		}
+		if e.overlap >= 0 {
+			set("secret_rotation_overlap_seconds", e.overlap)
+		}
+	}
+	for kind := range simKinds {
+		if w.forget[kind] {
+			fmt.Fprintf(&b, "removed {\n  from = %s\n  lifecycle {\n    destroy = false\n  }\n}\n", kind.addr())
+		}
+		if !w.on[kind] {
+			continue
+		}
+		if w.adopt[kind] {
+			fmt.Fprintf(&b, "import {\n  to = %s\n  id = %q\n}\n", kind.addr(), w.importID(kind))
+		}
+		fmt.Fprintf(&b, "resource %q \"sim\" {\n", simTypes[kind])
+		if kind == simBilling {
+			quoted("org_id", simOrg)
+		} else if kind != simProject {
+			set("project_id", reference(simProject, simID))
+		}
+		switch kind {
+		case simProject:
+			quoted("id", simID)
+			quoted("name", w.name)
+		case simPublic:
+			list("publish", w.publish)
+			list("subscribe", w.subscribe)
+		case simLimits:
+			if w.token != 0 {
+				set("token", w.token)
+			}
+			if w.remote != 0 {
+				set("remote", w.remote)
+			}
+		case simBilling:
+			if w.contact != "" {
+				quoted("billing_contact", w.contact)
+			}
+		case simStream:
+			quoted("path", w.streamPath)
+			quoted("label", w.streamLabel)
+			if w.expiry != "" {
+				quoted("expires_at", w.expiry)
+			}
+		case simAuth:
+			rotation(w.auth)
+			if w.timeout != 0 {
+				set("timeout_ms", w.timeout)
+			}
+		case simKey:
+			if w.algorithm != "" {
+				quoted("algorithm", w.algorithm)
+			} else {
+				quoted("public_key", simJWK(w.material, w.encoding))
+			}
+			quoted("label", w.label)
+			set("enabled", w.keyEnabled)
+		case simBucket:
+			quoted("endpoint", simBuckets[w.spelling])
+			quoted("bucket", "recordings")
+			quoted("region", w.region)
+			quoted("prefix", w.bucketPrefix)
+			set("readable", w.readable)
+			quoted("access_key_id", fmt.Sprintf("%s-id-%d", simS3Secret, w.credentials))
+			quoted("secret_access_key", fmt.Sprintf("%s-key-%d", simS3Secret, w.credentials))
+			if w.credentialsVersion != 0 {
+				quoted("credentials_version", fmt.Sprint("v", w.credentialsVersion))
+			}
+		case simRule:
+			quoted("prefix", w.rulePrefix)
+			var retention string
+			if w.retention != 0 {
+				retention = fmt.Sprintf("retention_days = %d", w.retention)
+			}
+			if w.hls {
+				set("hls", fmt.Sprintf("{\n    bucket_id = %s\n    %s\n  }", reference(simBucket, "b"), retention))
+			} else {
+				set("archive", fmt.Sprintf("{ %s }", retention))
+			}
+			set("transcribe", w.transcribe)
+			set("enabled", w.ruleEnabled)
+			set("force_destroy", w.force)
+		case simHook:
+			rotation(w.hook)
+			list("events", w.events)
+			set("enabled", w.hookEnabled)
+		}
+		b.WriteString("}\n")
+	}
+	return b.String()
+}
+
+func (w simWorld) keyID() string {
+	if w.algorithm != "" {
+		return "k1"
+	}
+	return "k2"
+}
+
+func (w simWorld) streamID() string { return fmt.Sprintf("mk_p1_%d", w.streams) }
+
+func (w simWorld) importID(kind simKind) string {
+	switch kind {
+	case simBilling:
+		return simOrg
+	case simStream:
+		return simID + "/" + w.streamID()
+	case simKey:
+		return simID + "/" + w.keyID()
+	case simBucket:
+		return simID + "/b"
+	case simRule:
+		return simID + "/r"
+	case simHook:
+		return simID + "/h1"
+	default:
+		return simID
+	}
+}
+
+// itemPath and createRoute name the API operations faults are injected into.
+func (w simWorld) itemPath(kind simKind) string {
+	if kind == simBilling {
+		return "/v1/orgs/" + simOrg + "/billing/settings"
+	}
+	return simPath + map[simKind]string{
+		simPublic: "/public-access", simLimits: "/limits", simAuth: "/auth/endpoint", simKey: "/keys/" + w.keyID(), simStream: "/stream-keys/" + w.streamID(),
+		simBucket: "/buckets/b", simRule: "/recording/rules/r", simHook: "/webhooks/h1",
+	}[kind]
+}
+
+func (w simWorld) createRoute(kind simKind) string {
+	switch kind {
+	case simProject:
+		return "POST /v1/projects"
+	case simPublic, simAuth:
+		return "PUT " + w.itemPath(kind)
+	case simLimits, simBilling:
+		return "PATCH " + w.itemPath(kind)
+	case simKey:
+		if w.algorithm == "" {
+			return "POST " + simPath + "/keys/import"
+		}
+	}
+	path := w.itemPath(kind)
+	return "POST " + path[:strings.LastIndex(path, "/")]
+}
+
+func (w simWorld) updateRoute(kind simKind) string {
+	if kind == simPublic || kind == simAuth {
+		return "PUT " + w.itemPath(kind)
+	}
+	return "PATCH " + w.itemPath(kind)
+}
+
+func (w simWorld) rotateRoute(kind simKind) string {
+	if kind == simBucket {
+		return "PUT " + w.itemPath(kind) + "/credentials"
+	}
+	return "POST " + w.itemPath(kind) + "/rotate"
+}
+
+type simulator struct {
+	rng      *rand.Rand
+	mock     *mockV1
+	endpoint string
+	world    simWorld
+	version  int // makes each rotation version unique
+	steps    []resource.TestStep
+	trace    []string
+}
+
+func TestLifecycleSimulation(t *testing.T) {
+	seed := uint64(1)
+	if raw := os.Getenv("KIXEL_SIM_SEED"); raw != "" {
+		var err error
+		if seed, err = strconv.ParseUint(raw, 10, 64); err != nil {
+			t.Fatalf("KIXEL_SIM_SEED: %v", err)
+		}
+	}
+	if managed := managedTypes(t); len(managed) != len(simTypes) || slices.ContainsFunc(managed, func(name string) bool { return !slices.Contains(simTypes[:], name) }) {
+		t.Fatalf("simulating %v, but the provider manages %v", simTypes, managed)
+	}
+
+	// Every seed covers each scenario once, spread over parallel sequences.
+	// Random changes to all resources surround each of them.
+	rng := rand.New(rand.NewPCG(seed, 0))
+	var half, rest []simKind
+	for i, kind := range rng.Perm(int(simKinds)) {
+		if i%2 == 0 {
+			half = append(half, simKind(kind))
+		} else {
+			rest = append(rest, simKind(kind))
+		}
+	}
+	scenarios := []func(*simulator){
+		func(s *simulator) { s.failRotation(simAuth) },
+		func(s *simulator) { s.failRotation(simHook) },
+		func(s *simulator) { s.failRotation(simBucket) },
+		func(s *simulator) { s.missSecret(simAuth) },
+		func(s *simulator) { s.missSecret(simHook) },
+		func(s *simulator) { s.missSecret(simKey) },
+		func(s *simulator) { s.missSecret(simStream) },
+		func(s *simulator) { s.readopt(half, "") },
+		func(s *simulator) { s.readopt(rest, "") },
+		func(s *simulator) { s.readopt([]simKind{simKey}, "HS256") },
+		(*simulator).respell,
+		(*simulator).refuseForceDestroy,
+		(*simulator).refuseZeroOverlap,
+		(*simulator).wipe,
+		(*simulator).recreate,
+	}
+	rng.Shuffle(len(scenarios), func(i, j int) { scenarios[i], scenarios[j] = scenarios[j], scenarios[i] })
+	const sequences = 4
+	for i := range sequences {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			mock, server := newMockV1(t)
+			mock.issued = simIssued
+			s := &simulator{rng: rand.New(rand.NewPCG(seed, uint64(i)+1)), mock: mock, endpoint: server.URL + "/v1"}
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Logf("reproduce with KIXEL_SIM_SEED=%d go test ./internal/provider -run '^%s$'\n%s", seed, t.Name(), strings.Join(s.trace, "\n"))
+				}
+			})
+			s.world = simWorld{
+				name: simNames[0], events: simEvents[0], hookEnabled: true, algorithm: "HS256", keyEnabled: true, ruleEnabled: true, streamPath: simPaths[0],
+				auth: simEndpoint{url: simURLs[0], overlap: -1}, hook: simEndpoint{url: simURLs[1], overlap: -1},
+			}
+			for kind := range simKinds {
+				s.world.on[kind] = true
+			}
+			s.created(simAuth, simHook, simKey, simStream)
+			s.converge("create", s.world, nil, nil)
+			for n := i; n < len(scenarios); n += sequences {
+				s.randomStep()
+				scenarios[n](s)
+			}
+			s.randomStep()
+
+			unitParallelTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: map[string]func() (tfprotov6.ProviderServer, error){
+					"kixel": func() (tfprotov6.ProviderServer, error) {
+						inner, err := factories["kixel"]()
+						return &simServer{inner, t}, err
+					},
+				},
+				Steps:        s.steps,
+				CheckDestroy: func(*terraform.State) error { return mock.checkEmpty() },
+			})
+		})
+	}
+}
+
+func pick[T any](s *simulator, options []T) T { return options[s.rng.IntN(len(options))] }
+
+func pickOther[T any](s *simulator, options []T, current T) T {
+	for {
+		if next := pick(s, options); fmt.Sprint(next) != fmt.Sprint(current) {
+			return next
+		}
+	}
+}
+
+func (s *simulator) step(name string, step resource.TestStep) {
+	s.trace = append(s.trace, fmt.Sprintf("step %d: %s", len(s.steps)+1, name))
+	s.steps = append(s.steps, step)
+}
+
+// converge applies next and compares the result with the model.
+func (s *simulator) converge(name string, next simWorld, actions map[simKind]plancheck.ResourceActionType, before func()) {
+	s.world = next
+	var checks []plancheck.PlanCheck
+	for kind, action := range actions {
+		checks = append(checks, plancheck.ExpectResourceAction(kind.addr(), action))
+	}
+	s.step(name, resource.TestStep{
+		Config:           next.render(s.endpoint),
+		PreConfig:        before,
+		ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: checks},
+		Check: func(state *terraform.State) error {
+			return errors.Join(s.checkServer(next), s.checkState(next, state))
+		},
+	})
+}
+
+func (s *simulator) created(kinds ...simKind) {
+	for _, kind := range kinds {
+		if !s.world.on[kind] {
+			continue
+		}
+		switch kind {
+		case simAuth, simHook:
+			s.world.endpoint(kind).secret = true
+		case simStream:
+			s.world.streams++
+			s.world.streamSecret = true
+		case simKey:
+			s.world.privateKey = s.world.algorithm != ""
+		}
+	}
+}
+
+// settle drops zero overlap after its rotation, as the documentation requires.
+func (s *simulator) settle() map[simKind]plancheck.ResourceActionType {
+	actions := map[simKind]plancheck.ResourceActionType{}
+	for kind := range simKinds {
+		if s.world.on[kind] {
+			actions[kind] = plancheck.ResourceActionNoop
+		}
+	}
+	for _, kind := range []simKind{simAuth, simHook} {
+		if e := s.world.endpoint(kind); s.world.on[kind] && e.overlap == 0 {
+			e.overlap = -1
+			actions[kind] = plancheck.ResourceActionUpdate
+		}
+	}
+	return actions
+}
+
+// randomStep changes an arbitrary subset of resources at once, through the
+// configuration or behind Terraform's back, under retryable faults.
+func (s *simulator) randomStep() {
+	actions := s.settle()
+	var names []string
+	var drifts []func()
+	faults := map[string]mockReply{}
+	for kind := range simKinds {
+		w := &s.world
+		prior := *w
+		op, rotated := "keep", false
+		switch n := s.rng.IntN(10); {
+		case n < 3:
+		case !w.on[kind]:
+			op, w.on[kind], actions[kind] = "create", true, plancheck.ResourceActionCreate
+			s.created(kind)
+		case n < 5:
+			op = "drift"
+			drifts = append(drifts, s.drift(kind))
+			if actions[kind] = plancheck.ResourceActionUpdate; kind == simStream {
+				actions[kind] = plancheck.ResourceActionReplace
+				s.created(kind)
+			}
+		case n == 5 && kind >= simAuth:
+			op = "lose"
+			drifts = append(drifts, func() { s.lose(kind) })
+			actions[kind] = plancheck.ResourceActionCreate
+			s.created(kind)
+		case n == 6 && kind != simProject && (kind != simBucket || !w.on[simRule] || !w.hls):
+			op, w.on[kind], actions[kind] = "destroy", false, plancheck.ResourceActionDestroy
+		case n == 7 && kind.rotates():
+			op, rotated, actions[kind] = "rotate", true, plancheck.ResourceActionUpdate
+			s.rotate(kind)
+		default:
+			op = "update"
+			if action := s.update(kind); action != plancheck.ResourceActionNoop {
+				actions[kind] = action
+			}
+		}
+		names = append(names, fmt.Sprintf("%s=%s", simTypes[kind], op))
+
+		var routes []string
+		if prior.on[kind] {
+			routes = append(routes, "GET "+prior.itemPath(kind))
+		}
+		switch actions[kind] {
+		case plancheck.ResourceActionCreate:
+			routes = append(routes, w.createRoute(kind))
+		case plancheck.ResourceActionDestroy:
+			routes = append(routes, "DELETE "+prior.itemPath(kind))
+		case plancheck.ResourceActionReplace:
+			routes = append(routes, "DELETE "+prior.itemPath(kind), w.createRoute(kind))
+		case plancheck.ResourceActionUpdate:
+			routes = append(routes, w.updateRoute(kind))
+		}
+		if rotated {
+			routes = append(routes, w.rotateRoute(kind))
+		}
+		if len(routes) != 0 && s.rng.IntN(2) == 0 {
+			// The client must hide each of these without changing the outcome.
+			fault := s.rng.IntN(3)
+			route := pick(s, routes)
+			faults[route] = []mockReply{{truncate: true}, failure(409, "held", "locked"), failure(503, "unavailable", "retry")}[fault]
+			names = append(names, fmt.Sprintf("%s on %s", []string{"EOF", "held", "unavailable"}[fault], route))
+		}
+	}
+	s.converge(strings.Join(names, ", "), s.world, actions, func() {
+		s.mock.mu.Lock()
+		defer s.mock.mu.Unlock()
+		clear(s.mock.faults)
+		for route, fault := range faults {
+			s.mock.faults[route] = []mockReply{fault}
+		}
+		for _, drift := range drifts {
+			drift()
+		}
+	})
+}
+
+func (s *simulator) rotate(kind simKind) {
+	s.version++
+	if kind == simBucket {
+		s.world.credentialsVersion, s.world.credentials = s.version, s.version
+		return
+	}
+	e := s.world.endpoint(kind)
+	e.version, e.overlap, e.secret = s.version, pick(s, append([]int64{0}, simOverlaps...)), true
+}
+
+// update changes one argument and returns the action it should plan.
+func (s *simulator) update(kind simKind) plancheck.ResourceActionType {
+	w := &s.world
+	switch kind {
+	case simProject:
+		w.name = pickOther(s, simNames, w.name)
+	case simPublic:
+		if s.rng.IntN(2) == 0 {
+			w.publish = pickOther(s, simPrefixes, w.publish)
+		} else {
+			w.subscribe = pickOther(s, simPrefixes, w.subscribe)
+		}
+	case simLimits:
+		if s.rng.IntN(2) == 0 {
+			w.token = pickOther(s, simLimitSet, w.token)
+		} else {
+			w.remote = pickOther(s, simLimitSet, w.remote)
+		}
+	case simBilling:
+		w.contact = pickOther(s, simContacts, w.contact)
+	case simStream:
+		switch s.rng.IntN(3) {
+		case 0:
+			w.streamPath = pickOther(s, simPaths, w.streamPath)
+		case 1:
+			w.streamLabel = pickOther(s, simNames, w.streamLabel)
+		default:
+			prior := w.expiry
+			w.expiry = pickOther(s, simExpiries, w.expiry)
+			if sameInstant(types.StringValue(prior), types.StringValue(w.expiry)) {
+				return plancheck.ResourceActionNoop
+			}
+		}
+		s.created(simStream)
+		return plancheck.ResourceActionReplace
+	case simAuth, simHook:
+		e := w.endpoint(kind)
+		switch n := s.rng.IntN(5); {
+		case n == 0 && e.version != 0:
+			e.version, e.overlap = 0, -1 // keeps the current secret
+		case n == 1 && e.version != 0:
+			e.overlap = pickOther(s, simOverlaps, e.overlap) // applies to the next rotation
+		case n == 2 && kind == simAuth:
+			w.timeout = pickOther(s, simTimeouts, w.timeout)
+		case n == 2:
+			w.events = pickOther(s, simEvents, w.events)
+		case n == 3 && kind == simHook:
+			w.hookEnabled = !w.hookEnabled
+		default:
+			e.url = pickOther(s, simURLs, e.url)
+		}
+	case simKey:
+		switch n := s.rng.IntN(5); {
+		case n == 0 && w.algorithm == "":
+			w.encoding = pickOther(s, []int{0, 1, 2}, w.encoding)
+			return plancheck.ResourceActionNoop
+		case n == 0:
+			w.algorithm = pickOther(s, []string{"HS256", "ES256", "ES384"}, w.algorithm)
+		case n == 1 && w.algorithm == "":
+			w.material++
+		case n == 1:
+			w.algorithm = ""
+		case n == 2:
+			w.keyEnabled = !w.keyEnabled
+			return plancheck.ResourceActionUpdate
+		default:
+			w.label = pickOther(s, simNames, w.label)
+			return plancheck.ResourceActionUpdate
+		}
+		s.created(simKey)
+		return plancheck.ResourceActionReplace
+	case simBucket:
+		switch n := s.rng.IntN(5); {
+		case n == 0:
+			w.spelling = pickOther(s, []int{0, 1, 2}, w.spelling)
+			return plancheck.ResourceActionNoop
+		case n == 1 && (!w.on[simRule] || !w.hls):
+			w.region = pickOther(s, []string{"", "eu", "us"}, w.region)
+			return plancheck.ResourceActionReplace
+		case n == 2 && w.credentialsVersion != 0:
+			w.credentialsVersion = 0 // keeps the current credentials
+		case n == 3:
+			w.readable = !w.readable
+		default:
+			w.bucketPrefix = pickOther(s, []string{"", "a/", "a/b/"}, w.bucketPrefix)
+		}
+	case simRule:
+		switch n := s.rng.IntN(6); {
+		case n == 0 && (w.hls || w.on[simBucket]):
+			w.hls, w.retention = !w.hls, 0
+		case n == 1:
+			w.retention = pickOther(s, []int64{0, 1, 30}, w.retention)
+		case n == 2:
+			w.transcribe = !w.transcribe
+		case n == 3:
+			w.force = !w.force
+		case n == 4:
+			w.rulePrefix = pickOther(s, []string{"", "live", "live/a"}, w.rulePrefix)
+			return plancheck.ResourceActionReplace
+		default:
+			w.ruleEnabled = !w.ruleEnabled
+		}
+	}
+	return plancheck.ResourceActionUpdate
+}
+
+// drift returns an out-of-band change that no configuration asks for. The
+// caller holds the mock's lock when running it.
+func (s *simulator) drift(kind simKind) func() {
+	m, w, first := s.mock, s.world, s.rng.IntN(2) == 0
+	return func() {
+		switch kind {
+		case simProject:
+			m.project.Name = "Drift"
+		case simPublic:
+			if first {
+				m.public.Publish = []string{"drift"}
+			} else {
+				m.public.Subscribe = []string{"drift"}
+			}
+		case simLimits:
+			if first {
+				m.limits.Token = new(int64(77))
+			} else {
+				m.limits.Remote = new(int64(77))
+			}
+		case simBilling:
+			m.billing.BillingContact = new("drift@example.com")
+		case simStream:
+			key := m.streamKeys[w.streamID()]
+			if first {
+				key.Label = "drift"
+			} else {
+				key.ExpiresAt = new("2029-01-01T00:00:00Z")
+			}
+			m.streamKeys[key.ID] = key
+		case simAuth:
+			if first {
+				m.auth.TimeoutMs = new(int64(7777))
+			} else {
+				m.auth.Origin = new("https://drift.example.com")
+			}
+		case simHook:
+			if first {
+				m.hook.Enabled = !w.hookEnabled
+			} else {
+				m.hook.Origin = "https://drift.example.com"
+			}
+		case simKey:
+			key := m.keys[w.keyID()]
+			if first {
+				key.Label = "drift"
+			} else {
+				key.RevokedAt = nil
+				if w.keyEnabled {
+					key.RevokedAt = new(patchedAt)
+				}
+			}
+			m.keys[key.ID] = key
+		case simBucket:
+			bucket := m.buckets["b"]
+			if first {
+				bucket.Prefix = "drift/"
+			} else {
+				bucket.Readable = !w.readable
+			}
+			m.buckets["b"] = bucket
+		case simRule:
+			rule := m.rules["r"]
+			if first {
+				rule.Enabled = !w.ruleEnabled
+			} else if rule.Format == "hls" {
+				rule.Format, rule.BucketID, rule.RetentionDays = "archive", nil, new(int64(90))
+			} else {
+				rule.Format, rule.BucketID, rule.RetentionDays = "hls", new("drift"), nil
+			}
+			m.rules["r"] = rule
+		}
+	}
+}
+
+// lose deletes a resource out of band. The caller holds the mock's lock.
+func (s *simulator) lose(kind simKind) {
+	switch kind {
+	case simProject:
+		s.mock.project = client.Project{}
+	case simPublic:
+		s.mock.public = client.PublicAccessResponse{Publish: []string{}, Subscribe: []string{}}
+	case simLimits:
+		s.mock.limits = client.SessionLimits{}
+	case simAuth:
+		s.mock.auth = client.AuthEndpoint{}
+	case simKey:
+		clear(s.mock.keys)
+	case simStream:
+		clear(s.mock.streamKeys)
+	case simBucket:
+		clear(s.mock.buckets)
+	case simRule:
+		clear(s.mock.rules)
+	case simHook:
+		s.mock.hook = client.Webhook{}
+	}
+}
+
+// ensure brings the given resources in or out of the configuration.
+func (s *simulator) ensure(name string, on bool, kinds ...simKind) {
+	actions := s.settle()
+	for _, kind := range kinds {
+		switch {
+		case s.world.on[kind] == on:
+		case on:
+			s.world.on[kind], actions[kind] = true, plancheck.ResourceActionCreate
+			s.created(kind)
+		default:
+			s.world.on[kind], actions[kind] = false, plancheck.ResourceActionDestroy
+		}
+	}
+	s.converge(name, s.world, actions, nil)
+}
+
+// refuse plans or applies next and requires the given error.
+func (s *simulator) refuse(name string, next simWorld, want string, before func(), checks ...plancheck.PlanCheck) {
+	s.step(name, resource.TestStep{
+		Config: next.render(s.endpoint), PreConfig: before,
+		ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: checks},
+		ExpectError:      regexp.MustCompile("(?s)" + strings.ReplaceAll(want, " ", `\s+`)),
+	})
+}
+
+// unchanged requires the last step to have left state matching w exactly.
+func (s *simulator) unchanged(name string, w simWorld, before func() error) {
+	empty := []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}
+	s.step(name, resource.TestStep{
+		Config: w.render(s.endpoint), PlanOnly: true,
+		PreConfig: func() {
+			if err := errors.Join(before(), s.checkServer(w)); err != nil {
+				s.mock.t.Fatal(err)
+			}
+		},
+		ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPreRefresh: empty, PostApplyPostRefresh: empty},
+	})
+}
+
+// failRotation changes metadata and rotates in one apply whose rotation fails.
+// The metadata must stick, and the rotation must stay pending.
+func (s *simulator) failRotation(kind simKind) {
+	s.ensure("prepare failed rotation", true, kind)
+	if kind == simBucket {
+		s.world.bucketPrefix = pickOther(s, []string{"", "a/", "a/b/"}, s.world.bucketPrefix)
+	} else {
+		e := s.world.endpoint(kind)
+		e.url = pickOther(s, simURLs, e.url)
+	}
+	partial := s.world
+	s.rotate(kind)
+
+	// The API echoes the token, which must not reach the diagnostic.
+	status := pick(s, []int{400, 403, 501})
+	reply, want := failure(status, "refused", "rotation refused for "+simToken), `rotation refused for \[REDACTED\]`
+	if kind != simBucket && s.rng.IntN(4) == 0 {
+		reply, want = jsonReply(200, client.RotatedSecret{}), "omitted the new signing secret"
+	}
+	route := s.world.rotateRoute(kind)
+	update := plancheck.ExpectResourceAction(kind.addr(), plancheck.ResourceActionUpdate)
+	s.refuse(fmt.Sprintf("fail %s rotation with %d", simTypes[kind], reply.status), s.world, want, func() {
+		s.mock.inject(route, reply)
+	}, update)
+	s.unchanged("keep metadata and prior version", partial, func() error { return nil })
+	actions := map[simKind]plancheck.ResourceActionType{kind: plancheck.ResourceActionUpdate}
+	s.converge("retry rotation", s.world, actions, nil)
+}
+
+// missSecret loses the one-time secret of a new resource. Terraform must not
+// record a resource it can never use.
+func (s *simulator) missSecret(kind simKind) {
+	s.ensure("prepare lost secret", false, kind)
+	s.world.on[kind] = true
+	reply, want := jsonReply(201, existingHook()), "omitted the one-time webhook secret"
+	switch kind {
+	case simAuth:
+		reply, want = jsonReply(200, client.AuthEndpoint{Origin: new(simURLs[0]), TimeoutMs: new(int64(1000))}), "omitted the one-time auth endpoint secret"
+	case simStream:
+		reply, want = jsonReply(201, client.RevealedStreamKey{ID: "lost", Path: s.world.streamPath, CreatedAt: createdAt}), "omitted the stream key's secret or passphrase"
+	case simKey:
+		if s.world.algorithm == "" {
+			s.world.algorithm = "ES256"
+		}
+		s.world.keyEnabled = false // needs a second request on creation
+		reply, want = jsonReply(201, existingKey()), "returned an empty private key"
+	}
+	create := plancheck.ExpectResourceAction(kind.addr(), plancheck.ResourceActionCreate)
+	next := s.world
+	s.refuse("lose the secret of a new "+simTypes[kind], next, want, func() {
+		s.mock.inject(next.createRoute(kind), reply)
+	}, create)
+	s.created(kind)
+	s.converge("retry creation", s.world, map[simKind]plancheck.ResourceActionType{kind: plancheck.ResourceActionCreate}, nil)
+}
+
+// useKey switches to a generated key, or to a registered one without an algorithm.
+func (s *simulator) useKey(algorithm string) {
+	s.ensure("prepare key", true, simKey)
+	if s.world.algorithm != algorithm {
+		s.world.algorithm = algorithm
+		s.created(simKey)
+		s.converge("switch key", s.world, map[simKind]plancheck.ResourceActionType{simKey: plancheck.ResourceActionReplace}, nil)
+	}
+}
+
+// respell writes the same values differently, which must not touch the API.
+func (s *simulator) respell() {
+	s.useKey("")
+	s.ensure("prepare spellings", true, simBucket, simStream)
+	if !sameInstant(types.StringValue(s.world.expiry), types.StringValue(simExpiries[1])) {
+		s.world.expiry = simExpiries[1]
+		s.created(simStream)
+		s.converge("set expiry", s.world, map[simKind]plancheck.ResourceActionType{simStream: plancheck.ResourceActionReplace}, nil)
+	}
+	next := s.world
+	next.spelling = pickOther(s, []int{0, 1, 2}, next.spelling)
+	next.encoding = pickOther(s, []int{0, 1, 2}, next.encoding)
+	next.expiry = pickOther(s, simExpiries[1:3], next.expiry)
+	s.world = next
+	var calls int
+	s.unchanged("respell", next, func() error { calls = len(s.mock.requests()); return nil })
+	s.unchanged("respelled without writing", next, func() error { return s.checkReadOnly(calls) })
+}
+
+// readopt forgets resources, then imports them with their configuration.
+func (s *simulator) readopt(kinds []simKind, algorithm string) {
+	if slices.Contains(kinds, simKey) {
+		s.useKey(algorithm)
+	}
+	s.ensure("prepare adoption", true, kinds...)
+	kept := s.world
+	forgotten, adopted := kept, kept
+	for _, kind := range kinds {
+		forgotten.on[kind], forgotten.forget[kind], adopted.adopt[kind] = false, true, true
+		switch kind {
+		case simAuth, simHook:
+			// Importing cannot recover a secret, but a version rotates it.
+			e := adopted.endpoint(kind)
+			e.secret = e.version != 0
+		case simKey:
+			adopted.privateKey = adopted.algorithm == "HS256"
+		case simStream:
+			adopted.streamSecret = false
+		}
+	}
+	var calls int
+	s.step(fmt.Sprintf("forget %v", kinds), resource.TestStep{
+		Config:    forgotten.render(s.endpoint),
+		PreConfig: func() { calls = len(s.mock.requests()) },
+		Check: func(state *terraform.State) error {
+			return errors.Join(s.checkServer(kept), s.checkState(forgotten, state), s.checkReadOnly(calls))
+		},
+	})
+	s.converge(fmt.Sprintf("adopt %v", kinds), adopted, nil, nil)
+	step := &s.steps[len(s.steps)-1]
+	step.ConfigPlanChecks.PreApply = []plancheck.PlanCheck{adoptsInPlace{}}
+	s.world.adopt = [simKinds]bool{}
+}
+
+type adoptsInPlace struct{}
+
+func (adoptsInPlace) CheckPlan(_ context.Context, req plancheck.CheckPlanRequest, resp *plancheck.CheckPlanResponse) {
+	for _, change := range req.Plan.ResourceChanges {
+		if a := change.Change.Actions; !a.NoOp() && !a.Update() {
+			resp.Error = errors.Join(resp.Error, fmt.Errorf("adopting %s plans %v", change.Address, a))
+		}
+	}
+}
+
+// refuseForceDestroy checks that planning never widens a pending deletion.
+func (s *simulator) refuseForceDestroy() {
+	s.ensure("prepare replacement", true, simRule)
+	next := s.world
+	next.force = !next.force
+	next.rulePrefix = pickOther(s, []string{"", "live", "live/a"}, next.rulePrefix)
+	s.refusePlan("change force_destroy during replacement", next, "Cannot change force_destroy during replacement")
+}
+
+// refuseZeroOverlap checks that zero overlap always comes with a rotation.
+func (s *simulator) refuseZeroOverlap() {
+	kinds := []simKind{simAuth, simHook}
+	s.ensure("prepare versions", true, kinds...)
+	for _, kind := range kinds {
+		s.rotate(kind)
+		s.world.endpoint(kind).overlap = 60
+	}
+	s.converge("rotate both", s.world, nil, nil)
+	for _, kind := range kinds {
+		next := s.world
+		next.endpoint(kind).overlap = 0
+		s.refusePlan("zero overlap without rotation on "+simTypes[kind], next, "Zero overlap requires a rotation")
+	}
+	s.ensure("prepare creation", false, kinds...)
+	for _, kind := range kinds {
+		next := s.world
+		next.on[kind], next.endpoint(kind).overlap = true, 0
+		s.refusePlan("zero overlap on creation of "+simTypes[kind], next, "Zero overlap is unsafe on creation")
+	}
+}
+
+func (s *simulator) refusePlan(name string, next simWorld, want string) {
+	var calls int
+	s.refuse(name, next, want, func() { calls = len(s.mock.requests()) })
+	s.unchanged("refused without writing", s.world, func() error { return s.checkReadOnly(calls) })
+}
+
+// wipe deletes the project and everything in it out of band.
+func (s *simulator) wipe() {
+	actions := s.settle()
+	for kind := range actions {
+		// Billing belongs to the organization, which stays.
+		if kind != simBilling {
+			actions[kind] = plancheck.ResourceActionCreate
+		}
+	}
+	// These singletons read as empty and are updated only if configured.
+	w := s.world
+	if delete(actions, simPublic); w.on[simPublic] && len(w.publish)+len(w.subscribe) != 0 {
+		actions[simPublic] = plancheck.ResourceActionUpdate
+	}
+	if delete(actions, simLimits); w.on[simLimits] && w.token+w.remote != 0 {
+		actions[simLimits] = plancheck.ResourceActionUpdate
+	}
+	s.created(simAuth, simHook, simKey, simStream)
+	s.converge("lose the whole project", s.world, actions, func() {
+		s.mock.mu.Lock()
+		defer s.mock.mu.Unlock()
+		for kind := range simKinds {
+			if kind != simBilling {
+				s.lose(kind)
+			}
+		}
+	})
+}
+
+func (s *simulator) recreate() {
+	s.ensure("prepare destroy", true)
+	s.step("destroy", resource.TestStep{Config: s.world.render(s.endpoint), Destroy: true})
+	s.created(simAuth, simHook, simKey, simStream)
+	actions := map[simKind]plancheck.ResourceActionType{}
+	for kind := range simKinds {
+		if s.world.on[kind] {
+			actions[kind] = plancheck.ResourceActionCreate
+		}
+	}
+	s.converge("recreate", s.world, actions, func() {
+		if err := s.mock.checkEmpty(); err != nil {
+			s.mock.t.Fatal(err)
+		}
+	})
+}
+
+func (s *simulator) checkReadOnly(since int) error {
+	for _, call := range s.mock.requests()[since:] {
+		if !strings.HasPrefix(call.route, "GET ") {
+			return fmt.Errorf("unexpected write %s", call.route)
+		}
+	}
+	return nil
+}
+
+// checkServer compares everything the API holds with the model.
+func (s *simulator) checkServer(w simWorld) error {
+	m := s.mock
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var errs []error
+	expect := func(name string, got, want any) {
+		// JSON follows pointers and treats equal values alike.
+		g, errG := json.Marshal(got)
+		x, errX := json.Marshal(want)
+		if err := errors.Join(errG, errX); err != nil || !bytes.Equal(g, x) {
+			errs = append(errs, err, fmt.Errorf("API %s = %s, want %s", name, g, x))
+		}
+	}
+	sorted := func(on bool, values []string) []string {
+		out := []string{}
+		if on {
+			out = append(out, values...)
+		}
+		slices.Sort(out)
+		return out
+	}
+	optional := func(set bool, value int64) *int64 {
+		if !set {
+			return nil
+		}
+		return &value
+	}
+	count := func(on bool) int {
+		if on {
+			return 1
+		}
+		return 0
+	}
+
+	expect("project", []string{m.project.ID, m.project.Name}, []string{simID, w.name})
+	expect("publish", sorted(true, m.public.Publish), sorted(w.on[simPublic], w.publish))
+	expect("subscribe", sorted(true, m.public.Subscribe), sorted(w.on[simPublic], w.subscribe))
+	expect("limits", m.limits, client.SessionLimits{Token: optional(w.on[simLimits] && w.token != 0, w.token), Remote: optional(w.on[simLimits] && w.remote != 0, w.remote)})
+
+	contact := (*string)(nil)
+	if w.on[simBilling] && w.contact != "" {
+		contact = &w.contact
+	}
+	expect("billing contact", m.billing.BillingContact, contact)
+
+	expect("number of stream keys", len(m.streamKeys), count(w.on[simStream]))
+	if key := m.streamKeys[w.streamID()]; w.on[simStream] {
+		expect("stream key", []any{key.Path, key.Label, key.ExpiresAt != nil}, []any{w.streamPath, w.streamLabel, w.expiry != ""})
+		if w.expiry != "" && (key.ExpiresAt == nil || !sameInstant(types.StringValue(*key.ExpiresAt), types.StringValue(w.expiry))) {
+			errs = append(errs, fmt.Errorf("API stream key does not expire at %s", w.expiry))
+		}
+	}
+
+	if auth := m.auth; w.on[simAuth] {
+		timeout := w.timeout
+		if timeout == 0 {
+			timeout = authEndpointDefaultTimeoutMs
+		}
+		expect("auth endpoint", []any{auth.Origin, auth.TimeoutMs}, []any{mockOrigin(w.auth.url), timeout})
+	} else {
+		expect("auth endpoint", auth, client.AuthEndpoint{})
+	}
+
+	expect("number of keys", len(m.keys), count(w.on[simKey]))
+	if key := m.keys[w.keyID()]; w.on[simKey] {
+		expect("key", []any{key.Label, key.RevokedAt == nil}, []any{w.label, w.keyEnabled})
+		if w.algorithm != "" {
+			expect("key algorithm", key.Algorithm, w.algorithm)
+		} else {
+			var got, want map[string]any
+			if err := errors.Join(json.Unmarshal(key.PublicKey, &got), json.Unmarshal([]byte(simJWK(w.material, 0)), &want)); err != nil {
+				errs = append(errs, err)
+			}
+			expect("public key", got, want)
+		}
+	}
+
+	expect("number of buckets", len(m.buckets), count(w.on[simBucket]))
+	if bucket := m.buckets["b"]; w.on[simBucket] {
+		expect("bucket", []any{bucket.Endpoint, bucket.Region, bucket.Prefix, bucket.Readable}, []any{simBuckets[0], w.region, w.bucketPrefix, w.readable})
+		expect("bucket credentials", m.credentials["b"], client.BucketCredentials{AccessKeyID: fmt.Sprintf("%s-id-%d", simS3Secret, w.credentials), SecretAccessKey: fmt.Sprintf("%s-key-%d", simS3Secret, w.credentials)})
+	}
+
+	expect("number of rules", len(m.rules), count(w.on[simRule]))
+	if rule := m.rules["r"]; w.on[simRule] {
+		format, bucket, retention := "archive", (*string)(nil), optional(true, 7)
+		if w.hls {
+			format, bucket, retention = "hls", new("b"), nil
+		}
+		if w.retention != 0 {
+			retention = &w.retention
+		}
+		expect("rule", []any{rule.Prefix, rule.Format, rule.BucketID, rule.RetentionDays, rule.Transcribe, rule.Enabled},
+			[]any{w.rulePrefix, format, bucket, retention, w.transcribe, w.ruleEnabled})
+	}
+
+	if hook := m.hook; w.on[simHook] {
+		expect("webhook", []any{hook.Origin, sorted(true, hook.Events), hook.Enabled}, []any{mockOrigin(w.hook.url), sorted(true, w.events), w.hookEnabled})
+	} else {
+		expect("webhook", hook.ID, "")
+	}
+	return errors.Join(errs...)
+}
+
+// checkState compares what users read from state with the model and the API.
+func (s *simulator) checkState(w simWorld, state *terraform.State) error {
+	s.mock.mu.Lock()
+	defer s.mock.mu.Unlock()
+	var errs []error
+	managed := state.RootModule().Resources
+	attributes := func(kind simKind) map[string]string {
+		if r, ok := managed[kind.addr()]; ok && r.Primary != nil {
+			return r.Primary.Attributes
+		}
+		return nil
+	}
+	// An empty want means null, which state omits.
+	expect := func(kind simKind, name, want string) {
+		if got, ok := attributes(kind)[name]; got != want || ok != (want != "") {
+			errs = append(errs, fmt.Errorf("state %s.%s = %q, want %q", kind.addr(), name, got, want))
+		}
+	}
+	version := func(v int) string {
+		if v == 0 {
+			return ""
+		}
+		return fmt.Sprint("v", v)
+	}
+	for kind := range simKinds {
+		if (attributes(kind) != nil) != w.on[kind] {
+			errs = append(errs, fmt.Errorf("%s in state = %t, want %t", kind.addr(), !w.on[kind], w.on[kind]))
+		}
+		if !w.on[kind] {
+			continue
+		}
+		switch kind {
+		case simAuth, simHook:
+			e, secret, expires := w.endpoint(kind), "", s.mock.auth.PreviousSecretExpiresAt
+			if e.secret {
+				secret = s.mock.secrets[strings.TrimPrefix(simTypes[kind], "kixel_")]
+			}
+			if kind == simHook {
+				expires = s.mock.hook.PreviousSecretExpiresAt
+			}
+			expect(kind, "secret", secret)
+			expect(kind, "url", e.url)
+			expect(kind, "secret_rotation_version", version(e.version))
+			if expires == nil {
+				expires = new("")
+			}
+			expect(kind, "previous_secret_expires_at", *expires)
+		case simKey:
+			private := ""
+			if w.privateKey {
+				private = simIssued + "generated"
+			}
+			expect(kind, "private_key", private)
+		case simStream:
+			secret, passphrase := "", ""
+			if w.streamSecret {
+				secret, passphrase = fmt.Sprintf("%smks_p1_%d", simIssued, w.streams), fmt.Sprintf("%spassphrase-%d", simIssued, w.streams)
+			}
+			expect(kind, "secret", secret)
+			expect(kind, "passphrase", passphrase)
+		case simBucket:
+			expect(kind, "credentials_version", version(w.credentialsVersion))
+			expect(kind, "access_key_id", "")
+			expect(kind, "secret_access_key", "")
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// simServer inspects everything the provider returns to Terraform.
+type simServer struct {
+	tfprotov6.ProviderServer
+	t *testing.T
+}
+
+func (s *simServer) check(diags []*tfprotov6.Diagnostic, states ...*tfprotov6.DynamicValue) {
+	for _, d := range diags {
+		for _, secret := range []string{simToken, simURLSecret, simS3Secret, simIssued} {
+			if strings.Contains(d.Summary+d.Detail, secret) {
+				s.t.Errorf("diagnostic leaks %s: %s: %s", secret, d.Summary, d.Detail)
+			}
+		}
+	}
+	// Plans and state may hold other secrets, but never write-only credentials.
+	for _, state := range states {
+		if state != nil && (bytes.Contains(state.MsgPack, []byte(simS3Secret)) || bytes.Contains(state.JSON, []byte(simS3Secret))) {
+			s.t.Error("bucket credentials reached a plan or state")
+		}
+	}
+}
+
+func (s *simServer) ConfigureProvider(ctx context.Context, req *tfprotov6.ConfigureProviderRequest) (*tfprotov6.ConfigureProviderResponse, error) {
+	resp, err := s.ProviderServer.ConfigureProvider(ctx, req)
+	if resp != nil {
+		s.check(resp.Diagnostics)
+	}
+	return resp, err
+}
+
+func (s *simServer) ValidateResourceConfig(ctx context.Context, req *tfprotov6.ValidateResourceConfigRequest) (*tfprotov6.ValidateResourceConfigResponse, error) {
+	resp, err := s.ProviderServer.ValidateResourceConfig(ctx, req)
+	if resp != nil {
+		s.check(resp.Diagnostics)
+	}
+	return resp, err
+}
+
+func (s *simServer) PlanResourceChange(ctx context.Context, req *tfprotov6.PlanResourceChangeRequest) (*tfprotov6.PlanResourceChangeResponse, error) {
+	resp, err := s.ProviderServer.PlanResourceChange(ctx, req)
+	if resp != nil {
+		s.check(resp.Diagnostics, resp.PlannedState)
+	}
+	return resp, err
+}
+
+func (s *simServer) ApplyResourceChange(ctx context.Context, req *tfprotov6.ApplyResourceChangeRequest) (*tfprotov6.ApplyResourceChangeResponse, error) {
+	resp, err := s.ProviderServer.ApplyResourceChange(ctx, req)
+	if resp != nil {
+		s.check(resp.Diagnostics, resp.NewState)
+	}
+	return resp, err
+}
+
+func (s *simServer) ReadResource(ctx context.Context, req *tfprotov6.ReadResourceRequest) (*tfprotov6.ReadResourceResponse, error) {
+	resp, err := s.ProviderServer.ReadResource(ctx, req)
+	if resp != nil {
+		s.check(resp.Diagnostics, resp.NewState)
+	}
+	return resp, err
+}
+
+func (s *simServer) ImportResourceState(ctx context.Context, req *tfprotov6.ImportResourceStateRequest) (*tfprotov6.ImportResourceStateResponse, error) {
+	resp, err := s.ProviderServer.ImportResourceState(ctx, req)
+	if resp != nil {
+		s.check(resp.Diagnostics)
+	}
+	return resp, err
+}
