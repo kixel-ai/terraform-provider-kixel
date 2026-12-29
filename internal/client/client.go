@@ -26,7 +26,7 @@ import (
 // DefaultEndpoint is production; staging is https://api.moq.wtf/v1.
 const DefaultEndpoint = "https://api.moq.pro/v1"
 
-const maxResponseBytes = 16 << 20
+const defaultMaxResponseBytes = 16 << 20
 
 var idempotencyKey = regexp.MustCompile("^[!-~]{1,255}$")
 
@@ -41,6 +41,8 @@ type Client struct {
 	attempts int
 	baseWait time.Duration
 	maxWait  time.Duration
+
+	maxResponseBytes int64
 }
 
 func New(endpoint, token, userAgent string) (*Client, error) {
@@ -60,9 +62,10 @@ func New(endpoint, token, userAgent string) (*Client, error) {
 				return http.ErrUseLastResponse
 			},
 		},
-		attempts: 6,
-		baseWait: 200 * time.Millisecond,
-		maxWait:  30 * time.Second,
+		attempts:         6,
+		baseWait:         200 * time.Millisecond,
+		maxWait:          30 * time.Second,
+		maxResponseBytes: defaultMaxResponseBytes,
 	}, nil
 }
 
@@ -181,9 +184,9 @@ func (c *Client) Do(ctx context.Context, r Request) error {
 				_ = res.Body.Close()
 				return redirectError(res, c.token)
 			}
-			data, err = io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+			data, err = io.ReadAll(io.LimitReader(res.Body, c.maxResponseBytes+1))
 			_ = res.Body.Close()
-			if len(data) > maxResponseBytes {
+			if int64(len(data)) > c.maxResponseBytes {
 				return fmt.Errorf("%s %s: response body exceeds 16 MiB", r.Method, r.Path)
 			}
 			floor = retryAfter(res.Header)
