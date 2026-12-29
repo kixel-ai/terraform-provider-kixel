@@ -49,7 +49,7 @@ jobs:
       - name: Check published contract and generated types
         if: matrix.spec.name == 'prod'
         run: |
-          changes=$(git status --porcelain -- api/openapi.json internal/client/types_gen.go)
+          changes=$(git status --porcelain --untracked-files=all -- api/openapi.json 'internal/client/*_gen.go')
           if [[ -n "$changes" ]]; then
             echo "$changes"
             echo "Run just sync-spec and review the changes."

@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"net/http"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -64,12 +63,12 @@ func (r *webhookResource) Create(ctx context.Context, req resource.CreateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	body := client.WebhookInput{URL: plan.URL.ValueString(), Events: setStrings(ctx, plan.Events, &resp.Diagnostics), Enabled: plan.Enabled.ValueBool()}
+	body := client.WebhookInput{URL: plan.URL.ValueString(), Events: setStrings(ctx, plan.Events, &resp.Diagnostics), Enabled: plan.Enabled.ValueBoolPointer()}
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	var hook client.Webhook
-	if err := r.client.Do(ctx, client.Request{Method: http.MethodPost, Path: projectPath(plan.ProjectID.ValueString(), "webhooks"), Body: body, IdempotencyKey: client.NewIdempotencyKey(), Out: &hook}); err != nil {
+	if err := r.client.CreateWebhook(ctx, plan.ProjectID.ValueString(), body, &hook); err != nil {
 		resp.Diagnostics.AddError("Creating webhook", err.Error())
 		return
 	}
@@ -79,7 +78,7 @@ func (r *webhookResource) Create(ctx context.Context, req resource.CreateRequest
 			resp.Diagnostics.AddError("Creating webhook", missing+"The response also omitted the webhook ID. Check the project's webhooks and remove the new endpoint manually.")
 			return
 		}
-		err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(plan.ProjectID.ValueString(), "webhooks", hook.ID)})
+		err := r.client.DeleteWebhook(ctx, plan.ProjectID.ValueString(), hook.ID)
 		if err != nil && !client.IsNotFound(err) {
 			resp.Diagnostics.AddError("Creating webhook", missing+fmt.Sprintf("Cleanup failed for webhook %q. Delete it manually before retrying. API error: %s", hook.ID, err))
 			return
@@ -98,7 +97,7 @@ func (r *webhookResource) Read(ctx context.Context, req resource.ReadRequest, re
 		return
 	}
 	var hook client.Webhook
-	err := r.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(state.ProjectID.ValueString(), "webhooks", state.ID.ValueString()), Out: &hook})
+	err := r.client.GetWebhook(ctx, state.ProjectID.ValueString(), state.ID.ValueString(), &hook)
 	if client.IsNotFound(err) {
 		resp.State.RemoveResource(ctx)
 		return
@@ -130,11 +129,11 @@ func (r *webhookResource) Update(ctx context.Context, req resource.UpdateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	endpoint := projectPath(plan.ProjectID.ValueString(), "webhooks", plan.ID.ValueString())
+	pid, id := plan.ProjectID.ValueString(), plan.ID.ValueString()
 	plan.Origin = state.Origin
 	if patch != (client.WebhookPatch{}) {
 		var hook client.Webhook
-		if err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: endpoint, Body: patch, Safe: true, Out: &hook}); err != nil {
+		if err := r.client.UpdateWebhook(ctx, pid, id, patch, &hook); err != nil {
 			resp.Diagnostics.AddError("Updating webhook", err.Error())
 			return
 		}
@@ -147,7 +146,10 @@ func (r *webhookResource) Update(ctx context.Context, req resource.UpdateRequest
 			return
 		}
 	}
-	if err := plan.applyRotation(ctx, r.client, endpoint, state.secretRotation); err != nil {
+	err := plan.applyRotation(state.secretRotation, func(body client.RotateInput, out *client.RotatedSecret) error {
+		return r.client.RotateWebhook(ctx, pid, id, body, out)
+	})
+	if err != nil {
 		resp.Diagnostics.AddError("Rotating webhook secret", err.Error())
 		return
 	}
@@ -159,7 +161,7 @@ func (r *webhookResource) Delete(ctx context.Context, req resource.DeleteRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(state.ProjectID.ValueString(), "webhooks", state.ID.ValueString())})
+	err := r.client.DeleteWebhook(ctx, state.ProjectID.ValueString(), state.ID.ValueString())
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Deleting webhook", err.Error())
 	}

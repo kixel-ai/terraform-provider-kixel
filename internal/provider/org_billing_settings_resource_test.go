@@ -170,13 +170,12 @@ func TestAccOrgBillingSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var token struct{ Org string }
-	if err := c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: "/security/tokens/current", Out: &token}); err != nil {
+	var token client.ApiToken
+	if err := c.GetCurrentToken(t.Context(), &token); err != nil {
 		t.Fatal(err)
 	}
-	settings := "/orgs/" + client.Escape(token.Org) + "/billing/settings"
 	var prior client.BillingSettings
-	if err := c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: settings, Out: &prior}); err != nil {
+	if err := c.GetOrgBillingSettings(t.Context(), token.Org, &prior); err != nil {
 		t.Fatal(err)
 	}
 	// Cleanup does not run after an interrupt or a test timeout.
@@ -186,7 +185,7 @@ func TestAccOrgBillingSettings(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		body := client.BillingSettingsPatch{BillingContact: client.SetPtr(prior.BillingContact)}
-		if err := c.Do(ctx, client.Request{Method: http.MethodPatch, Path: settings, Body: body, Safe: true}); err != nil {
+		if err := c.UpdateOrgBillingSettings(ctx, token.Org, body, nil); err != nil {
 			t.Errorf("restoring the prior billing contact of organization %s: %v", token.Org, err)
 		}
 	})
@@ -203,7 +202,7 @@ func TestAccOrgBillingSettings(t *testing.T) {
 		},
 		CheckDestroy: func(*terraform.State) error {
 			var after client.BillingSettings
-			if err := c.Do(t.Context(), client.Request{Method: http.MethodGet, Path: settings, Out: &after}); err != nil {
+			if err := c.GetOrgBillingSettings(t.Context(), token.Org, &after); err != nil {
 				return err
 			}
 			if after.BillingContact != nil {

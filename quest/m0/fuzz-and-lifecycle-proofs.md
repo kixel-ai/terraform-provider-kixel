@@ -10,7 +10,7 @@ hand-picked example tests:
    client safety guard (`parsePublicJWK`, `equivalentPublicJWK`,
    `canonicalBucketEndpoint`, `normalizeOrigin`, `withheldURL`,
    `ValidateEndpoint`, `ValidateToken`, `retryAfter`, `sanitizeBillingURL`,
-   `scrubToken`, `truncateDiagnostic`, `client.List`).
+   `scrubToken`, `truncateDiagnostic`, `list`).
 2. Add a deterministic, seeded randomized Terraform lifecycle and
    fault-injection simulator against the OpenAPI 3.1-validated `mockV1`
    proving clean second `plan`, zero-downtime secret rotation under partial
@@ -95,5 +95,4 @@ completes cleanly across every added fuzzer.
 
 ## Related
 
-- [Compile-time typed OpenAPI wire client and legacy cleanup](/quest/m0/typed-openapi-client-and-cleanup.md) - sibling `m0` verification/pruning quest
 - [Add schema-generated llms.txt, OpenAPI route coverage gate, and cold-start HCL eval](/quest/m0/agent-hcl-eval-and-coverage.md) - extends clean-second-plan proofs to cold-start agent HCL

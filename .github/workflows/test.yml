@@ -46,7 +46,7 @@ jobs:
       - run: bash tools/validate-examples.sh
       - run: TERRAFORM_BIN=tofu bash tools/validate-examples.sh
       - run: go generate ./internal/client
-      - run: test -z "$(git status --porcelain -- internal/client/types_gen.go)"
+      - run: test -z "$(git status --porcelain --untracked-files=all -- 'internal/client/*_gen.go')"
       - name: Keep OpenAPI tooling out of the provider
         run: |
           deps=$(go list -deps .)

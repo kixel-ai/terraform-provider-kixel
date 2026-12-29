@@ -85,4 +85,3 @@ in `api/openapi.json`; and the eval harness passes its offline fixture suite.
 ## Related
 
 - [Add fuzz, property, lifecycle simulation, and applied-example proofs](/quest/m0/fuzz-and-lifecycle-proofs.md) - deterministic offline apply + second-plan tests on `examples/`
-- [Compile-time typed OpenAPI wire client and legacy cleanup](/quest/m0/typed-openapi-client-and-cleanup.md) - sibling `m0` contract proof quest

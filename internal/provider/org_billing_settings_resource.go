@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -88,7 +87,7 @@ func (r *orgBillingSettingsResource) Read(ctx context.Context, req resource.Read
 		return
 	}
 	var settings client.BillingSettings
-	err := r.client.Do(ctx, client.Request{Method: http.MethodGet, Path: orgBillingPath(state.OrgID), Out: &settings})
+	err := r.client.GetOrgBillingSettings(ctx, state.OrgID.ValueString(), &settings)
 	if client.IsNotFound(err) {
 		resp.State.RemoveResource(ctx)
 		return
@@ -140,19 +139,11 @@ func (r *orgBillingSettingsResource) ImportState(ctx context.Context, req resour
 // which routes invoices to the org's first owner.
 func (r *orgBillingSettingsResource) patch(ctx context.Context, org, contact types.String) (*client.BillingSettings, error) {
 	var settings client.BillingSettings
-	err := r.client.Do(ctx, client.Request{
-		Method: http.MethodPatch, Path: orgBillingPath(org),
-		Body: client.BillingSettingsPatch{BillingContact: client.SetPtr(contact.ValueStringPointer())},
-		Safe: true, Out: &settings,
-	})
-	if err != nil {
+	body := client.BillingSettingsPatch{BillingContact: client.SetPtr(contact.ValueStringPointer())}
+	if err := r.client.UpdateOrgBillingSettings(ctx, org.ValueString(), body, &settings); err != nil {
 		return nil, err
 	}
 	return &settings, nil
-}
-
-func orgBillingPath(org types.String) string {
-	return "/orgs/" + client.Escape(org.ValueString()) + "/billing/settings"
 }
 
 func orgBillingError(diags *diag.Diagnostics, summary string, org types.String, err error) {

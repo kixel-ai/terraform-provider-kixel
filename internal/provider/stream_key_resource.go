@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"regexp"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -90,9 +89,9 @@ func (r *streamKeyResource) Create(ctx context.Context, req resource.CreateReque
 		return
 	}
 	pid := plan.ProjectID.ValueString()
-	body := client.StreamKeyInput{Path: plan.Path.ValueString(), Label: plan.Label.ValueString(), ExpiresAt: plan.ExpiresAt.ValueStringPointer()}
+	body := client.StreamKeyInput{Path: plan.Path.ValueString(), Label: plan.Label.ValueStringPointer(), ExpiresAt: plan.ExpiresAt.ValueStringPointer()}
 	var key client.RevealedStreamKey
-	if err := r.client.Do(ctx, client.Request{Method: http.MethodPost, Path: projectPath(pid, "stream-keys"), Body: body, IdempotencyKey: client.NewIdempotencyKey(), Out: &key}); err != nil {
+	if err := r.client.CreateStreamKey(ctx, pid, body, &key); err != nil {
 		resp.Diagnostics.AddError("Creating stream key", err.Error())
 		return
 	}
@@ -102,7 +101,7 @@ func (r *streamKeyResource) Create(ctx context.Context, req resource.CreateReque
 			resp.Diagnostics.AddError("Creating stream key", missing+"The response also omitted the stream key ID. Check the project's stream keys and remove the new key manually.")
 			return
 		}
-		err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(pid, "stream-keys", key.ID)})
+		err := r.client.DeleteStreamKey(ctx, pid, key.ID)
 		if err != nil && !client.IsNotFound(err) {
 			resp.Diagnostics.AddError("Creating stream key", missing+fmt.Sprintf("Cleanup failed for stream key %q. Delete it manually before retrying. API error: %s", key.ID, err))
 			return
@@ -124,7 +123,7 @@ func (r *streamKeyResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 	var key client.StreamKey
-	err := r.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(state.ProjectID.ValueString(), "stream-keys", state.ID.ValueString()), Out: &key})
+	err := r.client.GetStreamKey(ctx, state.ProjectID.ValueString(), state.ID.ValueString(), &key)
 	if client.IsNotFound(err) {
 		resp.State.RemoveResource(ctx)
 		return
@@ -148,7 +147,7 @@ func (r *streamKeyResource) Delete(ctx context.Context, req resource.DeleteReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(state.ProjectID.ValueString(), "stream-keys", state.ID.ValueString())})
+	err := r.client.DeleteStreamKey(ctx, state.ProjectID.ValueString(), state.ID.ValueString())
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Deleting stream key", err.Error())
 	}
