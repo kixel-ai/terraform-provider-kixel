@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -80,7 +79,7 @@ func init() {
 				return err
 			}
 			ctx := context.Background()
-			projects, err := client.List[client.Project](ctx, c, "/projects", nil)
+			projects, err := c.ListProjects(ctx, client.ListProjectsQuery{})
 			if err != nil {
 				return err
 			}
@@ -88,7 +87,7 @@ func init() {
 				if !strings.HasPrefix(p.ID, testPrefix) && !strings.HasPrefix(p.Name, testPrefix) {
 					continue
 				}
-				if err := c.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(p.ID)}); err != nil && !client.IsNotFound(err) {
+				if err := c.DeleteProject(ctx, p.ID); err != nil && !client.IsNotFound(err) {
 					return fmt.Errorf("sweeping %s: %w", p.ID, err)
 				}
 			}
