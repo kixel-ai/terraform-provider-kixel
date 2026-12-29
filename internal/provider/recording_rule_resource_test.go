@@ -215,9 +215,9 @@ func existingRule() client.RecordingRule {
 
 func TestOfflineRecordingRuleForceDestroyBatchesAndDisablesFirst(t *testing.T) {
 	mock, server := newMockV1(t)
-	mock.rule = existingRule()
+	mock.rules["r"] = existingRule()
 	const drain = "DELETE /v1/projects/p/recordings?rule=r"
-	mock.inject(drain, jsonReply(202, client.DeletingRecordings{Status: "deleting", Pending: 2, More: true}))
+	mock.inject(drain, jsonReply(202, client.DeletingRecordings{Status: "deleting", Pending: 2, More: new(true)}))
 	c, err := client.New(server.URL+"/v1", "token", "test")
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +267,7 @@ func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mock, server := newMockV1(t)
-			mock.rule = existingRule()
+			mock.rules["r"] = existingRule()
 			mock.inject("DELETE "+tc.failAt, mockReply{status: tc.status, body: tc.body})
 			c, err := client.New(server.URL+"/v1", "token", "test")
 			if err != nil {

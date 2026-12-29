@@ -74,7 +74,9 @@ Change nothing else. Reply with the complete updated configuration.`,
 			errs := []error{
 				checkEvalTopology(m),
 				expect("secret rotations", m.rotations, 2),
-				expect("credentials updated at", m.bucket.CredentialsUpdatedAt, rotatedAt),
+			}
+			for _, bucket := range m.buckets {
+				errs = append(errs, expect("credentials updated at", bucket.CredentialsUpdatedAt, rotatedAt))
 			}
 			for _, call := range m.calls {
 				if strings.HasPrefix(call.route, "DELETE ") {
@@ -195,15 +197,23 @@ func checkEvalTopology(m *mockV1) error {
 		want("key label", key.Label, "publishers")
 		want("key revoked", key.RevokedAt != nil, false)
 	}
-	want("bucket", m.bucket.Bucket, "example-recordings")
-	want("bucket endpoint", m.bucket.Endpoint, "https://s3.us-east-1.amazonaws.com")
-	want("bucket region", m.bucket.Region, "us-east-1")
-	want("bucket readable", m.bucket.Readable, true)
-	want("rule prefix", m.rule.Prefix, "live")
-	want("rule format", m.rule.Format, "hls")
-	want("rule bucket", deref(m.rule.BucketID), m.bucket.ID)
-	want("rule retention", deref(m.rule.RetentionDays), 90)
-	want("rule enabled", m.rule.Enabled, true)
+	want("buckets", len(m.buckets), 1)
+	var bucketID string
+	for _, bucket := range m.buckets {
+		bucketID = bucket.ID
+		want("bucket", bucket.Bucket, "example-recordings")
+		want("bucket endpoint", bucket.Endpoint, "https://s3.us-east-1.amazonaws.com")
+		want("bucket region", bucket.Region, "us-east-1")
+		want("bucket readable", bucket.Readable, true)
+	}
+	want("recording rules", len(m.rules), 1)
+	for _, rule := range m.rules {
+		want("rule prefix", rule.Prefix, "live")
+		want("rule format", rule.Format, "hls")
+		want("rule bucket", deref(rule.BucketID), bucketID)
+		want("rule retention", deref(rule.RetentionDays), 90)
+		want("rule enabled", rule.Enabled, true)
+	}
 	want("webhook origin", m.hook.Origin, "https://hooks.example.com")
 	want("webhook events", sorted(m.hook.Events), []string{"recording.failed", "recording.ready"})
 	want("webhook enabled", m.hook.Enabled, true)

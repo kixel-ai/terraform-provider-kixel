@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -126,16 +125,16 @@ func (r *signingKeyResource) Create(ctx context.Context, req resource.CreateRequ
 		return
 	}
 	pid := plan.ProjectID.ValueString()
-	var body any
-	path := projectPath(pid, "keys")
-	if !plan.PublicKey.IsNull() {
-		path += "/import"
-		body = client.ImportInput{PublicKey: plan.PublicKey.ValueString(), Label: plan.Label.ValueString()}
+	var key client.SigningKey
+	var err error
+	if plan.PublicKey.IsNull() {
+		body := client.KeyInput{Algorithm: plan.Algorithm.ValueString(), Label: plan.Label.ValueStringPointer()}
+		err = r.client.CreateKey(ctx, pid, body, &key)
 	} else {
-		body = client.KeyInput{Algorithm: plan.Algorithm.ValueString(), Label: plan.Label.ValueString()}
+		body := client.ImportInput{PublicKey: plan.PublicKey.ValueString(), Label: plan.Label.ValueStringPointer()}
+		err = r.client.ImportKey(ctx, pid, body, &key)
 	}
-	var key client.Key
-	if err := r.client.Do(ctx, client.Request{Method: http.MethodPost, Path: path, Body: body, IdempotencyKey: client.NewIdempotencyKey(), Out: &key}); err != nil {
+	if err != nil {
 		resp.Diagnostics.AddError("Creating signing key", err.Error())
 		return
 	}
@@ -143,7 +142,7 @@ func (r *signingKeyResource) Create(ctx context.Context, req resource.CreateRequ
 		detail := fmt.Sprintf("The API returned an empty private key for generated signing key %q.", key.ID)
 		if key.ID == "" {
 			detail += " The API also omitted the key ID, so cleanup was impossible."
-		} else if err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(pid, "keys", key.ID)}); err != nil && !client.IsNotFound(err) {
+		} else if err := r.client.DeleteKey(ctx, pid, key.ID); err != nil && !client.IsNotFound(err) {
 			detail += fmt.Sprintf(" Cleanup failed. Delete the key manually. API error: %v", err)
 		} else {
 			detail += " The key was deleted."
@@ -155,12 +154,11 @@ func (r *signingKeyResource) Create(ctx context.Context, req resource.CreateRequ
 	if key.PrivateKey != nil && *key.PrivateKey != "" {
 		plan.PrivateKey = types.StringValue(*key.PrivateKey)
 	}
+	disable := !plan.Enabled.ValueBool()
 	keyState(&plan, &key)
-	if !plan.Enabled.ValueBool() {
-		enabled := plan.Enabled
-		plan.Enabled = types.BoolValue(true)
+	if disable {
+		// Keys are always created enabled. Record this one before disabling it.
 		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-		plan.Enabled = enabled
 		resp.Diagnostics.Append(r.updateKey(ctx, &plan, client.KeyPatch{Enabled: client.Set(false)})...)
 		if resp.Diagnostics.HasError() {
 			return
@@ -176,8 +174,8 @@ func (r *signingKeyResource) Read(ctx context.Context, req resource.ReadRequest,
 		return
 	}
 	pid, kid := state.ProjectID.ValueString(), state.ID.ValueString()
-	var key client.Key
-	err := r.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(pid, "keys", kid), Out: &key})
+	var key client.SigningKey
+	err := r.client.GetKey(ctx, pid, kid, &key)
 	if client.IsNotFound(err) {
 		resp.State.RemoveResource(ctx)
 		return
@@ -234,8 +232,8 @@ func (r *signingKeyResource) Update(ctx context.Context, req resource.UpdateRequ
 
 func (r *signingKeyResource) updateKey(ctx context.Context, m *signingKeyModel, patch client.KeyPatch) diag.Diagnostics {
 	var diags diag.Diagnostics
-	var key client.Key
-	err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: projectPath(m.ProjectID.ValueString(), "keys", m.ID.ValueString()), Body: patch, Safe: true, Out: &key})
+	var key client.SigningKey
+	err := r.client.UpdateKey(ctx, m.ProjectID.ValueString(), m.ID.ValueString(), patch, &key)
 	if err != nil {
 		diags.AddError("Updating signing key", err.Error())
 		return diags
@@ -250,7 +248,7 @@ func (r *signingKeyResource) Delete(ctx context.Context, req resource.DeleteRequ
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(state.ProjectID.ValueString(), "keys", state.ID.ValueString())})
+	err := r.client.DeleteKey(ctx, state.ProjectID.ValueString(), state.ID.ValueString())
 	if err == nil || client.IsNotFound(err) {
 		return
 	}
@@ -275,11 +273,11 @@ func (r *signingKeyResource) ImportState(ctx context.Context, req resource.Impor
 
 func (r *signingKeyResource) secret(ctx context.Context, pid, kid string) (string, error) {
 	var private client.PrivateKey
-	err := r.client.Do(ctx, client.Request{Method: http.MethodPost, Path: projectPath(pid, "keys", kid, "private"), Safe: true, Out: &private})
+	err := r.client.RevealPrivateKey(ctx, pid, kid, &private)
 	return private.PrivateKey, err
 }
 
-func keyState(m *signingKeyModel, key *client.Key) {
+func keyState(m *signingKeyModel, key *client.SigningKey) {
 	m.ID = types.StringValue(key.ID)
 	m.Algorithm = types.StringValue(key.Algorithm)
 	m.Label = types.StringValue(key.Label)

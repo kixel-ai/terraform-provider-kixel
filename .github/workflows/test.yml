@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# Queue whole runs, so one run's sweep never deletes another's live projects.
+concurrency:
+  group: tests-${{ github.ref }}
+  queue: max
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -42,7 +47,7 @@ jobs:
       - run: bash tools/validate-examples.sh
       - run: TERRAFORM_BIN=tofu bash tools/validate-examples.sh
       - run: go generate ./internal/client
-      - run: test -z "$(git status --porcelain -- internal/client/types_gen.go)"
+      - run: test -z "$(git status --porcelain --untracked-files=all -- 'internal/client/*_gen.go')"
       - name: Keep OpenAPI tooling out of the provider
         run: |
           deps=$(go list -deps .)
@@ -59,13 +64,10 @@ jobs:
     environment: acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Share the staging project cap and queue pending legs across main pushes.
-    concurrency:
-      group: acceptance
-      queue: max
+    # The legs hold at most 14 projects at once. /v1 has no per-org cap yet, but one is planned:
+    # https://github.com/moq-dev/moq.pro/issues/8020
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         cli:
           - { name: terraform, version: "1.17.*" }
@@ -74,6 +76,14 @@ jobs:
       TF_ACC: "1"
       KIXEL_TOKEN: ${{ secrets.KIXEL_WTF_TOKEN }}
       KIXEL_ENDPOINT: https://api.kixel.wtf/v1
+      # Staging probes the bucket. The two key pairs prove rotation.
+      KIXEL_ACC_BUCKET_ENDPOINT: ${{ vars.KIXEL_ACC_BUCKET_ENDPOINT }}
+      KIXEL_ACC_BUCKET_NAME: ${{ vars.KIXEL_ACC_BUCKET_NAME }}
+      KIXEL_ACC_BUCKET_REGION: ${{ vars.KIXEL_ACC_BUCKET_REGION }}
+      KIXEL_ACC_BUCKET_ACCESS_KEY_ID: ${{ secrets.KIXEL_ACC_BUCKET_ACCESS_KEY_ID }}
+      KIXEL_ACC_BUCKET_SECRET_ACCESS_KEY: ${{ secrets.KIXEL_ACC_BUCKET_SECRET_ACCESS_KEY }}
+      KIXEL_ACC_BUCKET_ROTATED_ACCESS_KEY_ID: ${{ secrets.KIXEL_ACC_BUCKET_ROTATED_ACCESS_KEY_ID }}
+      KIXEL_ACC_BUCKET_ROTATED_SECRET_ACCESS_KEY: ${{ secrets.KIXEL_ACC_BUCKET_ROTATED_SECRET_ACCESS_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -92,5 +102,21 @@ jobs:
           tofu_wrapper: false
           provider_acceptance_tests: true
       - run: go test -v -timeout 15m -run '^TestAcc' ./internal/provider/
-      - if: always()
-        run: go test -v ./internal/provider/ -sweep=wtf -sweep-run=kixel_project
+
+  # Runs once both legs finish, since the sweep deletes every tfacc-* project.
+  sweep:
+    needs: acceptance
+    if: always() && github.ref == 'refs/heads/main' && needs.acceptance.result != 'skipped'
+    environment: acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KIXEL_TOKEN: ${{ secrets.KIXEL_WTF_TOKEN }}
+      KIXEL_ENDPOINT: https://api.kixel.wtf/v1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -v ./internal/provider/ -sweep=wtf -sweep-run=kixel_project

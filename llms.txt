@@ -1,6 +1,6 @@
 # Kixel Terraform and OpenTofu provider
 
-> Manage [Kixel](https://kixel.ai) CDN projects, public access, session limits, auth endpoints, signing keys, customer buckets, recording rules, webhooks, and organization billing settings through the `/v1` management API.
+> Manage [Kixel](https://kixel.ai) CDN projects, public access, session limits, auth endpoints, signing keys, stream keys, customer buckets, recording rules, webhooks, and organization billing settings through the `/v1` management API.
 
 Generated from the provider schema by `just docs`. Do not edit.
 
@@ -54,6 +54,12 @@ Before creating `kixel_auth_endpoint`, the provider checks for a live endpoint a
 ### Signing keys
 
 Changing `algorithm` or `public_key` on `kixel_signing_key` replaces the key and immediately invalidates tokens it signed. To rotate without downtime, keep two `kixel_signing_key` resources overlapping. Add the new key, move token signers to it, wait for existing tokens to expire, then remove the old key in a second apply. Never use a single-resource `create_before_destroy` rotation.
+
+### Stream keys
+
+Every `kixel_stream_key` argument replaces the key. Set `lifecycle { create_before_destroy = true }` so the new key exists before the old one is deleted. Deleting a key disconnects encoders still using it. To move encoders first, add a second `kixel_stream_key` for the same `path`, switch them to its `secret` or `passphrase`, then remove the old resource in a later apply. A path holds up to four keys, so both approaches need one free slot.
+
+To rotate a single resource without other changes, run `terraform apply -replace=kixel_stream_key.<name>`. When a key with `expires_at` expires, the API eventually deletes it and the next plan recreates it. Set a future `expires_at` first because the API refuses a past one.
 
 ### Bucket credentials
 
@@ -155,6 +161,29 @@ Import: `terraform import kixel_signing_key.<name> <project_id>/<id>`
 | `key_type` | string | computed | `symmetric` or `asymmetric`. |
 | `private_key` | string | computed, sensitive | The generated private key as a serialized JWK. Null when registering `public_key` or after importing an asymmetric key; symmetric keys remain readable after import. |
 | `public_jwk` | string | computed | The public JWK returned by the API. The server may add a `kid` and canonicalize fields. |
+
+### kixel_stream_key
+
+A static credential that publishes one broadcast path over RTMPS or SRT.
+
+Changing any argument replaces the key. Set `lifecycle { create_before_destroy = true }` to create the new key before deleting the old one, which disconnects encoders still using it. A path holds up to four keys.
+
+The API returns `secret` and `passphrase` at creation. Refreshes never reveal them again, so both stay `null` after import.
+
+Docs: [docs/resources/stream_key.md](docs/resources/stream_key.md)
+
+Import: `terraform import kixel_stream_key.<name> <project_id>/<id>`
+
+| Attribute | Type | Use | Description |
+| --- | --- | --- | --- |
+| `path` | string | required, replaces | The exact broadcast path the key publishes, relative to the project (no leading or trailing `/`). It covers no path beneath it. Changing this replaces the key. |
+| `project_id` | string | required, replaces | The project's immutable ID. Changing this replaces the resource. |
+| `expires_at` | string | optional, replaces | When the key stops publishing, as an RFC 3339 timestamp with at most microsecond precision. Omit for a key that never expires. Changing the instant replaces the key, while an equivalent spelling such as `+00:00` for `Z` does not. The API eventually deletes an expired key, after which Terraform plans a new one. |
+| `label` | string | optional, computed, replaces | Display label (up to 100 characters). Defaults to `""`. Changing this replaces the key. |
+| `created_at` | string | computed | When the key was created. |
+| `id` | string | computed | Stream key ID (`mk_...`), used as the SRT `streamid`. |
+| `passphrase` | string | computed, sensitive | SRT passphrase. `null` after import. |
+| `secret` | string | computed, sensitive | RTMPS stream key (`mks_...`). `null` after import. |
 
 ### kixel_recording_rule
 

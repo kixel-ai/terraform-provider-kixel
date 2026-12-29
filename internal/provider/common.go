@@ -81,19 +81,12 @@ func projectIDAttribute() schema.StringAttribute {
 	}
 }
 
-func projectPath(pid string, rest ...string) string {
-	p := "/projects/" + client.Escape(pid)
-	for _, r := range rest {
-		p += "/" + client.Escape(r)
-	}
-	return p
-}
-
 func normalizeOrigin(u *url.URL) (string, error) {
 	host := strings.ToLower(u.Hostname())
 	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	} else if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		// Hostname unescapes the zone separator.
+		host = "[" + strings.ReplaceAll(host, "%", "%25") + "]"
+	} else if ascii, err := idna.Lookup.ToASCII(host); err == nil && ascii != "" {
 		host = ascii
 	}
 	if port := u.Port(); port != "" {

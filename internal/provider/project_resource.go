@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -91,11 +90,7 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 		body.Name = plan.Name.ValueStringPointer()
 	}
 	var project client.Project
-	err := r.client.Do(ctx, client.Request{
-		Method: http.MethodPost, Path: "/projects", Body: body,
-		IdempotencyKey: client.NewIdempotencyKey(), Out: &project,
-	})
-	if err != nil {
+	if err := r.client.CreateProject(ctx, body, &project); err != nil {
 		resp.Diagnostics.AddError("Creating project", err.Error())
 		return
 	}
@@ -135,10 +130,8 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 	var project client.Project
-	if err := r.client.Do(ctx, client.Request{
-		Method: http.MethodPatch, Path: projectPath(plan.ID.ValueString()),
-		Body: client.ProjectPatch{Name: client.Set(plan.Name.ValueString())}, Safe: true, Out: &project,
-	}); err != nil {
+	patch := client.ProjectPatch{Name: client.Set(plan.Name.ValueString())}
+	if err := r.client.UpdateProject(ctx, plan.ID.ValueString(), patch, &project); err != nil {
 		resp.Diagnostics.AddError("Updating project", err.Error())
 		return
 	}
@@ -152,7 +145,7 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(state.ID.ValueString())})
+	err := r.client.DeleteProject(ctx, state.ID.ValueString())
 	if err == nil || client.IsNotFound(err) {
 		return
 	}
@@ -177,9 +170,8 @@ func (r *projectResource) ImportState(ctx context.Context, req resource.ImportSt
 
 func (r *projectResource) read(ctx context.Context, m *projectModel) diag.Diagnostics {
 	var diags diag.Diagnostics
-	pid := m.ID.ValueString()
 	var project client.Project
-	err := r.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(pid), Out: &project})
+	err := r.client.GetProject(ctx, m.ID.ValueString(), &project)
 	if client.IsNotFound(err) {
 		m.ID = types.StringNull()
 		return diags

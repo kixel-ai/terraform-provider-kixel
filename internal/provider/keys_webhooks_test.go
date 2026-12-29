@@ -25,15 +25,15 @@ func TestKeysWebhooksWireContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var key client.Key
-	if err := c.Do(t.Context(), client.Request{Method: http.MethodPost, Path: "/projects/p1/keys", Body: client.KeyInput{Algorithm: "ES256", Label: "key"}, IdempotencyKey: "test-key", Out: &key}); err != nil {
+	var key client.SigningKey
+	if err := c.CreateKey(t.Context(), "p1", client.KeyInput{Algorithm: "ES256", Label: new("key")}, &key); err != nil {
 		t.Fatal(err)
 	}
 	if key.Label != "key" || string(key.PublicKey) != `{"kty":"EC","alg":"ES256","kid":"k1"}` || key.PrivateKey == nil || *key.PrivateKey == "" {
 		t.Fatalf("decoded key: %+v", key)
 	}
 	var hook client.Webhook
-	if err := c.Do(t.Context(), client.Request{Method: http.MethodPatch, Path: "/projects/p1/webhooks/h1", Body: client.WebhookPatch{URL: client.Set("https://hooks.example.com:443/path")}, Safe: true, Out: &hook}); err != nil {
+	if err := c.UpdateWebhook(t.Context(), "p1", "h1", client.WebhookPatch{URL: client.Set("https://hooks.example.com:443/path")}, &hook); err != nil {
 		t.Fatal(err)
 	}
 	if hook.Origin != "https://hooks.example.com:443" || hook.Secret != nil {
@@ -135,8 +135,8 @@ resource "kixel_webhook" "hook" {
 	mock.checkBodies("PATCH /v1/projects/p1/webhooks/h1", `{"url":"https://hooks.example.com/changed","events":["recording.failed"]}`)
 }
 
-func existingKey() client.Key {
-	return client.Key{ID: "k1", Algorithm: "ES256", PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1","crv":"P-256","x":"x","y":"y"}`), CreatedAt: createdAt}
+func existingKey() client.SigningKey {
+	return client.SigningKey{ID: "k1", Algorithm: "ES256", PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1","crv":"P-256","x":"x","y":"y"}`), CreatedAt: createdAt}
 }
 
 func existingHook() client.Webhook {

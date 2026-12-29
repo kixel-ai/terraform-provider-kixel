@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"regexp"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -123,12 +122,12 @@ func (r *bucketResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 	body := client.BucketInput{
-		Endpoint: plan.Endpoint.ValueString(), Bucket: plan.Bucket.ValueString(), Region: plan.Region.ValueString(),
-		Prefix: plan.Prefix.ValueString(), Readable: plan.Readable.ValueBool(),
+		Endpoint: plan.Endpoint.ValueString(), Bucket: plan.Bucket.ValueString(), Region: plan.Region.ValueStringPointer(),
+		Prefix: plan.Prefix.ValueStringPointer(), Readable: plan.Readable.ValueBoolPointer(),
 		AccessKeyID: config.AccessKeyID.ValueString(), SecretAccessKey: config.SecretAccessKey.ValueString(),
 	}
 	var out client.Bucket
-	err := r.client.Do(ctx, client.Request{Method: http.MethodPost, Path: projectPath(plan.ProjectID.ValueString(), "buckets"), Body: body, IdempotencyKey: client.NewIdempotencyKey(), Out: &out})
+	err := r.client.CreateBucket(ctx, plan.ProjectID.ValueString(), body, &out)
 	if err != nil {
 		resp.Diagnostics.AddError("Creating bucket", err.Error())
 		return
@@ -144,7 +143,7 @@ func (r *bucketResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 	var out client.Bucket
-	err := r.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(state.ProjectID.ValueString(), "buckets", state.ID.ValueString()), Out: &out})
+	err := r.client.GetBucket(ctx, state.ProjectID.ValueString(), state.ID.ValueString(), &out)
 	if client.IsNotFound(err) {
 		resp.State.RemoveResource(ctx)
 		return
@@ -164,7 +163,7 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	path := projectPath(plan.ProjectID.ValueString(), "buckets", plan.ID.ValueString())
+	pid, id := plan.ProjectID.ValueString(), plan.ID.ValueString()
 	patch := client.BucketPatch{}
 	if !plan.Prefix.Equal(state.Prefix) {
 		patch.Prefix = client.Set(plan.Prefix.ValueString())
@@ -175,7 +174,7 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 
 	if patch != (client.BucketPatch{}) {
 		var out client.Bucket
-		err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: path, Body: patch, Safe: true, Out: &out})
+		err := r.client.UpdateBucket(ctx, pid, id, patch, &out)
 		if err != nil {
 			addBucketUpdateError(&resp.Diagnostics, "Updating bucket", err, !plan.Readable.ValueBool() && state.Readable.ValueBool())
 			return
@@ -192,7 +191,8 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 			return
 		}
 		var out client.Bucket
-		err := r.client.Do(ctx, client.Request{Method: http.MethodPut, Path: path + "/credentials", Body: client.BucketCredentials{AccessKeyID: config.AccessKeyID.ValueString(), SecretAccessKey: config.SecretAccessKey.ValueString()}, Safe: true, Out: &out})
+		credentials := client.BucketCredentials{AccessKeyID: config.AccessKeyID.ValueString(), SecretAccessKey: config.SecretAccessKey.ValueString()}
+		err := r.client.SetBucketCredentials(ctx, pid, id, credentials, &out)
 		if err != nil {
 			resp.Diagnostics.AddError("Rotating bucket credentials", err.Error())
 			return
@@ -209,7 +209,7 @@ func (r *bucketResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(state.ProjectID.ValueString(), "buckets", state.ID.ValueString())})
+	err := r.client.DeleteBucket(ctx, state.ProjectID.ValueString(), state.ID.ValueString())
 	if client.IsNotFound(err) {
 		return
 	}

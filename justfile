@@ -1,6 +1,3 @@
-# Bound Go parallelism on shared hosts unless the caller sets it.
-export GOMAXPROCS := env("GOMAXPROCS", "4")
-
 # Build, vet, race-test, lint and validate examples on both CLIs.
 check: (_offline "_check")
 
@@ -17,20 +14,38 @@ _check:
 ci: (_offline "_ci")
 
 # Offline tests need both CLIs. Clear TF_ACC left over from acceptance runs.
-_offline recipe:
+_offline recipe *args:
 	@if command -v go >/dev/null && command -v terraform >/dev/null && command -v tofu >/dev/null; then \
-	    env -u TF_ACC "{{ just_executable() }}" {{ recipe }}; \
+	    env -u TF_ACC "{{ just_executable() }}" {{ recipe }} {{ args }}; \
 	else \
-	    env -u TF_ACC nix develop --command just {{ recipe }}; \
+	    env -u TF_ACC nix develop --command just {{ recipe }} {{ args }}; \
 	fi
 
 _ci: _committed _check docs
 	go generate ./internal/client
-	@test -z "$(git status --porcelain --untracked-files=all -- docs examples llms.txt internal/client/types_gen.go)" || { git status --short --untracked-files=all -- docs examples llms.txt internal/client/types_gen.go; echo "Commit the regenerated client types, docs, llms.txt and examples."; exit 1; }
+	@test -z "$(git status --porcelain --untracked-files=all -- docs examples llms.txt 'internal/client/*_gen.go')" || { git status --short --untracked-files=all -- docs examples llms.txt 'internal/client/*_gen.go'; echo "Commit the regenerated client types, docs, llms.txt and examples."; exit 1; }
 
 # Refuse to regenerate over uncommitted work.
 _committed:
-	@test -z "$(git status --porcelain --untracked-files=all -- docs examples llms.txt internal/client/types_gen.go)" || { git status --short --untracked-files=all -- docs examples llms.txt internal/client/types_gen.go; echo "Commit or stash client types, docs, llms.txt or example changes before regeneration."; exit 1; }
+	@test -z "$(git status --porcelain --untracked-files=all -- docs examples llms.txt 'internal/client/*_gen.go')" || { git status --short --untracked-files=all -- docs examples llms.txt 'internal/client/*_gen.go'; echo "Commit or stash client types, docs, llms.txt or example changes before regeneration."; exit 1; }
+
+# Fuzz every target at once with one worker each. Go accepts one package and one target per run.
+fuzz time="15s": (_offline "_fuzz" time)
+
+_fuzz time:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	pids=()
+	for pkg in ./internal/client ./internal/provider; do
+	    targets=$(go test -list '^Fuzz' "$pkg" | grep '^Fuzz')
+	    for target in $targets; do
+	        go test "$pkg" -run '^$' -fuzz "^$target\$" -fuzztime "{{ time }}" -parallel 1 2>&1 | sed "s/^/$target: /" &
+	        pids+=($!)
+	    done
+	done
+	status=0
+	for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+	exit "$status"
 
 # Refresh the published contract. KIXEL_OPENAPI_URL also accepts a file:// export.
 sync-spec:

@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -33,7 +35,7 @@ const (
 )
 
 // Each test owns one project and its resources. Requests may arrive in
-// parallel from Terraform. Only the request log retains write-only inputs.
+// parallel from Terraform.
 type mockV1 struct {
 	t           *testing.T
 	mu          sync.Mutex
@@ -41,16 +43,21 @@ type mockV1 struct {
 	public      client.PublicAccessResponse
 	limits      client.SessionLimits
 	auth        client.AuthEndpoint
-	keys        map[string]client.Key
+	keys        map[string]client.SigningKey
+	streamKeys  map[string]client.StreamKey
 	hook        client.Webhook
-	bucket      client.Bucket
-	rule        client.RecordingRule
+	buckets     map[string]client.Bucket
+	rules       map[string]client.RecordingRule
 	billing     client.BillingSettings
 	calls       []mockCall
 	faults      map[string][]mockReply
 	replay      map[string]mockReply
+	issued      string            // prefix that marks issued secrets for leak checks
+	secrets     map[string]string // latest signing secret by resource
+	credentials map[string]client.BucketCredentials
 	rotations   int
 	authCreates int
+	streams     int
 }
 
 type mockCall struct{ route, body, key string }
@@ -65,12 +72,17 @@ type mockReply struct {
 func newMockV1(t *testing.T) (*mockV1, *httptest.Server) {
 	t.Helper()
 	m := &mockV1{
-		t:       t,
-		project: client.Project{ID: "demo-project", Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: createdAt},
-		public:  client.PublicAccessResponse{Publish: []string{}, Subscribe: []string{}},
-		keys:    make(map[string]client.Key),
-		faults:  make(map[string][]mockReply),
-		replay:  make(map[string]mockReply),
+		t:           t,
+		project:     client.Project{ID: "demo-project", Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: createdAt},
+		public:      client.PublicAccessResponse{Publish: []string{}, Subscribe: []string{}},
+		keys:        make(map[string]client.SigningKey),
+		streamKeys:  make(map[string]client.StreamKey),
+		buckets:     make(map[string]client.Bucket),
+		rules:       make(map[string]client.RecordingRule),
+		faults:      make(map[string][]mockReply),
+		replay:      make(map[string]mockReply),
+		secrets:     make(map[string]string),
+		credentials: make(map[string]client.BucketCredentials),
 	}
 	server := httptest.NewServer(m)
 	t.Cleanup(server.Close)
@@ -95,6 +107,18 @@ func (m *mockV1) routes() []string {
 		routes = append(routes, c.route)
 	}
 	return routes
+}
+
+// checkEmpty reports anything a complete destroy should have removed or reset.
+func (m *mockV1) checkEmpty() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.project.ID != "" || len(m.public.Publish)+len(m.public.Subscribe) != 0 || m.limits != (client.SessionLimits{}) ||
+		m.auth != (client.AuthEndpoint{}) || len(m.keys)+len(m.streamKeys)+len(m.buckets)+len(m.rules) != 0 || m.hook.ID != "" || m.billing.BillingContact != nil {
+		return fmt.Errorf("left behind: project %+v, access %+v, limits %+v, auth %+v, keys %+v, stream keys %+v, buckets %+v, rules %+v, webhook %+v, billing %+v",
+			m.project, m.public, m.limits, m.auth, m.keys, m.streamKeys, m.buckets, m.rules, m.hook, m.billing)
+	}
+	return nil
 }
 
 // Compare JSON independently of field order, counting omitted members,
@@ -198,6 +222,9 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 	missing := failure(404, "not_found", "resource not found")
 	switch op {
 	case "createProject":
+		if m.project.ID == "" {
+			m.project = client.Project{ID: "p123generated", Name: "Project", Org: "org-test", Role: "owner", CreatedAt: createdAt}
+		}
 		decode(&m.project)
 		return jsonReply(201, m.project)
 	case "updateProject", "getProject":
@@ -234,22 +261,27 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 		out := m.auth
 		if created {
 			m.authCreates++
-			out.Secret = new(fmt.Sprintf("auth-%d", m.authCreates))
+			out.Secret = new(fmt.Sprintf("%sauth-%d", m.issued, m.authCreates))
+			m.secrets["auth_endpoint"] = *out.Secret
 		}
 		return jsonReply(200, out)
 	case "deleteAuthEndpoint":
 		m.auth = client.AuthEndpoint{}
 	case "createKey":
-		var input client.KeyInput
+		input := client.KeyInput{Label: new(string)}
 		decode(&input)
-		key := client.Key{ID: "k1", Label: input.Label, Algorithm: input.Algorithm, CanSign: true, CreatedAt: createdAt, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`)}
+		key := client.SigningKey{ID: "k1", Label: *input.Label, Algorithm: input.Algorithm, CanSign: true, CreatedAt: createdAt, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`)}
 		m.keys[key.ID] = key
-		key.PrivateKey = new("generated")
+		key.PrivateKey = new(m.issued + "generated")
 		return jsonReply(201, key)
 	case "importKey":
-		var input client.ImportInput
+		input := client.ImportInput{Label: new(string)}
 		decode(&input)
-		key := client.Key{ID: "k2", Label: input.Label, Algorithm: "ES256", CreatedAt: createdAt, PublicKey: json.RawMessage(input.PublicKey)}
+		public := []byte(input.PublicKey)
+		if decoded, err := base64.RawURLEncoding.DecodeString(input.PublicKey); err == nil {
+			public = decoded
+		}
+		key := client.SigningKey{ID: "k2", Label: *input.Label, Algorithm: "ES256", CreatedAt: createdAt, PublicKey: public}
 		m.keys[key.ID] = key
 		return jsonReply(201, key)
 	case "updateKey", "getKey":
@@ -276,9 +308,37 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 		}
 		return jsonReply(200, key)
 	case "revealPrivateKey":
-		return jsonReply(200, client.PrivateKey{PrivateKey: "generated"})
+		return jsonReply(200, client.PrivateKey{PrivateKey: m.issued + "generated"})
 	case "deleteKey":
 		delete(m.keys, id)
+	case "createStreamKey":
+		input := client.StreamKeyInput{Label: new(string)}
+		decode(&input)
+		m.streams++
+		key := client.StreamKey{ID: fmt.Sprintf("mk_p1_%d", m.streams), Path: input.Path, Label: *input.Label, CreatedAt: createdAt}
+		if input.ExpiresAt != nil {
+			at, err := time.Parse(time.RFC3339Nano, *input.ExpiresAt)
+			if err != nil {
+				m.t.Error(err)
+			}
+			key.ExpiresAt = new(at.UTC().Format(time.RFC3339Nano))
+		}
+		m.streamKeys[key.ID] = key
+		return jsonReply(201, client.RevealedStreamKey{
+			ID: key.ID, Path: key.Path, Label: key.Label, ExpiresAt: key.ExpiresAt, CreatedAt: key.CreatedAt,
+			Secret: fmt.Sprintf("%smks_p1_%d", m.issued, m.streams), Passphrase: fmt.Sprintf("%spassphrase-%d", m.issued, m.streams),
+		})
+	case "getStreamKey":
+		key, ok := m.streamKeys[id]
+		if !ok {
+			return missing
+		}
+		return jsonReply(200, key)
+	case "deleteStreamKey":
+		if _, ok := m.streamKeys[id]; !ok {
+			return missing
+		}
+		delete(m.streamKeys, id)
 	case "createWebhook", "getWebhook", "updateWebhook":
 		if op == "createWebhook" {
 			m.hook = client.Webhook{ID: "h1", CreatedAt: createdAt, UpdatedAt: createdAt}
@@ -295,7 +355,8 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 		}
 		if op == "createWebhook" {
 			out := m.hook
-			out.Secret = new("initial")
+			out.Secret = new(m.issued + "initial")
+			m.secrets["webhook"] = *out.Secret
 			return jsonReply(201, out)
 		}
 		return jsonReply(200, m.hook)
@@ -308,32 +369,38 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 		if input.OverlapSeconds == nil || *input.OverlapSeconds != 0 {
 			expiry = new(expiresAt)
 		}
-		if op == "rotateWebhook" {
-			m.hook.PreviousSecretExpiresAt = expiry
-		} else {
-			m.auth.PreviousSecretExpiresAt = expiry
-		}
 		m.rotations++
-		return jsonReply(200, client.RotatedSecret{Secret: fmt.Sprintf("rotation-%d", m.rotations), PreviousSecretExpiresAt: expiry})
+		secret := fmt.Sprintf("%srotation-%d", m.issued, m.rotations)
+		if op == "rotateWebhook" {
+			m.hook.PreviousSecretExpiresAt, m.secrets["webhook"] = expiry, secret
+		} else {
+			m.auth.PreviousSecretExpiresAt, m.secrets["auth_endpoint"] = expiry, secret
+		}
+		return jsonReply(200, client.RotatedSecret{Secret: secret, PreviousSecretExpiresAt: expiry})
 	case "createBucket":
-		m.bucket = client.Bucket{ID: "b", CreatedAt: createdAt, UpdatedAt: createdAt, CredentialsUpdatedAt: createdAt}
-		decode(&m.bucket)
-		m.bucket.Endpoint = strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(m.bucket.Endpoint), "/"), ":443")
-		return jsonReply(201, m.bucket)
+		bucket := client.Bucket{ID: freeID("b", m.buckets), CreatedAt: createdAt, UpdatedAt: createdAt, CredentialsUpdatedAt: createdAt}
+		decode(&bucket)
+		bucket.Endpoint = strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(bucket.Endpoint), "/"), ":443")
+		m.buckets[bucket.ID] = bucket
+		m.saveCredentials(bucket.ID, body)
+		return jsonReply(201, bucket)
 	case "getBucket", "updateBucket", "setBucketCredentials":
-		if id != m.bucket.ID {
+		bucket, ok := m.buckets[id]
+		if !ok {
 			return missing
 		}
 		if op == "updateBucket" {
-			decode(&m.bucket)
-			m.bucket.UpdatedAt = patchedAt
+			decode(&bucket)
+			bucket.UpdatedAt = patchedAt
 		}
 		if op == "setBucketCredentials" {
-			m.bucket.CredentialsUpdatedAt, m.bucket.UpdatedAt = rotatedAt, rotatedAt
+			bucket.CredentialsUpdatedAt, bucket.UpdatedAt = rotatedAt, rotatedAt
+			m.saveCredentials(id, body)
 		}
-		return jsonReply(200, m.bucket)
+		m.buckets[id] = bucket
+		return jsonReply(200, bucket)
 	case "deleteBucket":
-		m.bucket = client.Bucket{}
+		delete(m.buckets, id)
 	case "getOrgBillingSettings", "updateOrgBillingSettings":
 		if op == "updateOrgBillingSettings" {
 			decode(&m.billing)
@@ -344,27 +411,49 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 		}
 		return jsonReply(200, out)
 	case "createRecordingRule":
-		m.rule = client.RecordingRule{ID: "r", CreatedAt: createdAt, UpdatedAt: createdAt}
-		decode(&m.rule)
-		return jsonReply(201, m.rule)
+		rule := client.RecordingRule{ID: freeID("r", m.rules), CreatedAt: createdAt, UpdatedAt: createdAt}
+		decode(&rule)
+		m.rules[rule.ID] = rule
+		return jsonReply(201, rule)
 	case "getRecordingRule", "updateRecordingRule":
-		if id != m.rule.ID {
+		rule, ok := m.rules[id]
+		if !ok {
 			return missing
 		}
 		if op == "updateRecordingRule" {
-			decode(&m.rule)
-			m.rule.UpdatedAt = patchedAt
+			decode(&rule)
+			rule.UpdatedAt = patchedAt
 		}
-		return jsonReply(200, m.rule)
+		m.rules[id] = rule
+		return jsonReply(200, rule)
 	case "deleteRuleRecordings":
 		return jsonReply(202, client.DeletingRecordings{Status: "deleting", Pending: 1})
 	case "deleteRecordingRule":
-		m.rule = client.RecordingRule{}
+		delete(m.rules, id)
 	default:
 		m.t.Errorf("unexpected operation %s", op)
 		return missing
 	}
 	return mockReply{status: 204}
+}
+
+func (m *mockV1) saveCredentials(id, body string) {
+	var credentials client.BucketCredentials
+	if err := json.Unmarshal([]byte(body), &credentials); err != nil {
+		m.t.Error(err)
+	}
+	m.credentials[id] = credentials
+}
+
+// The first resource of a kind gets the bare prefix, so tests can name its routes.
+func freeID[T any](prefix string, used map[string]T) string {
+	id := prefix
+	for i := 2; ; i++ {
+		if _, ok := used[id]; !ok {
+			return id
+		}
+		id = fmt.Sprintf("%s%d", prefix, i)
+	}
 }
 
 func mockOrigin(raw string) string {
@@ -621,6 +710,7 @@ func TestContractValidators(t *testing.T) {
 		"session_limits":       {"token": 1_000_001},
 		"auth_endpoint":        {"url": "https://auth.example.com", "timeout_ms": 10_001, "secret_rotation_version": "v1", "secret_rotation_overlap_seconds": 604_801},
 		"signing_key":          {"algorithm": "FUTURE"},
+		"stream_key":           {"path": "live/demo", "label": strings.Repeat("l", 101), "expires_at": "2000-01-01T00:00:00.123456+01:00"},
 		"webhook":              {"url": "https://hooks.example.com", "events": []tftypes.Value{tftypes.NewValue(tftypes.String, "future.event")}},
 		"bucket":               {"endpoint": "https://s3.example.com", "bucket": "recordings", "access_key_id": "key", "secret_access_key": "secret"},
 		"org_billing_settings": {"billing_contact": "not-an-email"},
@@ -661,6 +751,24 @@ func TestContractValidators(t *testing.T) {
 				}
 				fields["prefix"] = "live/"
 				validate(t, kind, fields, "")
+			}
+			if kind == "stream_key" {
+				for _, tc := range []struct{ attr, value, want string }{
+					{"path", "", "length must be at least 1"},
+					{"path", " live", "Invalid stream key path"},
+					{"path", "/live", "leading or trailing '/'"},
+					{"path", "live/", "leading or trailing '/'"},
+					{"path", "/", "leading or trailing '/'"},
+					{"path", "a", ""},
+					{"label", "encoder ", "Invalid label"},
+					{"expires_at", "2030-01-01", "Invalid RFC 3339 timestamp"},
+					{"expires_at", "2030-01-01T00:00:00.0000001Z", "finer than microseconds"},
+				} {
+					valid := fields[tc.attr]
+					fields[tc.attr] = tc.value
+					validate(t, kind, fields, tc.want)
+					fields[tc.attr] = valid
+				}
 			}
 			if kind == "recording_rule" {
 				for _, prefix := range []string{"live/", "/live", "/"} {

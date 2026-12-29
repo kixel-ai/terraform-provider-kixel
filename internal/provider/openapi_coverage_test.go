@@ -58,28 +58,26 @@ var implementedRoutes = map[string]string{
 	"DELETE /v1/projects/{pid}/webhooks/{id}":      "kixel_webhook",
 	"POST /v1/projects/{pid}/webhooks/{id}/rotate": "kixel_webhook",
 
+	"POST /v1/projects/{pid}/stream-keys":        "kixel_stream_key",
+	"GET /v1/projects/{pid}/stream-keys/{id}":    "kixel_stream_key",
+	"DELETE /v1/projects/{pid}/stream-keys/{id}": "kixel_stream_key",
+
 	"GET /v1/orgs/{oid}/billing/settings":   "kixel_org_billing_settings",
 	"PATCH /v1/orgs/{oid}/billing/settings": "kixel_org_billing_settings",
 }
 
-const (
-	tokensQuest     = "/quest/m1/api-token-resources.md"
-	streamKeysQuest = "/quest/m1/stream-key-resource.md"
-)
+const tokensQuest = "/quest/m1/api-token-resources.md"
 
 // plannedRoutes maps operations to the active quest that will implement them.
 // Finishing a quest deletes its file, which forces its routes out of this map.
 var plannedRoutes = map[string]string{
-	"GET /v1/orgs/{oid}":                         tokensQuest, // data.kixel_org
-	"POST /v1/orgs/{oid}/tokens":                 tokensQuest,
-	"GET /v1/orgs/{oid}/tokens/{id}":             tokensQuest,
-	"DELETE /v1/orgs/{oid}/tokens/{id}":          tokensQuest,
-	"POST /v1/projects/{pid}/tokens":             tokensQuest,
-	"GET /v1/projects/{pid}/tokens/{id}":         tokensQuest,
-	"DELETE /v1/projects/{pid}/tokens/{id}":      tokensQuest,
-	"POST /v1/projects/{pid}/stream-keys":        streamKeysQuest,
-	"GET /v1/projects/{pid}/stream-keys/{id}":    streamKeysQuest,
-	"DELETE /v1/projects/{pid}/stream-keys/{id}": streamKeysQuest,
+	"GET /v1/orgs/{oid}":                    tokensQuest, // data.kixel_org
+	"POST /v1/orgs/{oid}/tokens":            tokensQuest,
+	"GET /v1/orgs/{oid}/tokens/{id}":        tokensQuest,
+	"DELETE /v1/orgs/{oid}/tokens/{id}":     tokensQuest,
+	"POST /v1/projects/{pid}/tokens":        tokensQuest,
+	"GET /v1/projects/{pid}/tokens/{id}":    tokensQuest,
+	"DELETE /v1/projects/{pid}/tokens/{id}": tokensQuest,
 }
 
 const (
