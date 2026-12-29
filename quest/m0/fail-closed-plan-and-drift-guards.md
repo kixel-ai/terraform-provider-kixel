@@ -129,6 +129,5 @@ new offline Terraform CLI and protocol validation tests cover every guard above.
 
 ## Related
 
-- [Harden rotation version/overlap guards, origin stability, and auth-endpoint create safety](/quest/m0/harden-rotation-and-auth-create-guards.md) - companion pre-`v0.1.0` anti-misuse guards for secret rotation and auth endpoints
 - [Require HTTPS for non-loopback endpoints and surface billingUrl and grant errors](/quest/m0/harden-client-tls-and-error-contracts.md) - companion pre-`v0.1.0` client TLS and error-contract hardening
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - requires these guards before tagging

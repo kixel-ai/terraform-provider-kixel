@@ -81,8 +81,9 @@ func (r *bucketResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				MarkdownDescription: "S3 secret access key (1 to 256 visible ASCII characters). Set or change `credentials_version` to rotate the key pair.", Required: true, WriteOnly: true, Sensitive: true,
 			},
 			"credentials_version": schema.StringAttribute{
-				MarkdownDescription: "A non-secret version stored in state. Creation records the initial version. Set or change it on an existing bucket to rotate both credentials. Removing it or changing the keys alone does not rotate them. Omit it when importing to keep the existing credentials.",
+				MarkdownDescription: "A non-secret version stored in state. Creation records the initial version. Set or change it on an existing bucket to rotate both credentials. Removing it or changing the keys alone does not rotate them. Omit it or set it to `null` when importing to keep the existing credentials. Empty strings are invalid.",
 				Optional:            true,
+				Validators:          []validator.String{stringvalidator.LengthAtLeast(1)},
 			},
 			"credentials_updated_at": schema.StringAttribute{MarkdownDescription: "When credentials were last saved, RFC 3339.", Computed: true, PlanModifiers: []planmodifier.String{useStateUnlessRotating("credentials_version")}},
 			"created_at":             schema.StringAttribute{MarkdownDescription: "Creation time, RFC 3339.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
@@ -105,11 +106,12 @@ func (r *bucketResource) ModifyPlan(ctx context.Context, req resource.ModifyPlan
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	// The endpoint modifier can remove the only change after the framework
-	// marks updated_at unknown. The rotation modifier handles credentials_updated_at.
-	plan.UpdatedAt = state.UpdatedAt
-	if plan == state {
-		resp.Plan.Raw = req.State.Raw
+	// Equivalent endpoint spellings and version removal cause no API writes.
+	if plan.ProjectID.Equal(state.ProjectID) && plan.Endpoint.Equal(state.Endpoint) &&
+		plan.Bucket.Equal(state.Bucket) && plan.Region.Equal(state.Region) &&
+		plan.Prefix.Equal(state.Prefix) && plan.Readable.Equal(state.Readable) &&
+		!plan.CredentialsVersion.IsUnknown() && !rotationRequested(plan.CredentialsVersion, state.CredentialsVersion) {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("updated_at"), state.UpdatedAt)...)
 	}
 }
 

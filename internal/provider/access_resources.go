@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setdefault"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -351,6 +353,7 @@ type authEndpointModel struct {
 var (
 	_ resource.ResourceWithConfigure   = &authEndpointResource{}
 	_ resource.ResourceWithImportState = &authEndpointResource{}
+	_ resource.ResourceWithModifyPlan  = &authEndpointResource{}
 )
 
 func newAuthEndpointResource() resource.Resource { return &authEndpointResource{} }
@@ -361,7 +364,7 @@ func (r *authEndpointResource) Metadata(_ context.Context, req resource.Metadata
 
 func (r *authEndpointResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "The HTTPS endpoint that authorizes tokenless sessions for a project.\n\nThis is a per-project singleton. Never use `create_before_destroy` because replacement can delete the live endpoint. Change `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures, or set `secret_rotation_overlap_seconds = 0` when rotating after a leak.",
+		MarkdownDescription: "The HTTPS endpoint that authorizes tokenless sessions for a project.\n\nCreation checks for an existing endpoint before writing. Import an existing endpoint with `terraform import kixel_auth_endpoint.<name> <project_id>`. Avoid concurrent writes during creation. Never use `create_before_destroy` on this per-project singleton.\n\nChange `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures. For immediate cutover after a leak, set `secret_rotation_overlap_seconds = 0` in the same apply. Setting zero on creation or without changing the version fails planning.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": projectIDAttribute(),
 			"url": schema.StringAttribute{
@@ -376,7 +379,7 @@ func (r *authEndpointResource) Schema(_ context.Context, _ resource.SchemaReques
 				Computed:            true,
 				Default:             int64default.StaticInt64(authEndpointDefaultTimeoutMs),
 			},
-			"origin": schema.StringAttribute{MarkdownDescription: "The normalized URL origin returned by the API.", Computed: true},
+			"origin": schema.StringAttribute{MarkdownDescription: "The normalized URL origin returned by the API.", Computed: true, PlanModifiers: []planmodifier.String{useStateUnlessURLChanged{}}},
 		},
 	}
 	addSecretRotation(resp.Schema.Attributes)
@@ -386,15 +389,35 @@ func (r *authEndpointResource) Configure(_ context.Context, req resource.Configu
 	r.client = clientFrom(req.ProviderData, &resp.Diagnostics)
 }
 
+func (r *authEndpointResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	modifySecretRotationPlan(ctx, req, resp)
+}
+
 func (r *authEndpointResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan authEndpointModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	endpointPath := projectPath(plan.ProjectID.ValueString(), "auth", "endpoint")
+	// Only an explicit null origin confirms absence. An omitted field must
+	// not authorize an upsert of a potentially live endpoint.
+	existing := client.AuthEndpoint{Origin: new(string)}
+	if err := r.client.Do(ctx, client.Request{Method: http.MethodGet, Path: endpointPath, Safe: true, Out: &existing}); err != nil {
+		resp.Diagnostics.AddError("Checking existing auth endpoint", err.Error())
+		return
+	}
+	if existing.Origin != nil {
+		if *existing.Origin == "" {
+			resp.Diagnostics.AddError("Checking existing auth endpoint", "The API returned no valid origin or explicit null. Refusing to overwrite a potentially live endpoint.")
+			return
+		}
+		resp.Diagnostics.AddError("Auth endpoint already exists", fmt.Sprintf("The project already has an auth endpoint at %q. To manage it, run terraform import kixel_auth_endpoint.<name> %s.", *existing.Origin, plan.ProjectID.ValueString()))
+		return
+	}
 	var endpoint client.AuthEndpoint
 	err := r.client.Do(ctx, client.Request{
-		Method: http.MethodPut, Path: projectPath(plan.ProjectID.ValueString(), "auth", "endpoint"),
+		Method: http.MethodPut, Path: endpointPath,
 		Body: authEndpointBody(&plan), IdempotencyKey: client.NewIdempotencyKey(), Out: &endpoint,
 	})
 	if err != nil {

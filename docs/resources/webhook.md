@@ -41,8 +41,8 @@ output "webhook_secret" {
 ### Optional
 
 - `enabled` (Boolean) Whether the endpoint receives deliveries. Defaults to `true`. Repeated failures disable it, and the next apply re-enables it while this remains `true`.
-- `secret_rotation_overlap_seconds` (Number) How long to sign with both secrets on the next rotation (0 to 604800 seconds). Requires `secret_rotation_version`. Omit for the API default of 86400 seconds, or set to 0 for immediate cutover after a leak. Changing only the overlap does not rotate the secret.
-- `secret_rotation_version` (String) On creation this sets the initial version. On an existing endpoint, set or change this value to rotate the signing secret in place. Removing it does not rotate the secret.
+- `secret_rotation_overlap_seconds` (Number) How long to sign with both secrets on the next rotation (0 to 604800 seconds). Requires `secret_rotation_version`. Omit for the API default of 86400 seconds. Set to 0 only when changing the version after a leak. Creation and overlap-only changes to 0 fail planning. Remove the setting after cutover to restore the default for future rotations.
+- `secret_rotation_version` (String) On creation this sets the initial version. On an existing endpoint, set or change this value to rotate the signing secret in place. To keep the current secret, omit the version or set it to `null`. Empty strings are invalid.
 
 ### Read-Only
 

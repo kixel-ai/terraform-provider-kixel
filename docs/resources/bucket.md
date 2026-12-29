@@ -59,7 +59,7 @@ resource "kixel_bucket" "recordings" {
 
 ### Optional
 
-- `credentials_version` (String) A non-secret version stored in state. Creation records the initial version. Set or change it on an existing bucket to rotate both credentials. Removing it or changing the keys alone does not rotate them. Omit it when importing to keep the existing credentials.
+- `credentials_version` (String) A non-secret version stored in state. Creation records the initial version. Set or change it on an existing bucket to rotate both credentials. Removing it or changing the keys alone does not rotate them. Omit it or set it to `null` when importing to keep the existing credentials. Empty strings are invalid.
 - `prefix` (String) Object key prefix (up to 256 characters, empty or `/`-separated segments of letters, digits, `.`, `_`, `=`, and `-` ending in `/`). Defaults to `""`.
 - `readable` (Boolean) Whether playback may read recordings from this bucket. Defaults to `false`. Cannot be disabled while a recording or transcription still requires read access.
 - `region` (String) S3 region (up to 64 letters, digits, underscores, and hyphens). Defaults to `""` for the provider default. Changing this replaces the bucket.

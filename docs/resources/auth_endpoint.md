@@ -4,14 +4,17 @@ page_title: "kixel_auth_endpoint Resource - kixel"
 subcategory: ""
 description: |-
   The HTTPS endpoint that authorizes tokenless sessions for a project.
-  This is a per-project singleton. Never use create_before_destroy because replacement can delete the live endpoint. Change secret_rotation_version to rotate in place with dual Standard Webhooks signatures, or set secret_rotation_overlap_seconds = 0 when rotating after a leak.
+  Creation checks for an existing endpoint before writing. Import an existing endpoint with terraform import kixel_auth_endpoint.<name> <project_id>. Avoid concurrent writes during creation. Never use create_before_destroy on this per-project singleton.
+  Change secret_rotation_version to rotate in place with dual Standard Webhooks signatures. For immediate cutover after a leak, set secret_rotation_overlap_seconds = 0 in the same apply. Setting zero on creation or without changing the version fails planning.
 ---
 
 # kixel_auth_endpoint (Resource)
 
 The HTTPS endpoint that authorizes tokenless sessions for a project.
 
-This is a per-project singleton. Never use `create_before_destroy` because replacement can delete the live endpoint. Change `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures, or set `secret_rotation_overlap_seconds = 0` when rotating after a leak.
+Creation checks for an existing endpoint before writing. Import an existing endpoint with `terraform import kixel_auth_endpoint.<name> <project_id>`. Avoid concurrent writes during creation. Never use `create_before_destroy` on this per-project singleton.
+
+Change `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures. For immediate cutover after a leak, set `secret_rotation_overlap_seconds = 0` in the same apply. Setting zero on creation or without changing the version fails planning.
 
 ## Example Usage
 
@@ -41,8 +44,8 @@ output "auth_endpoint_secret" {
 
 ### Optional
 
-- `secret_rotation_overlap_seconds` (Number) How long to sign with both secrets on the next rotation (0 to 604800 seconds). Requires `secret_rotation_version`. Omit for the API default of 86400 seconds, or set to 0 for immediate cutover after a leak. Changing only the overlap does not rotate the secret.
-- `secret_rotation_version` (String) On creation this sets the initial version. On an existing endpoint, set or change this value to rotate the signing secret in place. Removing it does not rotate the secret.
+- `secret_rotation_overlap_seconds` (Number) How long to sign with both secrets on the next rotation (0 to 604800 seconds). Requires `secret_rotation_version`. Omit for the API default of 86400 seconds. Set to 0 only when changing the version after a leak. Creation and overlap-only changes to 0 fail planning. Remove the setting after cutover to restore the default for future rotations.
+- `secret_rotation_version` (String) On creation this sets the initial version. On an existing endpoint, set or change this value to rotate the signing secret in place. To keep the current secret, omit the version or set it to `null`. Empty strings are invalid.
 - `timeout_ms` (Number) How long an edge waits for the endpoint, in milliseconds (100 to 10000). Defaults to `5000`.
 
 ### Read-Only

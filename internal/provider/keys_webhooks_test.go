@@ -163,7 +163,9 @@ func TestKeysWebhooksProviderCRUD(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		case http.MethodPost + " /v1/projects/p1/webhooks":
 			state.hook.Events = []string{"recording.ready"}
-			writeJSON(state.hook, http.StatusCreated)
+			created := state.hook
+			created.Secret = pointer("initial")
+			writeJSON(created, http.StatusCreated)
 		case http.MethodGet + " /v1/projects/p1/webhooks/h1":
 			writeJSON(state.hook, http.StatusOK)
 		case http.MethodPatch + " /v1/projects/p1/webhooks/h1":

@@ -12,11 +12,65 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
+
+func TestOverlapPlanDiagnostics(t *testing.T) {
+	ctx := t.Context()
+	r := &authEndpointResource{}
+	s := resourceSchema(t, r)
+	state := nullResourceState(t, s)
+	prior := authEndpointModel{secretRotation: secretRotation{
+		SecretRotationVersion: types.StringValue("one"), SecretRotationOverlapSeconds: types.Int64Value(0),
+	}}
+	if d := state.Set(ctx, prior); d.HasError() {
+		t.Fatal(d)
+	}
+	for _, tc := range []struct {
+		name    string
+		version types.String
+		overlap types.Int64
+		warn    bool
+	}{
+		{"positive change", types.StringValue("one"), types.Int64Value(60), true},
+		{"clear zero", types.StringValue("one"), types.Int64Null(), false},
+		{"unchanged zero", types.StringValue("one"), types.Int64Value(0), false},
+		{"unknown overlap", types.StringValue("one"), types.Int64Unknown(), false},
+		{"unknown version", types.StringUnknown(), types.Int64Value(60), false},
+		{"rotation", types.StringValue("two"), types.Int64Value(60), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := nullResourcePlan(t, s)
+			next := prior
+			next.SecretRotationVersion, next.SecretRotationOverlapSeconds = tc.version, tc.overlap
+			if d := plan.Set(ctx, next); d.HasError() {
+				t.Fatal(d)
+			}
+			var resp frameworkresource.ModifyPlanResponse
+			r.ModifyPlan(ctx, frameworkresource.ModifyPlanRequest{Plan: plan, State: state}, &resp)
+			d := resp.Diagnostics
+			if !tc.warn {
+				if len(d) != 0 {
+					t.Fatalf("unexpected diagnostics: %v", d)
+				}
+				return
+			}
+			if len(d) != 1 || d.WarningsCount() != 1 || !strings.Contains(d[0].Detail(), "secret_rotation_version") {
+				t.Fatalf("expected a version warning, got %v", d)
+			}
+			if attr, ok := d[0].(diag.DiagnosticWithPath); !ok || !attr.Path().Equal(path.Root("secret_rotation_overlap_seconds")) {
+				t.Fatalf("expected warning on overlap, got %v", d)
+			}
+		})
+	}
+}
 
 func TestSecretRotation(t *testing.T) {
 	t.Parallel()
@@ -30,7 +84,7 @@ func TestSecretRotation(t *testing.T) {
 			const expiry = "2026-12-31T12:00:00Z"
 			var mu sync.Mutex
 			var writes, keys []string
-			endpoint := map[string]any{"secret": nil, "previousSecretExpiresAt": nil}
+			endpoint := map[string]any{"origin": nil, "secret": nil, "previousSecretExpiresAt": nil}
 			if tc.kind == "kixel_webhook" {
 				endpoint["id"] = "h1"
 				endpoint["enabled"] = true
@@ -158,11 +212,17 @@ resource %q "test" {
 					Config:      config("one", "recording.ready", "secret_rotation_overlap_seconds = 0"),
 					ExpectError: regexp.MustCompile(`"secret_rotation_version" must be specified`),
 				},
+				{Config: config("one", "recording.ready", v4), ExpectError: regexp.MustCompile("Zero overlap is unsafe on creation")},
 				{Config: config("one", "recording.ready", v1), Check: check("initial", "one")},
-				{Config: config("two", "recording.failed", v1), Check: check("initial", "two")},
+				{Config: config("one", "recording.ready", v1+"\n  secret_rotation_overlap_seconds = 0"), ExpectError: regexp.MustCompile("Zero overlap requires a rotation")},
+				{Config: config("two", "recording.failed", v1), Check: check("initial", "two"),
+					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectUnknownValue(addr, tfjsonpath.New("origin")),
+					}}},
 				{
-					Config:           config("two", "recording.failed", v2),
-					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: rotating},
+					Config: config("two", "recording.failed", v2),
+					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: append(slices.Clone(rotating),
+						plancheck.ExpectKnownValue(addr, tfjsonpath.New("origin"), knownvalue.StringExact("https://two.example.com")))},
 					Check: resource.ComposeAggregateTestCheckFunc(check("second", "two"),
 						resource.TestCheckResourceAttr(addr, "previous_secret_expires_at", expiry)),
 				},
@@ -225,6 +285,88 @@ resource %q "test" {
 	}
 }
 
+func TestAuthEndpointCreatePreflight(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		status     int
+		body, want string
+	}{
+		{"existing", http.StatusOK, `{"origin":"https://live.example.com"}`, `https://live.example.com.*terraform\s+import\s+kixel_auth_endpoint\.<name>\s+p1`},
+		{"missing origin", http.StatusOK, `{}`, "Refusing to overwrite"},
+		{"read failed", http.StatusForbidden, `{"code":"forbidden","message":"read denied"}`, "read denied"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/v1/projects/p1/auth/endpoint" {
+					t.Errorf("unexpected %s %s", r.Method, r.URL)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			config := fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_auth_endpoint" "test" {
+  project_id = "p1"
+  url = "https://new.example.com"
+}`, server.URL+"/v1")
+			unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+				{Config: config, ExpectError: regexp.MustCompile("(?s)" + tc.want)},
+			}})
+		})
+	}
+}
+
+func TestWebhookMissingCreateSecret(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		want       string
+	}{
+		{"omitted", `{"id":"h1"}`, http.StatusNoContent, `new webhook has\s+been removed`},
+		{"empty", `{"id":"h1","secret":""}`, http.StatusForbidden, `Cleanup failed for\s+webhook "h1".*delete denied`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var requests []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				requests = append(requests, r.Method+" "+r.URL.Path)
+				if r.Method == http.MethodPost {
+					w.WriteHeader(http.StatusCreated)
+					_, _ = io.WriteString(w, tc.body)
+					return
+				}
+				w.WriteHeader(tc.status)
+				if tc.status == http.StatusForbidden {
+					_, _ = io.WriteString(w, `{"code":"forbidden","message":"delete denied"}`)
+				}
+			}))
+			defer server.Close()
+			config := fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_webhook" "test" {
+  project_id = "p1"
+  url = "https://hooks.example.com"
+  events = ["recording.ready"]
+}`, server.URL+"/v1")
+			unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+				{Config: config, ExpectError: regexp.MustCompile("(?s)omitted the one-time webhook secret.*" + tc.want)},
+			}})
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(requests, []string{"POST /v1/projects/p1/webhooks", "DELETE /v1/projects/p1/webhooks/h1"}) {
+				t.Fatalf("unexpected requests: %v", requests)
+			}
+		})
+	}
+}
+
 // The singleton can disappear after a plan. A PUT then returns a new one-time
 // secret even though Terraform planned to keep the old one.
 func TestAuthEndpointRecreatedDuringUpdateRetry(t *testing.T) {
@@ -262,6 +404,10 @@ func TestAuthEndpointRecreatedDuringUpdateRetry(t *testing.T) {
 				secret = pointer("recreated")
 			}
 		case http.MethodGet:
+			if timeout == nil {
+				_, _ = io.WriteString(w, `{"origin":null}`)
+				return
+			}
 		case http.MethodDelete:
 			w.WriteHeader(http.StatusNoContent)
 			return
