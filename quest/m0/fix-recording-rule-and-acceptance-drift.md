@@ -1,13 +1,12 @@
-# [S] Fix recording-rule format/plan bugs, rotation acceptance, and README drift
+# [S] Fix recording-rule format/drain bugs, rotation acceptance, and README drift
 
 ## Goal
 
-Fix three pre-`v0.1.0` recording-rule bugs introduced in PRs #52, #62, and #63
-(decode wire `format` and fail loud on unsupported destinations, stop stamping
-stale `updated_at` onto planned replacements, and report disabled-rule state on
-all `force_destroy` drain failures), add live staging secret-rotation coverage
-to `TestAccWebhook`, and bring `README.md` into sync with the consolidated
-CI/local check setup (closing #56).
+Fix two pre-`v0.1.0` recording-rule bugs introduced in PRs #52 and #63 (decode
+wire `format` and fail loud on unsupported destinations, and report
+disabled-rule state on every `force_destroy` failure after disabling), add live
+staging secret-rotation verification to `TestAccWebhook`, and bring `README.md`
+into sync with the consolidated CI/local check setup (closing #56).
 
 Non-goals: expanding the `v0.1.0` HCL schema (no `archive.bucket_id`, `name`, or
 `description`), normalizing `created_at` or `public_jwk` client-side in the
@@ -52,41 +51,44 @@ Implementation:
       with `bucketId == nil`, empty `format`, or an unknown future format) adds
       an error diagnostic naming the unsupported format/bucket combination and
       returns without writing corrupt state in `Create`, `Read`, and `Update`.
+    - In `Create`, if `POST /recording/rules` returned an unsupported
+      format/bucket combination, attempt `DELETE /recording/rules/{id}` when an
+      ID was returned (matching `webhookResource.Create`) and name the rule ID
+      plus any cleanup failure in the diagnostic so a live rule is not orphaned.
+    - In `Read`, include concrete recovery guidance in the error diagnostic
+      (switch the rule back outside Terraform, upgrade the provider, or remove
+      it from state with `terraform state rm`) so a single out-of-band rule in a
+      future format does not leave refresh/plan/destroy with a dead-end error.
   - Guard `recordingRuleModel.destination()` defensively when both `m.Archive`
     and `m.HLS` are nil instead of dereferencing `m.Archive.RetentionDays`.
   - Add offline unit/protocol tests proving `format: "archive"` + non-null
     `bucketId`, `format: "hls"` + `bucketId: null`, and an unknown format fail
-    loud with a clear diagnostic.
-- **Prevent stale `updated_at` on planned replacements
-  (`internal/provider/recording_rule_resource.go`,
-  `internal/provider/recording_rule_resource_test.go`):**
-  - In `recordingRuleResource.ModifyPlan`, require
-    `planPrefix.Equal(statePrefix) && planProject.Equal(stateProject)` before
-    setting `updated_at` from prior state (matching `bucketResource.ModifyPlan`),
-    so changing or leaving unknown `prefix` or `project_id` keeps `updated_at`
-    unknown on replacement.
-  - Assert `plancheck.ExpectUnknownValue(addr, tfjsonpath.New("updated_at"))` on
-    replacement in `TestOfflineRecordingRuleReplacement`.
-- **Report disabled-rule side effect on all `force_destroy` drain failures
-  (`internal/provider/recording_rule_resource.go`,
+    loud with actionable diagnostics (including `Create` cleanup and `Read`
+    recovery guidance).
+- **Report disabled-rule side effect on all `force_destroy` failures after
+  disabling (`internal/provider/recording_rule_resource.go`,
   `internal/provider/recording_rule_resource_test.go`):**
   - In `recordingRuleResource.Delete` (`force_destroy = true`), once
-    `PATCH enabled=false` succeeds, every failure during
+    `PATCH enabled=false` succeeds, every subsequent failure—during
     `DELETE /recordings?rule=...` (not only `403 forbidden`, including
-    `invalid_state`, `5xx`, `402`, or zero-progress `deleted.Pending == 0`) must
-    tell the user that the rule was already disabled before recording deletion
-    failed, while keeping the `write:recording` + `write:recordings` grant hint
-    for `403` and preserving `API error: %s`.
-  - Add a non-`403` drain-failure case to
-    `TestOfflineRecordingRuleDeleteRefusalDiagnostics`.
-- **Add live staging secret-rotation acceptance coverage
+    `invalid_state`, `5xx`, `402`, or zero-progress `deleted.Pending == 0`) AND
+    during the final `DELETE /recording/rules/{id}`—must tell the user that the
+    rule was already disabled (and recording deletion may already be in
+    progress), while keeping the `write:recording` + `write:recordings` grant
+    hint for `403` and preserving `API error: %s`.
+  - Add offline tests in `TestOfflineRecordingRuleDeleteRefusalDiagnostics`
+    covering a non-`403` drain failure and a failure on the final rule `DELETE`
+    after disabling.
+- **Add live staging secret-rotation acceptance verification
   (`internal/provider/resources_test.go`):**
-  - Extend `TestAccWebhook` with an in-place secret-rotation step (setting
-    `secret_rotation_version` to `"v1"` then rotating to `"v2"` with a positive
-    `secret_rotation_overlap_seconds`, checking that `secret` rotates and
-    `previous_secret_expires_at` is set and produces an empty follow-up plan) so
-    live staging exercises `POST /v1/projects/{pid}/webhooks/{id}/rotate` and
-    catches `previousSecretExpiresAt` drift once
+  - Extend `TestAccWebhook` with an in-place secret-rotation sequence (set
+    `secret_rotation_version = "v1"`, rotate to `"v2"` with a positive
+    `secret_rotation_overlap_seconds`, verify `secret` changes and
+    `previous_secret_expires_at` is set), followed by an `ImportStateVerify`
+    step ignoring only `url`, `secret`, `secret_rotation_version`, and
+    `secret_rotation_overlap_seconds` so `previous_secret_expires_at` returned
+    by `POST /v1/projects/{pid}/webhooks/{id}/rotate` is compared verbatim
+    against `GET /v1/projects/{pid}/webhooks/{id}` once
     [moq-dev/moq.pro#7970](https://github.com/moq-dev/moq.pro/issues/7970) is
     deployed.
 - **Update `README.md` for consolidated CI/local checks (`README.md`):**
@@ -98,11 +100,11 @@ Implementation:
 
 Verification: `just ci` passes offline with race tests, lint, regenerated `docs/`
 and `examples/` drift checks, and `tools/validate-examples.sh`. Offline tests
-cover unsupported `RecordingRule.Format`/bucket combinations, unknown
-`updated_at` during recording-rule replacement, and non-`403` `force_destroy`
-drain errors. Live staging acceptance (`Tests` on `main` across Terraform and
-OpenTofu) verifies `TestAccProject`, `TestAccSigningKey`, and the new
-`TestAccWebhook` rotation step once
+cover unsupported `RecordingRule.Format`/bucket combinations (`Create` cleanup
+and `Read` recovery guidance) and non-`403` drain plus post-drain rule `DELETE`
+errors under `force_destroy`. Live staging acceptance (`Tests` on `main` across
+Terraform and OpenTofu) verifies `TestAccProject`, `TestAccSigningKey`, and the
+new `TestAccWebhook` rotation + `ImportStateVerify` step once
 [moq-dev/moq.pro#7970](https://github.com/moq-dev/moq.pro/issues/7970) is
 deployed to `api.kixel.wtf`.
 
