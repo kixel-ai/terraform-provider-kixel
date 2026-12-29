@@ -74,5 +74,4 @@ write-only bucket tests verify zero credentials stored in state and clean
 
 ## Related
 
-- [Simplify kixel_recording_rule schema to archive and hls blocks](/quest/m0/simplify-recording-rule-schema.md) - parallel pre-`v0.1.0` schema cleanup
 - [Polish Registry docs and validate examples for v0.1.0](/quest/m0/registry-docs-and-examples.md) - validates final `v0.1.0` examples and docs after schema cleanups land

@@ -151,8 +151,6 @@ func TestOfflineCredentialOnlyRotationSkipsPatch(t *testing.T) {
 
 // Exercise Terraform's actual plan/apply cycle, including a reference that
 // only resolves once the bucket is created and a retention-only reset.
-// Exercise Terraform's actual plan/apply cycle, including a reference that
-// only resolves once the bucket is created and a retention-only reset.
 func TestOfflineBucketAndRuleLifecycle(t *testing.T) {
 	const bucketAddr = "kixel_bucket.test"
 	const ruleAddr = "kixel_recording_rule.test"
@@ -163,7 +161,8 @@ func TestOfflineBucketAndRuleLifecycle(t *testing.T) {
 	patches := []map[string]any{
 		{"bucketId": nil, "format": "archive", "retentionDays": 30.0},
 		{"retentionDays": 7.0},
-		{"bucketId": "b", "format": "hls", "retentionDays": nil},
+		{"bucketId": "b", "format": "hls", "retentionDays": 7.0},
+		{"retentionDays": nil},
 	}
 	var rotated bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -211,7 +210,7 @@ func TestOfflineBucketAndRuleLifecycle(t *testing.T) {
 			for k, v := range body {
 				rule[k] = v
 			}
-			if len(patches) == 1 {
+			if len(patches) == 2 {
 				rule["refusal"] = map[string]any{"reason": "payment_required", "by": "source", "since": "refused"}
 			}
 			rule["updatedAt"] = fmt.Sprintf("revision-%d", len(patches))
@@ -251,24 +250,28 @@ resource "kixel_recording_rule" "test" {
 }
 `, server.URL+"/v1", secret, ruleConfig)
 	}
-	const byob = "bucket_id = kixel_bucket.test.id"
+	const byob = "hls = { bucket_id = kixel_bucket.test.id }"
 	hls := resource.ComposeAggregateTestCheckFunc(
-		resource.TestCheckResourceAttr(ruleAddr, "format", "hls"),
-		resource.TestCheckResourceAttrPair(ruleAddr, "bucket_id", bucketAddr, "id"),
-		resource.TestCheckNoResourceAttr(ruleAddr, "retention_days"),
+		resource.TestCheckResourceAttrPair(ruleAddr, "hls.bucket_id", bucketAddr, "id"),
+		resource.TestCheckNoResourceAttr(ruleAddr, "hls.retention_days"),
+		resource.TestCheckNoResourceAttr(ruleAddr, "archive.retention_days"),
 	)
+	importRule := resource.TestStep{ResourceName: ruleAddr, ImportState: true, ImportStateId: "p/r", ImportStateVerify: true}
 	update := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(ruleAddr, plancheck.ResourceActionUpdate)}}
 	steps := []resource.TestStep{
 		{Config: config("first", byob), Check: hls},
+		importRule,
 		{ResourceName: bucketAddr, ImportState: true, ImportStateId: "p/b", ImportStateVerify: true, ImportStateVerifyIgnore: []string{"access_key_id", "secret_access_key"}},
 		{Config: config("second", byob), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 			plancheck.ExpectResourceAction(bucketAddr, plancheck.ResourceActionUpdate), plancheck.ExpectResourceAction(ruleAddr, plancheck.ResourceActionNoop),
 		}}, Check: resource.TestCheckResourceAttr(bucketAddr, "credentials_updated_at", "rotated")},
-		{Config: config("second", "retention_days = 30"), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(ruleAddr, "format", "archive")},
-		{Config: config("second", ""), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
-			resource.TestCheckResourceAttr(ruleAddr, "retention_days", "7"),
-			resource.TestCheckResourceAttr(ruleAddr, "refusal.reason", "payment_required"),
+		{Config: config("second", "archive = { retention_days = 30 }"), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(ruleAddr, "archive.retention_days", "30"),
+			resource.TestCheckNoResourceAttr(ruleAddr, "hls.bucket_id"),
 		)},
+		importRule,
+		{Config: config("second", "archive = {}"), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(ruleAddr, "archive.retention_days", "7")},
+		{Config: config("second", "hls = { bucket_id = kixel_bucket.test.id, retention_days = 7 }"), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(ruleAddr, "hls.retention_days", "7")},
 		{Config: config("second", byob), ConfigPlanChecks: update, Check: hls},
 	}
 	for _, edit := range [][2]string{{"s3.example.com", "s3.example.org"}, {`bucket = "recordings"`, `bucket = "other"`}, {`region = "us"`, `region = "eu"`}} {
