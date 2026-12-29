@@ -5,16 +5,12 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
-	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setdefault"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
@@ -50,22 +46,14 @@ func (r *publicAccessResource) Schema(_ context.Context, _ resource.SchemaReques
 			Optional:            true,
 			Computed:            true,
 			Default:             setdefault.StaticValue(stringSet(nil)),
-			Validators: []validator.Set{
-				setvalidator.SizeAtMost(20),
-				setvalidator.ValueStringsAre(publicPrefixValidator{}),
-			},
 		}
 	}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Anonymous publish and subscribe access for a project. Each prefix covers itself and its subtree. This is a per-project singleton; destroying it clears all public access prefixes.",
 		Attributes: map[string]schema.Attribute{
-			"project_id": schema.StringAttribute{
-				MarkdownDescription: "The project's immutable ID. Changing this replaces the resource.",
-				Required:            true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
-			},
-			"publish":   prefixes("Prefixes anyone may publish to (at most 20; each up to 256 bytes without leading/trailing `/`, empty segments, `*` wildcards, or control characters). Defaults to `[]`."),
-			"subscribe": prefixes("Prefixes anyone may subscribe to (at most 20; each up to 256 bytes without leading/trailing `/`, empty segments, `*` wildcards, or control characters). Defaults to `[]`."),
+			"project_id": projectIDAttribute(),
+			"publish":    prefixes("Prefixes anyone may publish to (at most 20; each up to 256 bytes without leading/trailing `/`, empty segments, `*` wildcards, or control characters). Defaults to `[]`."),
+			"subscribe":  prefixes("Prefixes anyone may subscribe to (at most 20; each up to 256 bytes without leading/trailing `/`, empty segments, `*` wildcards, or control characters). Defaults to `[]`."),
 		},
 	}
 }
@@ -200,12 +188,12 @@ func (r *sessionLimitsResource) Metadata(_ context.Context, req resource.Metadat
 
 func (r *sessionLimitsResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	limit := func(description string) schema.Int64Attribute {
-		return schema.Int64Attribute{MarkdownDescription: description, Optional: true, Validators: []validator.Int64{int64validator.Between(1, 1_000_000)}}
+		return schema.Int64Attribute{MarkdownDescription: description, Optional: true}
 	}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Per-project limits on live sessions held by one token or one remote address. Null is unlimited. This is a per-project singleton; destroying it resets both limits to unlimited.",
 		Attributes: map[string]schema.Attribute{
-			"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID. Changing this replaces the resource.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
+			"project_id": projectIDAttribute(),
 			"token":      limit("Maximum live sessions one media token may hold on each relay (1 to 1,000,000), or null for unlimited."),
 			"remote":     limit("Maximum live sessions one remote address may hold on each relay (1 to 1,000,000), or null for unlimited."),
 		},
@@ -375,19 +363,18 @@ func (r *authEndpointResource) Schema(_ context.Context, _ resource.SchemaReques
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "The HTTPS endpoint that authorizes tokenless sessions for a project.\n\nThis is a per-project singleton. Never use `create_before_destroy` because replacement can delete the live endpoint. Change `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures, or set `secret_rotation_overlap_seconds = 0` when rotating after a leak.",
 		Attributes: map[string]schema.Attribute{
-			"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID. Changing this replaces the resource.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
+			"project_id": projectIDAttribute(),
 			"url": schema.StringAttribute{
 				MarkdownDescription: "HTTPS URL on a public hostname (up to 2000 characters, without userinfo, IP literal, private host, or fragment). Sensitive because its path or query may carry a credential.",
 				Required:            true,
 				Sensitive:           true,
-				Validators:          []validator.String{authEndpointURLValidator{}},
+				Validators:          []validator.String{trimmedURL},
 			},
 			"timeout_ms": schema.Int64Attribute{
 				MarkdownDescription: "How long an edge waits for the endpoint, in milliseconds (100 to 10000). Defaults to `5000`.",
 				Optional:            true,
 				Computed:            true,
 				Default:             int64default.StaticInt64(authEndpointDefaultTimeoutMs),
-				Validators:          []validator.Int64{int64validator.Between(100, 10_000)},
 			},
 			"origin": schema.StringAttribute{MarkdownDescription: "The normalized URL origin returned by the API.", Computed: true},
 		},

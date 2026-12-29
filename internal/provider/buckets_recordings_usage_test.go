@@ -26,6 +26,15 @@ import (
 )
 
 func TestBucketEndpointCanonicalization(t *testing.T) {
+	const origin = "https://s3.example.com"
+	for _, other := range []string{
+		"http://s3.example.com", "https://user@s3.example.com",
+		origin + "/key", origin + "//", origin + "?query", origin + "#fragment",
+	} {
+		if sameBucketOrigin(origin, other) {
+			t.Errorf("unexpectedly treated %q as %q", other, origin)
+		}
+	}
 	tests := []struct {
 		name string
 		in   string
@@ -36,6 +45,8 @@ func TestBucketEndpointCanonicalization(t *testing.T) {
 		{name: "default port", in: "https://S3.EXAMPLE.COM:443/", out: "https://s3.example.com"},
 		{name: "padded default port", in: "https://s3.example.com:0443", out: "https://s3.example.com"},
 		{name: "custom port", in: "https://s3.example.com:9443", out: "https://s3.example.com:9443"},
+		{name: "absolute domain", in: "https://S3.EXAMPLE.COM./", out: "https://s3.example.com."},
+		{name: "international domain", in: "https://bücher.example/", out: "https://xn--bcher-kva.example"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -81,54 +92,6 @@ func TestSimplifiedSchemas(t *testing.T) {
 		if !ok || !attribute.Optional || !attribute.Computed || attribute.Default == nil {
 			t.Fatalf("%s schema = %#v", name, attribute)
 		}
-	}
-}
-
-func TestOfflineRecordingRuleValidation(t *testing.T) {
-	server, err := factories["kixel"]()
-	if err != nil {
-		t.Fatal(err)
-	}
-	schemas, err := server.GetProviderSchema(t.Context(), &tfprotov6.GetProviderSchemaRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name   string
-		fields map[string]any
-		want   string
-	}{
-		{"managed", map[string]any{"retention_days": 30}, ""},
-		{"HLS arbitrary days", map[string]any{"bucket_id": "b", "retention_days": 2}, ""},
-		{"HLS maximum", map[string]any{"bucket_id": "b", "retention_days": 3650}, ""},
-		{"HLS above maximum", map[string]any{"bucket_id": "b", "retention_days": 3651}, "3650"},
-		{"unknown bucket", map[string]any{"bucket_id": tftypes.UnknownValue, "retention_days": 2}, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := schemas.ResourceSchemas["kixel_recording_rule"]
-			values := map[string]tftypes.Value{}
-			tc.fields["project_id"] = "p"
-			for _, a := range s.Block.Attributes {
-				values[a.Name] = tftypes.NewValue(a.ValueType(), tc.fields[a.Name])
-			}
-			config, err := tfprotov6.NewDynamicValue(s.ValueType(), tftypes.NewValue(s.ValueType(), values))
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp, err := server.ValidateResourceConfig(t.Context(), &tfprotov6.ValidateResourceConfigRequest{TypeName: "kixel_recording_rule", Config: &config})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var errors string
-			for _, d := range resp.Diagnostics {
-				if d.Severity == tfprotov6.DiagnosticSeverityError {
-					errors += d.Summary + " " + d.Detail
-				}
-			}
-			if (tc.want == "" && errors != "") || !strings.Contains(errors, tc.want) {
-				t.Fatalf("want %q, got %q", tc.want, errors)
-			}
-		})
 	}
 }
 
@@ -316,7 +279,7 @@ func testBucketFailedRotation(t *testing.T, patch bool) {
 	state := nullResourceState(t, s)
 	old := bucketResourceModel{
 		ProjectID: types.StringValue("p"), ID: types.StringValue("b"),
-		Endpoint: types.StringValue("https://s3.example.com"), Bucket: types.StringValue("recordings"),
+		Endpoint: canonicalOriginValue{types.StringValue("https://s3.example.com")}, Bucket: types.StringValue("recordings"),
 		Region: types.StringValue("us"), Prefix: types.StringValue("old/"), Readable: types.BoolValue(false),
 		CredentialsVersion: types.StringValue("v1"), CredentialsUpdatedAt: types.StringValue("old"),
 		CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("old"),
@@ -601,7 +564,9 @@ resource "kixel_recording_rule" "test" {
 		{ResourceName: bucketAddr, ImportState: true, ImportStateId: "p/b", ImportStateVerify: true},
 		{Config: config(unversioned, byob), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
 		{Config: config(patchedConfig, byob), ConfigPlanChecks: keepTimestamp, Check: resource.TestCheckResourceAttr(bucketAddr, "updated_at", "patched")},
-		{Config: config(second, byob), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+		// An equivalent endpoint spelling must not hide a rotation or force replacement.
+		{Config: strings.Replace(config(second, byob), "s3.example.com", "S3.EXAMPLE.COM:443/", 1), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+			plancheck.ExpectUnknownValue(bucketAddr, tfjsonpath.New("updated_at")),
 			plancheck.ExpectUnknownValue(bucketAddr, tfjsonpath.New("credentials_updated_at")),
 			plancheck.ExpectResourceAction(bucketAddr, plancheck.ResourceActionUpdate), plancheck.ExpectResourceAction(ruleAddr, plancheck.ResourceActionNoop),
 		}}, Check: resource.ComposeAggregateTestCheckFunc(noKeys, resource.TestCheckResourceAttr(bucketAddr, "credentials_updated_at", "rotated"), resource.TestCheckResourceAttr(bucketAddr, "credentials_version", "v2"))},
@@ -748,4 +713,46 @@ resource "kixel_recording_rule" "test" {
 			{Config: config(true), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
 		},
 	})
+}
+
+func TestBucketOriginPlans(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		case http.MethodPost, http.MethodGet:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"b","endpoint":"https://s3.example.com","bucket":"recordings","region":"","prefix":"","readable":false,"createdAt":"created","updatedAt":"updated","credentialsUpdatedAt":"rotated"}`))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer server.Close()
+	config := func(endpoint string) string {
+		return fmt.Sprintf(`provider "kixel" {
+  token = "kixel_test"
+  endpoint = %q
+}
+resource "kixel_bucket" "test" {
+  project_id = "p"
+  endpoint = %q
+  bucket = "recordings"
+  access_key_id = "key"
+  secret_access_key = "secret"
+}`, server.URL+"/v1", endpoint)
+	}
+	const addr = "kixel_bucket.test"
+	const original = "https://S3.EXAMPLE.COM:443/"
+	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: config(original), Check: resource.TestCheckResourceAttr(addr, "endpoint", original)},
+		{Config: config("https://s3.example.com"), PlanOnly: true, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPostRefresh: []plancheck.PlanCheck{
+			plancheck.ExpectEmptyPlan(),
+			plancheck.ExpectKnownValue(addr, tfjsonpath.New("updated_at"), knownvalue.StringExact("updated")),
+			plancheck.ExpectKnownValue(addr, tfjsonpath.New("credentials_updated_at"), knownvalue.StringExact("rotated")),
+		}}},
+		{Config: config("https://s3.example.com:9443"), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPostRefresh: []plancheck.PlanCheck{
+			plancheck.ExpectResourceAction(addr, plancheck.ResourceActionReplace),
+		}}},
+	}})
 }

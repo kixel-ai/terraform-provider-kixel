@@ -85,12 +85,7 @@ shows all offline CLI tests executing concurrently (`=== PAUSE` / `=== CONT`),
 `<0.01s`, and running `env PATH=/usr/bin:/bin go test ./internal/provider/`
 fails immediately in `TestMain` without downloading Terraform.
 
-## Required
-
-- [Eliminate redundant CI/local check work and bound agent concurrency](/quest/m0/fast-ci-and-local-checks.md) - installs Terraform in CI `build` and `just check` before `TestMain` fails loud on missing `terraform`
-
 ## Related
 
 - [Simplify kixel_recording_rule schema to archive and hls blocks](/quest/m0/simplify-recording-rule-schema.md) - benefits from splitting `buckets_recordings_usage_test.go` into `recording_rule_resource_test.go`
-- [Prune policy and enum validators to drift traps only](/quest/m0/prune-policy-validators.md) - touches validator tests across `internal/provider/`
 - [Anchor internal/client and mock tests to the /v1 OpenAPI 3.1 spec](/quest/m1/openapi-contract-alignment.md) - consolidates the offline mock handlers post-`v0.1.0`

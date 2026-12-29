@@ -35,7 +35,7 @@ output "webhook_secret" {
 ### Required
 
 - `events` (Set of String) Events to deliver, one or more of `broadcast.started`, `broadcast.ended`, `recording.started`, `recording.ready`, `recording.failed`, or `recording.deleted`.
-- `project_id` (String) The project's immutable ID. Changing this replaces the webhook.
+- `project_id` (String) The project's immutable ID. Changing this replaces the resource.
 - `url` (String, Sensitive) HTTPS URL on a public hostname (up to 2000 characters, without userinfo, IP literal, private host, or fragment). Sensitive because it may carry a credential.
 
 ### Optional

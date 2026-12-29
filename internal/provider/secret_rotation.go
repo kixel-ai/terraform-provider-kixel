@@ -31,7 +31,6 @@ func addSecretRotation(attrs map[string]schema.Attribute) {
 		MarkdownDescription: "How long to sign with both secrets on the next rotation (0 to 604800 seconds). Requires `secret_rotation_version`. Omit for the API default of 86400 seconds, or set to 0 for immediate cutover after a leak. Changing only the overlap does not rotate the secret.",
 		Optional:            true,
 		Validators: []validator.Int64{
-			int64validator.Between(0, 604_800),
 			int64validator.AlsoRequires(path.MatchRoot("secret_rotation_version")),
 		},
 	}
