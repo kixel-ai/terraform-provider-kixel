@@ -25,7 +25,6 @@ EOF
 
 validate_module() {
 	local module=$1
-	TF_CLI_CONFIG_FILE="$root/terraformrc" terraform -chdir="$module" init -backend=false -input=false >/dev/null
 	TF_CLI_CONFIG_FILE="$root/terraformrc" terraform -chdir="$module" validate
 }
 
