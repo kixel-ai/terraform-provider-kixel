@@ -58,6 +58,7 @@ func (r *bucketResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				MarkdownDescription: "HTTPS S3 origin on a public ASCII/punycode hostname (up to 2000 characters, without credentials, IP literal, path, query, or fragment). Changing the origin replaces the bucket. Hostname case, a trailing `/`, and the default port `:443` make no difference.",
 				Required:            true,
 				CustomType:          canonicalOriginType{},
+				Validators:          []validator.String{trimmedURL},
 				PlanModifiers:       []planmodifier.String{canonicalOriginPlanModifier{}},
 			},
 			"bucket": schema.StringAttribute{
@@ -68,7 +69,8 @@ func (r *bucketResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			},
 			"prefix": schema.StringAttribute{
 				MarkdownDescription: "Object key prefix (up to 256 characters, empty or `/`-separated segments of letters, digits, `.`, `_`, `=`, and `-` ending in `/`). Defaults to `\"\"`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""),
-				Validators: []validator.String{stringvalidator.RegexMatches(regexp.MustCompile(`^$|/$`), "must be empty or end in /")},
+				// The API strips outer slashes, then appends one slash to nonempty prefixes.
+				Validators: []validator.String{stringvalidator.RegexMatches(regexp.MustCompile(`^$|^[^/](?:.*[^/])?/$`), "must be empty or have no leading slash and exactly one trailing /")},
 			},
 			"readable": schema.BoolAttribute{MarkdownDescription: "Whether playback may read recordings from this bucket. Defaults to `false`. Cannot be disabled while a recording or transcription still requires read access.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
 			"access_key_id": schema.StringAttribute{

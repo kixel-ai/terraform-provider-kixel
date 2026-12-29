@@ -12,7 +12,12 @@ import (
 )
 
 // trimmedStringValidator rejects values that the API would trim.
-type trimmedStringValidator struct{ name string }
+type trimmedStringValidator struct {
+	name string
+	url  bool
+}
+
+var trimmedURL = trimmedStringValidator{name: "URL", url: true}
 
 func (v trimmedStringValidator) Description(context.Context) string {
 	return v.name + " must already be trimmed"
@@ -24,8 +29,12 @@ func (v trimmedStringValidator) ValidateString(_ context.Context, req validator.
 	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
 		return
 	}
-	if req.ConfigValue.ValueString() != strings.TrimSpace(req.ConfigValue.ValueString()) {
+	value := req.ConfigValue.ValueString()
+	if value != strings.TrimSpace(value) {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid "+v.name, "The value must not have leading or trailing whitespace.")
+	} else if v.url && strings.ContainsAny(value, "\t\r\n") {
+		// The API's URL parser silently removes these even inside a URL.
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid URL", "The URL must not contain tabs or newlines.")
 	}
 }
 

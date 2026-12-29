@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -88,24 +89,23 @@ func projectPath(pid string, rest ...string) string {
 	return p
 }
 
-func normalizeOrigin(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return strings.TrimRight(strings.ToLower(raw), "/")
-	}
-	scheme := strings.ToLower(u.Scheme)
+func normalizeOrigin(u *url.URL) (string, error) {
 	host := strings.ToLower(u.Hostname())
-	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	} else if ascii, err := idna.Lookup.ToASCII(host); err == nil {
 		host = ascii
 	}
-	port := u.Port()
-	if port == "443" {
-		port = ""
+	if port := u.Port(); port != "" {
+		number, err := strconv.ParseUint(port, 10, 16)
+		if err != nil {
+			return "", err
+		}
+		if number != 443 || u.Scheme != "https" {
+			host += ":" + strconv.FormatUint(number, 10)
+		}
 	}
-	if port != "" {
-		host += ":" + port
-	}
-	return scheme + "://" + host
+	return u.Scheme + "://" + host, nil
 }
 
 // withheldURL preserves a configured URL when the API intentionally returns
@@ -126,5 +126,10 @@ func withheld(full types.String, read string) bool {
 	}
 	u, err := url.Parse(full.ValueString())
 	r, readErr := url.Parse(read)
-	return err == nil && readErr == nil && r.Path == "" && r.RawQuery == "" && r.Fragment == "" && normalizeOrigin(u.Scheme+"://"+u.Host) == normalizeOrigin(read)
+	if err != nil || readErr != nil || r.Path != "" || r.RawQuery != "" || r.Fragment != "" {
+		return false
+	}
+	knownOrigin, err := normalizeOrigin(u)
+	readOrigin, readErr := normalizeOrigin(r)
+	return err == nil && readErr == nil && knownOrigin == readOrigin
 }

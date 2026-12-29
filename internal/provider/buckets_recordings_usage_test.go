@@ -45,6 +45,8 @@ func TestBucketEndpointCanonicalization(t *testing.T) {
 		{name: "default port", in: "https://S3.EXAMPLE.COM:443/", out: "https://s3.example.com"},
 		{name: "padded default port", in: "https://s3.example.com:0443", out: "https://s3.example.com"},
 		{name: "custom port", in: "https://s3.example.com:9443", out: "https://s3.example.com:9443"},
+		{name: "absolute domain", in: "https://S3.EXAMPLE.COM./", out: "https://s3.example.com."},
+		{name: "international domain", in: "https://bücher.example/", out: "https://xn--bcher-kva.example"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

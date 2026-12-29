@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -22,20 +21,7 @@ func canonicalBucketEndpoint(raw string) (string, error) {
 		strings.ContainsAny(raw, "?#") || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
 		return "", fmt.Errorf("expected an HTTPS origin")
 	}
-	host := strings.ToLower(u.Hostname())
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	}
-	if port := u.Port(); port != "" {
-		number, err := strconv.ParseUint(port, 10, 16)
-		if err != nil {
-			return "", err
-		}
-		if number != 443 {
-			host += ":" + strconv.FormatUint(number, 10)
-		}
-	}
-	return "https://" + host, nil
+	return normalizeOrigin(u)
 }
 
 func sameBucketOrigin(a, b string) bool {

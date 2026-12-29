@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setdefault"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
@@ -367,6 +368,7 @@ func (r *authEndpointResource) Schema(_ context.Context, _ resource.SchemaReques
 				MarkdownDescription: "HTTPS URL on a public hostname (up to 2000 characters, without userinfo, IP literal, private host, or fragment). Sensitive because its path or query may carry a credential.",
 				Required:            true,
 				Sensitive:           true,
+				Validators:          []validator.String{trimmedURL},
 			},
 			"timeout_ms": schema.Int64Attribute{
 				MarkdownDescription: "How long an edge waits for the endpoint, in milliseconds (100 to 10000). Defaults to `5000`.",

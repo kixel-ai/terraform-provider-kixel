@@ -92,8 +92,8 @@ func TestKeysWebhooksValidationAndOrigins(t *testing.T) {
 	if !reflect.DeepEqual(a, b) {
 		t.Fatalf("JSON and base64 JWK differ: %#v %#v", a, b)
 	}
-	if got := normalizeOrigin("HTTPS://Relay.Example.com:443"); got != "https://relay.example.com" {
-		t.Fatalf("origin: %q", got)
+	if !withheld(types.StringValue("HTTPS://Relay.Example.com:443/path"), "https://relay.example.com") {
+		t.Fatal("expected equivalent origins")
 	}
 	known := types.StringValue("https://hooks.example.com/path?token=x")
 	if !withheld(known, "https://hooks.example.com:443") {

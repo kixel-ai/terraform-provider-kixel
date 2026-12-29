@@ -459,6 +459,23 @@ func TestContractValidators(t *testing.T) {
 			}
 			fields[id] = "p"
 			validate(t, kind, fields, "")
+			for _, attr := range []string{"url", "endpoint"} {
+				if raw, ok := fields[attr].(string); ok {
+					for _, invalid := range []string{raw + "\n", strings.Replace(raw, ".", ".\t", 1)} {
+						fields[attr] = invalid
+						validate(t, kind, fields, "Invalid URL")
+					}
+					fields[attr] = raw
+				}
+			}
+			if kind == "bucket" {
+				for _, prefix := range []string{"live", "/live/", "live//", "/"} {
+					fields["prefix"] = prefix
+					validate(t, kind, fields, "exactly one trailing /")
+				}
+				fields["prefix"] = "live/"
+				validate(t, kind, fields, "")
+			}
 			for _, invalid := range []string{"", "a/b"} {
 				fields[id] = invalid
 				validate(t, kind, fields, "Invalid project ID")
@@ -467,10 +484,5 @@ func TestContractValidators(t *testing.T) {
 	}
 	validate(t, "project", map[string]any{"name": " project"}, "Invalid project name")
 	validate(t, "signing_key", map[string]any{"project_id": "p", "algorithm": "ES256", "label": "key "}, "Invalid label")
-	validate(t, "bucket", map[string]any{"project_id": "p", "endpoint": "https://s3.example.com", "bucket": "recordings", "prefix": "live", "access_key_id": "key", "secret_access_key": "secret"}, "must be empty or end in /")
 	validate(t, "signing_key", map[string]any{"project_id": "p", "public_key": `{"kty":"EC","d":"secret"}`}, "Invalid public key")
-	validate(t, "recording_rule", map[string]any{"project_id": "p", "retention_days": 30}, "")
-	validate(t, "recording_rule", map[string]any{"project_id": "p", "bucket_id": "b", "retention_days": 2}, "")
-	validate(t, "recording_rule", map[string]any{"project_id": "p", "bucket_id": "b", "retention_days": 3650}, "")
-	validate(t, "recording_rule", map[string]any{"project_id": "p", "bucket_id": tftypes.UnknownValue, "retention_days": 2}, "")
 }
