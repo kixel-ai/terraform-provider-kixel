@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -295,7 +296,7 @@ resource "kixel_webhook" "test" {
   events                          = [%s]
   enabled                         = %t
   secret_rotation_version         = %q
-  secret_rotation_overlap_seconds = 86400
+  secret_rotation_overlap_seconds = 3600
 }
 `, project, events, enabled, version)
 	}
@@ -353,7 +354,20 @@ resource "kixel_webhook" "test" {
 						}
 						return nil
 					}),
-					resource.TestCheckResourceAttrSet("kixel_webhook.test", "previous_secret_expires_at"),
+					resource.TestCheckResourceAttrWith("kixel_webhook.test", "previous_secret_expires_at", func(v string) error {
+						expires, err := time.Parse(time.RFC3339Nano, v)
+						if err != nil {
+							return fmt.Errorf("previous secret expiry is not RFC 3339: %w", err)
+						}
+						remaining := time.Until(expires)
+						// Allow the full 15-minute acceptance test budget (just acc and Tests)
+						// for elapsed time and clock skew, well clear of the API's 24-hour default.
+						const tolerance = 15 * time.Minute
+						if remaining < time.Hour-tolerance || remaining > time.Hour+tolerance {
+							return fmt.Errorf("previous secret expiry is %s from now, want about one hour", remaining)
+						}
+						return nil
+					}),
 				),
 			},
 			// Import must reproduce the expiry from the rotation response verbatim.

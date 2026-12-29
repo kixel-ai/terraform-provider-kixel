@@ -215,7 +215,7 @@ func (r *recordingRuleResource) Read(ctx context.Context, req resource.ReadReque
 		return
 	}
 	if diags := ruleState(&state, &out); diags.HasError() {
-		resp.Diagnostics.AddError("Reading recording rule", diags[0].Detail()+" Switch the rule back to a supported destination outside Terraform, upgrade to a provider that supports it, or remove the resource from state with terraform state rm <resource-address>.")
+		resp.Diagnostics.AddError("Reading recording rule", diags[0].Detail()+ruleRecovery)
 		return
 	}
 	if state.ForceDestroy.IsNull() {
@@ -266,8 +266,8 @@ func (r *recordingRuleResource) Update(ctx context.Context, req resource.UpdateR
 		addRuleAPIError(&resp.Diagnostics, "Updating recording rule", err, plan.Transcribe.ValueBool())
 		return
 	}
-	resp.Diagnostics.Append(ruleState(&plan, &out)...)
-	if resp.Diagnostics.HasError() {
+	if diags := ruleState(&plan, &out); diags.HasError() {
+		resp.Diagnostics.AddError("Updating recording rule", "The API accepted the update, but Terraform state was left unchanged. "+diags[0].Detail()+ruleRecovery)
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -326,6 +326,8 @@ func (r *recordingRuleResource) ImportState(ctx context.Context, req resource.Im
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), parts[0])...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), parts[1])...)
 }
+
+const ruleRecovery = " Switch the rule back to a supported destination outside Terraform or upgrade to a provider that supports it. If the resource is already in state, you can also remove it with terraform state rm <resource-address>."
 
 func ruleState(m *recordingRuleModel, rule *client.RecordingRule) diag.Diagnostics {
 	retention := types.Int64PointerValue(rule.RetentionDays)

@@ -184,7 +184,7 @@ func TestOfflineRecordingRuleUnsupportedFormatDiagnostics(t *testing.T) {
 			}
 			read := &frameworkresource.ReadResponse{State: state}
 			r.Read(t.Context(), frameworkresource.ReadRequest{State: state}, read)
-			check(read.Diagnostics, "outside Terraform", "upgrade", "terraform state rm")
+			check(read.Diagnostics, "outside Terraform", "upgrade", "already in state", "terraform state rm")
 			if !read.State.Raw.Equal(state.Raw) {
 				t.Error("read overwrote prior state")
 			}
@@ -194,7 +194,7 @@ func TestOfflineRecordingRuleUnsupportedFormatDiagnostics(t *testing.T) {
 			}
 			update := &frameworkresource.UpdateResponse{State: state}
 			r.Update(t.Context(), frameworkresource.UpdateRequest{Plan: plan, State: state}, update)
-			check(update.Diagnostics)
+			check(update.Diagnostics, "API accepted the update", "state was left unchanged", "outside Terraform")
 			if !update.State.Raw.Equal(state.Raw) {
 				t.Error("update overwrote prior state")
 			}
