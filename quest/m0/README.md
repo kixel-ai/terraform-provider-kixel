@@ -1,10 +1,10 @@
-# m0: OpenAPI-anchored `v0.1.0` on frozen `/v1` and registry publish
+# m0: Mechanically verified `v0.1.0` on frozen `/v1` and registry publish
 
 ## Goal
 
-Bring the lean, project-scoped `v0.1.0` provider, OpenAPI 3.1-generated HTTP
-client types, unified OpenAPI-validated test suite, Registry docs/examples, and
-CI onto the frozen `/v1` contract (including pre-freeze signing-key `custody`,
-`scope`, `jwk`, and `enabled`) with deterministic dual-CLI offline checks,
-green staging acceptance runs on Terraform and OpenTofu, and the published
-`v0.1.0` registry release.
+Bring the `v0.1.0` provider onto the frozen `/v1` contract with compile-time
+typed OpenAPI wire bindings, fuzz/property/lifecycle fault proofs, schema-derived
+`llms.txt` + OpenAPI route coverage + cold-start HCL evals, complete live
+staging acceptance on Terraform and OpenTofu, gated `release.yml` publishing,
+pre-freeze signing-key alignment (`custody`, `scope`, `jwk`, `enabled`), and
+the signed `v0.1.0` registry release.

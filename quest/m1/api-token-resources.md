@@ -2,18 +2,28 @@
 
 ## Goal
 
-Eliminate the remaining static credential click-ops in the Kixel dashboard after
-`v0.1.0` by managing least-privilege project API tokens (`kixel_project_token`),
-organization CI/automation tokens (`kixel_org_token`), and organization metadata
-lookups (`data.kixel_org`) declaratively over the frozen `/v1` token and org
-endpoints.
+Eliminate static API-credential click-ops in the Kixel dashboard by managing
+least-privilege project API tokens (`kixel_project_token`), organization
+CI/automation tokens (`kixel_org_token`), and organization metadata lookups
+(`data.kixel_org`) declaratively over the `/v1` token and org endpoints.
 
 Non-goals: managing personal account tokens (`/v1/security/tokens`),
 interactive email invitations (`/v1/orgs/{oid}/invites`), org billing settings
-(defer until demand warrants), or media/AI pipeline rules (wait for
-`moq-dev/moq.pro`'s `quest/m2/pipelines-spike.md` to settle `/v1` route shapes).
+(tracked separately in
+[org-billing-settings-resource.md](/quest/m1/org-billing-settings-resource.md)),
+or media/AI pipeline rules (wait for `moq-dev/moq.pro`'s
+`quest/m2/pipelines-spike.md` to settle `/v1` route shapes).
 
 ## Plan
+
+Decided 2026-12-29 (`quest-plan`, maintainer):
+
+- ✅ Decouple this quest from
+  [publish-v0-1-0.md](/quest/m0/publish-v0-1-0.md) so API token provisioning
+  lands as soon as merged
+  [moq-dev/moq.pro#7997](https://github.com/moq-dev/moq.pro/pull/7997) deploys
+  instead of idling behind `v0.1.0` registry tagging. (Rejected: keeping
+  `publish-v0-1-0.md` in `## Required`.)
 
 Decided 2026-12-29 (`quest-plan`, delegated maintainer follow-up):
 
@@ -59,14 +69,17 @@ Implementation:
       (project-relative path patterns such as `recordings`, `keys`).
     - `write`: Optional, Computed, Set of String, `Default: []`, `RequiresReplace`
       (project-relative path patterns such as `keys/*/token`, `webhooks`). Let
-      `/v1`'s route-table validator (`api-token-permission-validation.md`) own
+      `/v1`'s route-table validator (`moq-dev/moq.pro#7997`) own
       permission reachability, non-empty checks, and typo rejection per
       `VISION.md`.
-    - `expires_at`: Optional, String, `RequiresReplace` using a canonical
-      RFC 3339 semantic-equality type + plan modifier (matching `bucket_origin.go`
-      with `time.Parse(time.RFC3339Nano, ...)`) so equivalent UTC offsets or
-      trailing fractional zeros (`+00:00` vs `Z`, `.000Z`) do not trigger
-      spurious replacement against PostgreSQL's canonical UTC serialization.
+    - `expires_at`: Optional, String, `RequiresReplace` using the shared
+      canonical RFC 3339 semantic-equality type + plan modifier
+      (`internal/provider/rfc3339.go`, reusing `time.Parse(time.RFC3339Nano, ...)`;
+      create if absent or reuse from
+      [stream-key-resource.md](/quest/m1/stream-key-resource.md)) so equivalent
+      UTC offsets or trailing fractional zeros (`+00:00` vs `Z`, `.000Z`) do
+      not trigger spurious replacement against PostgreSQL's canonical UTC
+      serialization.
     - Computed (`UseStateForUnknown`): `id`, `org`, `token` (`Sensitive: true`,
       one-time `kixel_...` secret returned only on `POST`; null after import),
       `created_at`.
@@ -121,14 +134,13 @@ Terraform and OpenTofu, and a one-time live staging verification run
 against `https://api.kixel.wtf/v1` with a staging Owner-role token holding
 `write:orgs/<org_id>/tokens` passes `TestAccOrgToken` and `TestAccOrgDataSource`.
 
-## Required
-
-- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - ships the lean `v0.1.0` release after the `/v1` contract freeze
-
 ## Waiting
 
-- moq-dev/moq.pro: API token permission validation (`quest/m2/api-token-permission-validation.md`) must be merged and deployed to both `api.kixel.wtf` (staging) and `api.kixel.ai` (production) so `/v1` enforces non-empty and reachable token permissions server-side. Verify: confirm the merged `moq-dev/moq.pro` PR closing `api-token-permission-validation.md` is deployed to staging and production, and a live `POST /v1/projects/{pid}/tokens` with `{"name":"probe","read":[],"write":[]}` fails with `400 invalid_request`.
+- moq-dev/moq.pro: [moq-dev/moq.pro#7997](https://github.com/moq-dev/moq.pro/pull/7997) (merged; rejects unknown, empty, and unreachable API token permissions at creation) must be deployed to both `api.kixel.wtf` (staging) and `api.kixel.ai` (production) so `/v1` enforces non-empty and reachable token permissions server-side. Verify: confirm `#7997` is deployed to staging and production, and a live `POST /v1/projects/{pid}/tokens` with `{"name":"probe","read":[],"write":[]}` fails with `400 invalid_request`.
 
 ## Related
 
-- [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - sibling post-`v0.1.0` improvement
+- [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - sibling `m1` improvement
+- [Add kixel_stream_key resource](/quest/m1/stream-key-resource.md) - shares canonical RFC 3339 `expires_at` semantic-equality helper
+- [Add kixel_org_billing_settings resource](/quest/m1/org-billing-settings-resource.md) - shares `orgIDValidator` and org-level scope
+- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - decoupled release milestone

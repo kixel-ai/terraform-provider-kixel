@@ -22,14 +22,17 @@ Decided 2026-12-27 (`quest-plan`, maintainer) and refined 2026-12-29
   and the frozen signing-key contract ([align-signing-keys-pre-freeze.md](/quest/m0/align-signing-keys-pre-freeze.md)).
   (Rejected: holding first publish for additional `m1` resources, or tagging
   `v0.1.0` before the upstream `/v1` pre-publish cut.)
-- ✅ Follow `v0.1.0` immediately in `m1` with the settled zero-dashboard API
-  token resources ([api-token-resources.md](/quest/m1/api-token-resources.md))
-  and atomic auth-endpoint `POST`/`PATCH` ([auth-endpoint-post-patch.md](/quest/m1/auth-endpoint-post-patch.md)),
-  while keeping media/AI pipeline resources deferred until
-  `moq-dev/moq.pro`'s `pipelines-spike.md` settles `/v1` route shapes and
-  `v0.1.0` dogfooding demonstrates demand. (Rejected: leaving `m1` empty of
-  settled token resources, or speculating on unsettled media/AI pipeline
-  routes.)
+- ✅ Gate `v0.1.0` on
+  [harden-ci-acceptance-and-release.md](/quest/m0/harden-ci-acceptance-and-release.md)
+  and
+  [align-signing-keys-pre-freeze.md](/quest/m0/align-signing-keys-pre-freeze.md)
+  so the first public release ships through a mechanically gated `release.yml`
+  with complete live acceptance coverage on the frozen signing-key contract,
+  while running `m0` fuzz/typed-wire/`llms.txt` quests and `m1` zero-dashboard
+  topology quests (`kixel_stream_key`, `kixel_org_billing_settings`, API
+  tokens, atomic auth-endpoint `POST`/`PATCH`) in parallel without waiting on
+  `v0.1.0` tagging. (Rejected: publishing `v0.1.0` through an ungated release
+  workflow, or serializing ready `m1` resources behind `v0.1.0` publish.)
 
 Implementation (runs once `v0.1.0` is tagged and published):
 
@@ -46,9 +49,10 @@ Implementation (runs once `v0.1.0` is tagged and published):
   - Remove the "Not yet published to the registries" note from `README.md`
     (the `version = "~> 0.1.0"` example constraints and regenerated `docs/`
     landed in PR #58).
-  - Update `AGENTS.md` to replace "The provider is unpublished (pre-1.0)" with
-    the published `0.x` policy: keep `0.1.x` patch releases backwards-compatible
-    and reserve breaking schema changes for `0.x` minor bumps until `1.0`.
+  - Update `AGENTS.md`'s pre-1.0 rule to reflect the published `0.x` lifecycle:
+    keep `0.1.x` patch releases backwards-compatible and reserve breaking
+    schema changes for `0.x` minor bumps until `1.0`, while still forbidding
+    legacy compatibility shims.
   - File a lightweight follow-up GitHub issue to link the published provider
     from `doc.kixel.ai` and track real-world dogfooding feedback for future
     resources.
@@ -59,14 +63,20 @@ the public registries with `version = "~> 0.1.0"`.
 
 ## Required
 
-- [Align kixel_signing_key with pre-freeze /v1 custody, scope, jwk, and enabled contracts](/quest/m0/align-signing-keys-pre-freeze.md) - migrates `kixel_signing_key` off legacy `publicKey`/`revokedAt`/implicit-custody before upstream `pre-publish-contract-cut.md` drops them
+- [Align kixel_signing_key with pre-freeze /v1 custody, scope, jwk, and enabled contracts](/quest/m0/align-signing-keys-pre-freeze.md) - migrates `kixel_signing_key` onto the single-stage frozen `/v1` contract (`moq-dev/moq.pro#8003`)
+- [Harden CI, live acceptance coverage, drift checks, and release gates](/quest/m0/harden-ci-acceptance-and-release.md) - adds live `TestAccBucket`/HLS/auth-rotation acceptance and mechanically gates `.github/workflows/release.yml` before public publish
 
 ## Waiting
 
-- moq-dev/moq.pro: [moq-dev/moq.pro#7970](https://github.com/moq-dev/moq.pro/issues/7970) (Postgres-canonical microsecond timestamps and `jsonb` `publicKey` order on `POST` responses) and the `/v1` pre-publish contract freeze (`quest/m2/pre-publish-contract-cut.md` and the outcome of `quest/m2/pipelines-spike.md`; if `pipelines-spike.md` replaces `/v1/projects/{pid}/recording/rules` with `/pipelines` before `@kixel/api` publish, plan a follow-up `m0` alignment quest before tagging) must be deployed to both `api.kixel.wtf` (staging) and `api.kixel.ai` (production) so `v0.1.0` ships on a frozen `/v1` contract and `Tests` on `main` passes both `Acceptance: terraform` and `Acceptance: tofu` (resolving alerts [#59](https://github.com/kixel-ai/terraform-provider-kixel/issues/59) and [#61](https://github.com/kixel-ai/terraform-provider-kixel/issues/61)). Verify: (1) `gh issue view 7970 --repo moq-dev/moq.pro --json state --jq .state` prints `CLOSED`; (2) confirm the merged `moq-dev/moq.pro` PRs that completed `pipelines-spike.md` and `pre-publish-contract-cut.md` (not relying solely on a 404, which could reflect a move/rename), and confirm `/v1/projects/{pid}/recording/rules` remains unchanged in `https://doc.kixel.ai/api.json` (or that any follow-up `m0` alignment quest has landed); (3) `curl -sf https://doc.kixel.ai/api.json | jq -e '(.components.schemas.KeyInput.required | index("custody") != null) and (.components.schemas.SigningKey.properties | has("revokedAt") | not) and (.components.schemas.ImportInput.properties | has("publicKey") | not)'` exits 0; (4) verify both `#7970` and `pre-publish-contract-cut.md` are deployed to production `https://api.kixel.ai/v1`—confirming `moq-dev/moq.pro`'s production `live-v2` deploy includes the merge commits for both `#7970` and `pre-publish-contract-cut.md` (or verifying both live against `https://api.kixel.ai/v1`: a `POST /v1/projects` + `GET /v1/projects/{pid}` returns identical `createdAt`, AND a `POST /v1/projects/{pid}/keys` with `custody: "api"` returns `enabled` without `revokedAt` while omitting `custody` fails with `400`); and (5) `gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success`.
+- moq-dev/moq.pro: [moq-dev/moq.pro#7984](https://github.com/moq-dev/moq.pro/pull/7984) (merged; fixes [#7970](https://github.com/moq-dev/moq.pro/issues/7970) Postgres-canonical microsecond timestamps and `jsonb` `publicKey` order on `POST` responses) and the single-stage `/v1` pre-publish contract freeze (`quest/m2/signing-key-contract-hardening.md` / [moq-dev/moq.pro#8003](https://github.com/moq-dev/moq.pro/pull/8003) and the outcome of `quest/m2/pipelines-spike.md`; if `pipelines-spike.md` replaces `/v1/projects/{pid}/recording/rules` with `/pipelines` before `@kixel/api` publish, plan a follow-up `m0` alignment quest before tagging) must be deployed to both `api.kixel.wtf` (staging) and `api.kixel.ai` (production) so `v0.1.0` ships on a frozen `/v1` contract and `Tests` on `main` passes both `Acceptance: terraform` and `Acceptance: tofu` (resolving alert [#59](https://github.com/kixel-ai/terraform-provider-kixel/issues/59)). Verify: (1) confirm the merged `moq-dev/moq.pro` PRs that completed `pipelines-spike.md` and `signing-key-contract-hardening.md` (`#8003`), and confirm `/v1/projects/{pid}/recording/rules` remains unchanged in `https://doc.kixel.ai/api.json` (or that any follow-up `m0` alignment quest has landed); (2) `curl -sf https://doc.kixel.ai/api.json | jq -e '(.components.schemas.KeyInput.required | index("custody") != null) and (.components.schemas.SigningKey.properties | has("enabled") and (has("revokedAt") | not)) and (.components.schemas.ImportInput.properties | has("jwk") and (has("publicKey") | not))'` exits 0; (3) verify both `#7984` and `#8003` are deployed to production `https://api.kixel.ai/v1`—confirming `moq-dev/moq.pro`'s production `live-v2` deploy includes both merge commits (or verifying live against `https://api.kixel.ai/v1`: a `POST /v1/projects` + `GET /v1/projects/{pid}` returns identical `createdAt`, AND a `POST /v1/projects/{pid}/keys` with `custody: "api"` returns `enabled` without `revokedAt` while omitting `custody` fails with `400`); and (4) `gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success`.
 - Maintainer (action): once all required quests and upstream `/v1` pre-freeze waits have cleared and the `Tests` workflow on `main` is green across `build`, `Acceptance: terraform`, and `Acceptance: tofu`, confirm the `release` GitHub environment holds an **RSA** `GPG_PRIVATE_KEY` (not ECC/ed25519, which the Terraform Registry rejects) and `PASSPHRASE`, register the RSA public key on both the Terraform Registry and OpenTofu Registry *before* tagging, then push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
 
 ## Related
 
-- [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - additive post-`v0.1.0` wire migration once `moq-dev/moq.pro#7938` deploys
-- [Add kixel_project_token, kixel_org_token, and data.kixel_org resources](/quest/m1/api-token-resources.md) - post-`v0.1.0` zero-dashboard app and CI token provisioning
+- [Add fuzz, property, lifecycle simulation, and applied-example proofs](/quest/m0/fuzz-and-lifecycle-proofs.md) - parallel `m0` verification quest
+- [Compile-time typed OpenAPI wire client and legacy cleanup](/quest/m0/typed-openapi-client-and-cleanup.md) - parallel `m0` codegen and cleanup quest
+- [Add schema-generated llms.txt, OpenAPI route coverage gate, and cold-start HCL eval](/quest/m0/agent-hcl-eval-and-coverage.md) - parallel `m0` agent-ergonomics proof quest
+- [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - additive wire migration once `moq-dev/moq.pro#7938` deploys
+- [Add kixel_project_token, kixel_org_token, and data.kixel_org resources](/quest/m1/api-token-resources.md) - zero-dashboard app and CI token provisioning
+- [Add kixel_stream_key resource](/quest/m1/stream-key-resource.md) - declarative RTMPS/SRT ingest keys
+- [Add kixel_org_billing_settings resource](/quest/m1/org-billing-settings-resource.md) - declarative org billing contact settings
