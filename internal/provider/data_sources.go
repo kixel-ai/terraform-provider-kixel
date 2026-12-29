@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"net/http"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
@@ -57,9 +56,8 @@ func (d *projectDataSource) Read(ctx context.Context, req datasource.ReadRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	pid := m.ID.ValueString()
 	var project client.Project
-	if err := d.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(pid), Out: &project}); err != nil {
+	if err := d.client.GetProject(ctx, m.ID.ValueString(), &project); err != nil {
 		resp.Diagnostics.AddError("Reading project", err.Error())
 		return
 	}

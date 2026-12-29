@@ -26,11 +26,11 @@ _offline recipe:
 
 _ci: _committed _check docs
 	go generate ./internal/client
-	@test -z "$(git status --porcelain --untracked-files=all -- docs examples internal/client/types_gen.go)" || { git status --short --untracked-files=all -- docs examples internal/client/types_gen.go; echo "Commit the regenerated client types, docs and examples."; exit 1; }
+	@test -z "$(git status --porcelain --untracked-files=all -- docs examples 'internal/client/*_gen.go')" || { git status --short --untracked-files=all -- docs examples 'internal/client/*_gen.go'; echo "Commit the regenerated client types, docs and examples."; exit 1; }
 
 # Refuse to regenerate over uncommitted work.
 _committed:
-	@test -z "$(git status --porcelain --untracked-files=all -- docs examples internal/client/types_gen.go)" || { git status --short --untracked-files=all -- docs examples internal/client/types_gen.go; echo "Commit or stash client types, docs or example changes before regeneration."; exit 1; }
+	@test -z "$(git status --porcelain --untracked-files=all -- docs examples 'internal/client/*_gen.go')" || { git status --short --untracked-files=all -- docs examples 'internal/client/*_gen.go'; echo "Commit or stash client types, docs or example changes before regeneration."; exit 1; }
 
 # Refresh the published contract. KIXEL_OPENAPI_URL also accepts a file:// export.
 sync-spec:

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/objectvalidator"
@@ -169,12 +168,12 @@ func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateR
 		return
 	}
 	body := client.RecordingRuleInput{
-		Prefix: plan.Prefix.ValueString(), Format: format,
-		Transcribe: plan.Transcribe.ValueBool(), Enabled: plan.Enabled.ValueBool(),
+		Prefix: plan.Prefix.ValueStringPointer(), Format: &format,
+		Transcribe: plan.Transcribe.ValueBoolPointer(), Enabled: plan.Enabled.ValueBoolPointer(),
 		BucketID: bucketID.ValueStringPointer(), RetentionDays: retention.ValueInt64Pointer(),
 	}
 	var out client.RecordingRule
-	err := r.client.Do(ctx, client.Request{Method: http.MethodPost, Path: projectPath(plan.ProjectID.ValueString(), "recording", "rules"), Body: body, IdempotencyKey: client.NewIdempotencyKey(), Out: &out})
+	err := r.client.CreateRecordingRule(ctx, plan.ProjectID.ValueString(), body, &out)
 	if err != nil {
 		addRuleAPIError(&resp.Diagnostics, "Creating recording rule", err, plan.Transcribe.ValueBool())
 		return
@@ -185,7 +184,7 @@ func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateR
 			resp.Diagnostics.AddError("Creating recording rule", detail+" The API omitted the rule ID. Check the project's recording rules and remove the new rule manually.")
 			return
 		}
-		err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(plan.ProjectID.ValueString(), "recording", "rules", out.ID)})
+		err := r.client.DeleteRecordingRule(ctx, plan.ProjectID.ValueString(), out.ID)
 		if err != nil && !client.IsNotFound(err) {
 			resp.Diagnostics.AddError("Creating recording rule", detail+fmt.Sprintf(" Cleanup failed for rule %q. Delete it manually before retrying. API error: %s", out.ID, err))
 			return
@@ -203,7 +202,7 @@ func (r *recordingRuleResource) Read(ctx context.Context, req resource.ReadReque
 		return
 	}
 	var out client.RecordingRule
-	err := r.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(state.ProjectID.ValueString(), "recording", "rules", state.ID.ValueString()), Out: &out})
+	err := r.client.GetRecordingRule(ctx, state.ProjectID.ValueString(), state.ID.ValueString(), &out)
 	if client.IsNotFound(err) {
 		resp.State.RemoveResource(ctx)
 		return
@@ -259,7 +258,7 @@ func (r *recordingRuleResource) Update(ctx context.Context, req resource.UpdateR
 		return
 	}
 	var out client.RecordingRule
-	err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: projectPath(plan.ProjectID.ValueString(), "recording", "rules", plan.ID.ValueString()), Body: patch, Safe: true, Out: &out})
+	err := r.client.UpdateRecordingRule(ctx, plan.ProjectID.ValueString(), plan.ID.ValueString(), patch, &out)
 	if err != nil {
 		addRuleAPIError(&resp.Diagnostics, "Updating recording rule", err, plan.Transcribe.ValueBool())
 		return
@@ -277,9 +276,9 @@ func (r *recordingRuleResource) Delete(ctx context.Context, req resource.DeleteR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	rulePath := projectPath(state.ProjectID.ValueString(), "recording", "rules", state.ID.ValueString())
+	pid, id := state.ProjectID.ValueString(), state.ID.ValueString()
 	if state.ForceDestroy.ValueBool() {
-		err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: rulePath, Body: client.RecordingRulePatch{Enabled: client.Set(false)}, Safe: true})
+		err := r.client.UpdateRecordingRule(ctx, pid, id, client.RecordingRulePatch{Enabled: client.Set(false)}, nil)
 		if client.IsNotFound(err) {
 			return
 		}
@@ -289,7 +288,7 @@ func (r *recordingRuleResource) Delete(ctx context.Context, req resource.DeleteR
 		}
 		for {
 			var deleted client.DeletingRecordings
-			err = r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(state.ProjectID.ValueString(), "recordings"), Query: url.Values{"rule": []string{state.ID.ValueString()}}, Safe: true, Out: &deleted})
+			err = r.client.DeleteRuleRecordings(ctx, pid, id, &deleted)
 			if client.IsNotFound(err) {
 				return
 			}
@@ -297,7 +296,7 @@ func (r *recordingRuleResource) Delete(ctx context.Context, req resource.DeleteR
 				addRuleDeleteError(&resp.Diagnostics, "Deleting recordings", err, true)
 				return
 			}
-			if !deleted.More {
+			if deleted.More == nil || !*deleted.More {
 				break
 			}
 			if deleted.Pending == 0 {
@@ -306,7 +305,7 @@ func (r *recordingRuleResource) Delete(ctx context.Context, req resource.DeleteR
 			}
 		}
 	}
-	err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: rulePath, Safe: true})
+	err := r.client.DeleteRecordingRule(ctx, pid, id)
 	if client.IsNotFound(err) {
 		return
 	}

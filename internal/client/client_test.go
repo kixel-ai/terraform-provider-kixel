@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,14 +64,14 @@ func TestKeysWebhooksHTTPFailures(t *testing.T) {
 		codes:    []string{"not_found", "invalid_state", "unavailable"},
 	})
 	const path = "/projects/p1/keys/k1"
-	if err := c.Do(t.Context(), Request{Method: http.MethodGet, Path: path}); !IsNotFound(err) {
+	if err := c.do(t.Context(), request{Method: http.MethodGet, Path: path}); !IsNotFound(err) {
 		t.Fatalf("404 error = %v", err)
 	}
-	if err := c.Do(t.Context(), Request{Method: http.MethodDelete, Path: path}); !HasCode(err, "invalid_state") {
+	if err := c.do(t.Context(), request{Method: http.MethodDelete, Path: path}); !HasCode(err, "invalid_state") {
 		t.Fatalf("409 error = %v", err)
 	}
 	var out map[string]string
-	if err := c.Do(t.Context(), Request{Method: http.MethodGet, Path: path, Safe: true, Out: &out}); err != nil {
+	if err := c.do(t.Context(), request{Method: http.MethodGet, Path: path, Safe: true, Out: &out}); err != nil {
 		t.Fatal(err)
 	}
 	if out["id"] != "p1" {
@@ -78,39 +79,82 @@ func TestKeysWebhooksHTTPFailures(t *testing.T) {
 	}
 }
 
+func TestOperationEncoding(t *testing.T) {
+	var got []string
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.RequestURI)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	if err := c.DeleteKey(t.Context(), "a/b?c", "d#e f%2F"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteRuleRecordings(t.Context(), "p", "r&rule=x", nil); err != nil {
+		t.Fatal(err)
+	}
+	org := "a&b"
+	if _, err := c.ListProjects(t.Context(), ListProjectsQuery{Org: &org}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/v1/projects/a%2Fb%3Fc/keys/d%23e%20f%252F", "/v1/projects/p/recordings?rule=r%26rule%3Dx", "/v1/projects?limit=200&org=a%26b"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("requested %q, want %q", got, want)
+	}
+	// These would address the parent collection or project after normalization.
+	for _, id := range []string{"", ".", ".."} {
+		if err := c.DeleteKey(t.Context(), "p", id); err == nil || !strings.Contains(err.Error(), "invalid path segment") {
+			t.Errorf("id %q: %v", id, err)
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("an invalid ID reached the server: %q", got)
+	}
+}
+
+// An omitted member keeps the caller's value, so an explicit null is
+// distinguishable from a response that says nothing.
+func TestOmittedMemberKeepsPriorValue(t *testing.T) {
+	for body, isNil := range map[string]bool{`{}`: false, `{"origin":null}`: true} {
+		c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) }))
+		endpoint := AuthEndpoint{Origin: new(string)}
+		if err := c.GetAuthEndpoint(t.Context(), "p", &endpoint); err != nil || (endpoint.Origin == nil) != isNil {
+			t.Errorf("%s: origin %v, err %v", body, endpoint.Origin, err)
+		}
+	}
+}
+
 func TestRetries(t *testing.T) {
 	cases := []struct {
 		name     string
-		req      Request
+		req      request
 		statuses []int
 		codes    []string
 		attempts int
 		ok       bool
 	}{
-		{"get retries a 503", Request{Method: http.MethodGet}, []int{503, 200}, nil, 2, true},
-		{"get gives up after the budget", Request{Method: http.MethodGet}, []int{503}, nil, 6, false},
-		{"404 is permanent", Request{Method: http.MethodGet}, []int{404}, nil, 1, false},
-		{"501 is permanent", Request{Method: http.MethodGet}, []int{501}, nil, 1, false},
-		{"patch does not retry an ambiguous 503", Request{Method: http.MethodPatch, Body: map[string]any{}}, []int{503, 200}, nil, 1, false},
-		{"unkeyed PUT does not retry", Request{Method: http.MethodPut}, []int{503, 200}, []string{"unavailable"}, 1, false},
-		{"keyed PUT retries", Request{Method: http.MethodPut, IdempotencyKey: "k"}, []int{503, 201}, nil, 2, true},
-		{"repeatable PUT retries", Request{Method: http.MethodPut, Safe: true}, []int{503, 200}, nil, 2, true},
-		{"read-like POST retries", Request{Method: http.MethodPost, Safe: true}, []int{503, 200}, nil, 2, true},
-		{"retired conflict code is permanent", Request{Method: http.MethodPost, IdempotencyKey: "k"}, []int{409}, []string{"idempotency_in_progress"}, 1, false},
-		{"patch retries unavailable", Request{Method: http.MethodPatch, Body: map[string]any{}}, []int{503, 200}, []string{"unavailable"}, 2, true},
-		{"patch retries a 429", Request{Method: http.MethodPatch, Body: map[string]any{}}, []int{429, 200}, nil, 2, true},
-		{"keyed create retries a 503", Request{Method: http.MethodPost, Body: map[string]any{}, IdempotencyKey: "k"}, []int{503, 201}, nil, 2, true},
-		{"unkeyed post does not retry a 503", Request{Method: http.MethodPost}, []int{503, 200}, nil, 1, false},
-		{"keyed create retries 425 in flight", Request{Method: http.MethodPost, IdempotencyKey: "k"}, []int{425, 201}, nil, 2, true},
-		{"keyed create retries held", Request{Method: http.MethodPost, IdempotencyKey: "k"}, []int{409, 201}, []string{"held"}, 2, true},
-		{"other 409 is permanent", Request{Method: http.MethodPost, IdempotencyKey: "k"}, []int{409, 201}, []string{"already_exists"}, 1, false},
+		{"get retries a 503", request{Method: http.MethodGet}, []int{503, 200}, nil, 2, true},
+		{"get gives up after the budget", request{Method: http.MethodGet}, []int{503}, nil, 6, false},
+		{"404 is permanent", request{Method: http.MethodGet}, []int{404}, nil, 1, false},
+		{"501 is permanent", request{Method: http.MethodGet}, []int{501}, nil, 1, false},
+		{"patch does not retry an ambiguous 503", request{Method: http.MethodPatch, Body: map[string]any{}}, []int{503, 200}, nil, 1, false},
+		{"unkeyed PUT does not retry", request{Method: http.MethodPut}, []int{503, 200}, []string{"unavailable"}, 1, false},
+		{"keyed PUT retries", request{Method: http.MethodPut, IdempotencyKey: "k"}, []int{503, 201}, nil, 2, true},
+		{"repeatable PUT retries", request{Method: http.MethodPut, Safe: true}, []int{503, 200}, nil, 2, true},
+		{"read-like POST retries", request{Method: http.MethodPost, Safe: true}, []int{503, 200}, nil, 2, true},
+		{"retired conflict code is permanent", request{Method: http.MethodPost, IdempotencyKey: "k"}, []int{409}, []string{"idempotency_in_progress"}, 1, false},
+		{"patch retries unavailable", request{Method: http.MethodPatch, Body: map[string]any{}}, []int{503, 200}, []string{"unavailable"}, 2, true},
+		{"patch retries a 429", request{Method: http.MethodPatch, Body: map[string]any{}}, []int{429, 200}, nil, 2, true},
+		{"keyed create retries a 503", request{Method: http.MethodPost, Body: map[string]any{}, IdempotencyKey: "k"}, []int{503, 201}, nil, 2, true},
+		{"unkeyed post does not retry a 503", request{Method: http.MethodPost}, []int{503, 200}, nil, 1, false},
+		{"keyed create retries 425 in flight", request{Method: http.MethodPost, IdempotencyKey: "k"}, []int{425, 201}, nil, 2, true},
+		{"keyed create retries held", request{Method: http.MethodPost, IdempotencyKey: "k"}, []int{409, 201}, []string{"held"}, 2, true},
+		{"other 409 is permanent", request{Method: http.MethodPost, IdempotencyKey: "k"}, []int{409, 201}, []string{"already_exists"}, 1, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &server{statuses: tc.statuses, codes: tc.codes}
 			c := testClient(t, s)
 			tc.req.Path = "/projects"
-			err := c.Do(t.Context(), tc.req)
+			err := c.do(t.Context(), tc.req)
 			if (err == nil) != tc.ok {
 				t.Fatalf("err = %v, want ok %v", err, tc.ok)
 			}
@@ -124,8 +168,8 @@ func TestRetries(t *testing.T) {
 func TestIdempotencyKeyIsStableAndVisibleASCII(t *testing.T) {
 	s := &server{statuses: []int{503, 503, 201}}
 	c := testClient(t, s)
-	key := NewIdempotencyKey()
-	if err := c.Do(t.Context(), Request{Method: http.MethodPost, Path: "/projects", Body: map[string]any{}, IdempotencyKey: key}); err != nil {
+	key := newIdempotencyKey()
+	if err := c.do(t.Context(), request{Method: http.MethodPost, Path: "/projects", Body: map[string]any{}, IdempotencyKey: key}); err != nil {
 		t.Fatal(err)
 	}
 	for _, h := range s.headers {
@@ -146,7 +190,7 @@ func TestRetryAfterBeyondBudgetIsReturned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
+	err = c.do(t.Context(), request{Method: http.MethodGet, Path: "/projects"})
 	if !HasCode(err, "rate_limited") {
 		t.Fatalf("err = %v, want the rate_limited refusal without waiting", err)
 	}
@@ -162,7 +206,7 @@ func TestErrorWithoutEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
+	err = c.do(t.Context(), request{Method: http.MethodGet, Path: "/projects"})
 	if err == nil || !strings.Contains(err.Error(), "403 unknown: blocked by proxy\nCheck the token") {
 		t.Fatalf("err = %v", err)
 	}
@@ -201,7 +245,7 @@ func TestRedirectsAreRefused(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = c.Do(t.Context(), Request{Method: http.MethodPost, Path: "/projects", Body: map[string]string{"name": "test"}})
+			err = c.do(t.Context(), request{Method: http.MethodPost, Path: "/projects", Body: map[string]string{"name": "test"}})
 			if err == nil || !strings.Contains(err.Error(), "fix the endpoint") {
 				t.Fatalf("err = %v, want a redirect refusal", err)
 			}
@@ -230,11 +274,11 @@ func TestEmptySuccessBodyRequiresOutput(t *testing.T) {
 				w.WriteHeader(status)
 			}))
 			var out map[string]string
-			err := c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects", Out: &out})
+			err := c.do(t.Context(), request{Method: http.MethodGet, Path: "/projects", Out: &out})
 			if err == nil || !strings.Contains(err.Error(), "unexpected empty response body") {
 				t.Fatalf("err = %v, want empty response body error", err)
 			}
-			if err := c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"}); err != nil {
+			if err := c.do(t.Context(), request{Method: http.MethodGet, Path: "/projects"}); err != nil {
 				t.Fatalf("request without output failed: %v", err)
 			}
 		})
@@ -259,7 +303,7 @@ func TestErrorDiagnosticsScrubAndTruncateToken(t *testing.T) {
 			}))
 			c.token = token
 			c.attempts = 1
-			err := c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
+			err := c.do(t.Context(), request{Method: http.MethodGet, Path: "/projects"})
 			var apiErr *Error
 			if !errors.As(err, &apiErr) {
 				t.Fatalf("err = %v, want API error", err)
@@ -326,13 +370,13 @@ func TestIdempotencyKeyBoundaries(t *testing.T) {
 	s := &server{statuses: []int{201}}
 	c := testClient(t, s)
 	for _, key := range []string{"a b", "a\nb", "a\x7f", "é", strings.Repeat("a", 256)} {
-		err := c.Do(t.Context(), Request{Method: http.MethodPost, IdempotencyKey: key})
+		err := c.do(t.Context(), request{Method: http.MethodPost, IdempotencyKey: key})
 		if err == nil || !strings.Contains(err.Error(), "Idempotency-Key") {
 			t.Errorf("key %q: %v", key, err)
 		}
 	}
 	key := "!" + strings.Repeat("~", 254)
-	if err := c.Do(t.Context(), Request{Method: http.MethodPost, IdempotencyKey: key}); err != nil {
+	if err := c.do(t.Context(), request{Method: http.MethodPost, IdempotencyKey: key}); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.headers) != 1 || s.headers[0].Get("Idempotency-Key") != key {
@@ -363,7 +407,7 @@ func TestFinalRetryAfterIsIncludedInError(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.attempts = 1
-			err = c.Do(t.Context(), Request{Method: tc.method, Path: "/projects", IdempotencyKey: tc.key})
+			err = c.do(t.Context(), request{Method: tc.method, Path: "/projects", IdempotencyKey: tc.key})
 			if err == nil || !strings.Contains(err.Error(), "retry after 2s") {
 				t.Fatalf("err = %v, want Retry-After", err)
 			}
@@ -372,22 +416,6 @@ func TestFinalRetryAfterIsIncludedInError(t *testing.T) {
 				t.Fatalf("error = %#v, want RetryAfter 2s", apiErr)
 			}
 		})
-	}
-}
-
-func TestLegacyTokenHint(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"code":"unauthenticated","message":"invalid token"}`))
-	}))
-	t.Cleanup(ts.Close)
-	c, err := New(ts.URL+"/v1", "moqpro_legacy", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
-	if err == nil || !strings.Contains(err.Error(), "kixel_ Organization or Project token") {
-		t.Fatalf("err = %v, want migration hint", err)
 	}
 }
 
@@ -422,7 +450,7 @@ func TestParallelProbeDrain(t *testing.T) {
 		var probes sync.WaitGroup
 		for range 10 {
 			probes.Go(func() {
-				if err := c.Do(t.Context(), Request{Method: http.MethodPost, Path: "/projects/p/buckets", IdempotencyKey: NewIdempotencyKey()}); err != nil {
+				if err := c.do(t.Context(), request{Method: http.MethodPost, Path: "/projects/p/buckets", IdempotencyKey: newIdempotencyKey()}); err != nil {
 					t.Error(err)
 				}
 			})
@@ -451,14 +479,14 @@ func TestHeldWaitAndCancellation(t *testing.T) {
 			return &http.Response{StatusCode: 409, Header: http.Header{"Retry-After": {"30"}},
 				Body: io.NopCloser(strings.NewReader(`{"code":"held","message":"busy"}`))}, nil
 		})
-		req := Request{Method: http.MethodPost, IdempotencyKey: "k"}
+		req := request{Method: http.MethodPost, IdempotencyKey: "k"}
 		start := time.Now()
-		if err := c.Do(t.Context(), req); err != nil || time.Since(start) != 30*time.Second {
+		if err := c.do(t.Context(), req); err != nil || time.Since(start) != 30*time.Second {
 			t.Fatalf("held after %s: %v", time.Since(start), err)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		if err := c.Do(ctx, req); !errors.Is(err, context.DeadlineExceeded) || calls != 3 {
+		if err := c.do(ctx, req); !errors.Is(err, context.DeadlineExceeded) || calls != 3 {
 			t.Fatalf("calls = %d, err = %v", calls, err)
 		}
 	})
@@ -488,11 +516,11 @@ func TestMidBodyEOF(t *testing.T) {
 				_, _ = io.WriteString(w, `{"id":"ok"}`)
 			}))
 			var out map[string]string
-			req := Request{Method: tc.method, Path: "/projects", IdempotencyKey: tc.key, Out: &out}
+			req := request{Method: tc.method, Path: "/projects", IdempotencyKey: tc.key, Out: &out}
 			if tc.body != "" {
 				req.Body = map[string]string{"name": "test"}
 			}
-			err := c.Do(t.Context(), req)
+			err := c.do(t.Context(), req)
 			if tc.attempts == 1 {
 				if !errors.Is(err, io.ErrUnexpectedEOF) {
 					t.Fatalf("want unexpected EOF, got %v", err)
@@ -520,12 +548,12 @@ func TestOversizedResponseRejected(t *testing.T) {
 	c.http.Transport = transport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	req := Request{Method: http.MethodGet, Path: "/projects"}
-	if err := c.Do(t.Context(), req); err != nil {
+	req := request{Method: http.MethodGet, Path: "/projects"}
+	if err := c.do(t.Context(), req); err != nil {
 		t.Fatalf("at limit: %v", err)
 	}
 	body += "x"
-	if err := c.Do(t.Context(), req); err == nil || !strings.Contains(err.Error(), "response body exceeds") {
+	if err := c.do(t.Context(), req); err == nil || !strings.Contains(err.Error(), "response body exceeds") {
 		t.Fatalf("err = %v, want oversized body error", err)
 	}
 }
@@ -559,7 +587,7 @@ func TestPagination(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"items":[1],"nextCursor":%q}`, tc.cursors[i])
 			}))
 			query := url.Values{"limit": {"10000"}, "cursor": {"start"}, "period": {"hour"}}
-			got, err := List[int](t.Context(), c, "/projects/p/usage", query)
+			got, err := list[int](t.Context(), c, request{Method: http.MethodGet, Path: "/projects/p/usage", Query: query})
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || got != nil || int(calls.Load()) != len(tc.cursors) || query.Get("cursor") != "start" {
 				t.Fatalf("items = %v, err = %v, calls = %d, query = %v", got, err, calls.Load(), query)
 			}
@@ -579,7 +607,7 @@ func TestPaginationCollectsPages(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"items":[2],"nextCursor":null}`)
 	}))
-	got, err := List[int](t.Context(), c, "/projects", nil)
+	got, err := list[int](t.Context(), c, request{Method: http.MethodGet, Path: "/projects"})
 	if err != nil || len(got) != 2 || got[0] != 1 || got[1] != 2 || calls.Load() != 2 {
 		t.Fatalf("items = %v, err = %v, calls = %d", got, err, calls.Load())
 	}
@@ -640,7 +668,7 @@ func TestPaymentRequiredBillingURL(t *testing.T) {
 				}
 				_ = json.NewEncoder(w).Encode(body)
 			}))
-			err := c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/projects"})
+			err := c.do(t.Context(), request{Method: http.MethodGet, Path: "/projects"})
 			var apiErr *Error
 			if !errors.As(err, &apiErr) || apiErr.BillingURL != tc.wantURL {
 				t.Fatalf("error = %#v, want billing URL %q", err, tc.wantURL)

@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -75,10 +74,7 @@ func (r *publicAccessResource) Create(ctx context.Context, req resource.CreateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Do(ctx, client.Request{
-		Method: http.MethodPut, Path: projectPath(plan.ProjectID.ValueString(), "public-access"),
-		Body: body, Safe: true, Out: &access,
-	})
+	err := r.client.SetPublicAccess(ctx, plan.ProjectID.ValueString(), body, &access)
 	if err != nil {
 		resp.Diagnostics.AddError("Setting public access", err.Error())
 		return
@@ -94,9 +90,7 @@ func (r *publicAccessResource) Read(ctx context.Context, req resource.ReadReques
 		return
 	}
 	var access client.PublicAccessResponse
-	err := r.client.Do(ctx, client.Request{
-		Method: http.MethodGet, Path: projectPath(state.ProjectID.ValueString(), "public-access"), Safe: true, Out: &access,
-	})
+	err := r.client.GetPublicAccess(ctx, state.ProjectID.ValueString(), &access)
 	if client.IsNotFound(err) {
 		resp.State.RemoveResource(ctx)
 		return
@@ -120,10 +114,7 @@ func (r *publicAccessResource) Update(ctx context.Context, req resource.UpdateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Do(ctx, client.Request{
-		Method: http.MethodPut, Path: projectPath(plan.ProjectID.ValueString(), "public-access"),
-		Body: body, Safe: true, Out: &access,
-	})
+	err := r.client.SetPublicAccess(ctx, plan.ProjectID.ValueString(), body, &access)
 	if err != nil {
 		resp.Diagnostics.AddError("Updating public access", err.Error())
 		return
@@ -138,10 +129,7 @@ func (r *publicAccessResource) Delete(ctx context.Context, req resource.DeleteRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Do(ctx, client.Request{
-		Method: http.MethodPut, Path: projectPath(state.ProjectID.ValueString(), "public-access"),
-		Body: client.PublicAccess{Publish: []string{}, Subscribe: []string{}}, Safe: true,
-	})
+	err := r.client.SetPublicAccess(ctx, state.ProjectID.ValueString(), client.PublicAccess{Publish: []string{}, Subscribe: []string{}}, nil)
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Clearing public access", err.Error())
 	}
@@ -228,7 +216,7 @@ func (r *sessionLimitsResource) Read(ctx context.Context, req resource.ReadReque
 		return
 	}
 	var limits client.SessionLimits
-	err := r.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(state.ProjectID.ValueString(), "limits"), Out: &limits})
+	err := r.client.GetSessionLimits(ctx, state.ProjectID.ValueString(), &limits)
 	if client.IsNotFound(err) {
 		resp.State.RemoveResource(ctx)
 		return
@@ -265,7 +253,7 @@ func (r *sessionLimitsResource) Delete(ctx context.Context, req resource.DeleteR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Do(ctx, client.Request{Method: http.MethodPatch, Path: projectPath(state.ProjectID.ValueString(), "limits"), Body: client.SessionLimitsPatch{Token: client.SetPtr[int64](nil), Remote: client.SetPtr[int64](nil)}, Safe: true})
+	err := r.client.SetSessionLimits(ctx, state.ProjectID.ValueString(), client.SessionLimitsPatch{Token: client.SetPtr[int64](nil), Remote: client.SetPtr[int64](nil)}, nil)
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Resetting session limits", err.Error())
 	}
@@ -288,14 +276,10 @@ func (r *sessionLimitsResource) write(ctx context.Context, plan, prior *sessionL
 		body.Remote = client.SetPtr(plan.Remote.ValueInt64Pointer())
 	}
 	var limits client.SessionLimits
-	req := client.Request{Method: http.MethodGet, Path: projectPath(plan.ProjectID.ValueString(), "limits"), Out: &limits}
-	if body != (client.SessionLimitsPatch{}) {
-		req.Method, req.Body, req.Safe = http.MethodPatch, body, true
+	if body == (client.SessionLimitsPatch{}) {
+		return &limits, r.client.GetSessionLimits(ctx, plan.ProjectID.ValueString(), &limits)
 	}
-	if err := r.client.Do(ctx, req); err != nil {
-		return nil, err
-	}
-	return &limits, nil
+	return &limits, r.client.SetSessionLimits(ctx, plan.ProjectID.ValueString(), body, &limits)
 }
 
 func sessionLimitsState(m *sessionLimitsModel, limits *client.SessionLimits) {
@@ -374,11 +358,11 @@ func (r *authEndpointResource) Create(ctx context.Context, req resource.CreateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	endpointPath := projectPath(plan.ProjectID.ValueString(), "auth", "endpoint")
+	pid := plan.ProjectID.ValueString()
 	// Only an explicit null origin confirms absence. An omitted field must
 	// not authorize an upsert of a potentially live endpoint.
 	existing := client.AuthEndpoint{Origin: new(string)}
-	if err := r.client.Do(ctx, client.Request{Method: http.MethodGet, Path: endpointPath, Safe: true, Out: &existing}); err != nil {
+	if err := r.client.GetAuthEndpoint(ctx, pid, &existing); err != nil {
 		resp.Diagnostics.AddError("Checking existing auth endpoint", err.Error())
 		return
 	}
@@ -391,10 +375,7 @@ func (r *authEndpointResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 	var endpoint client.AuthEndpoint
-	err := r.client.Do(ctx, client.Request{
-		Method: http.MethodPut, Path: endpointPath,
-		Body: authEndpointBody(&plan), IdempotencyKey: client.NewIdempotencyKey(), Out: &endpoint,
-	})
+	err := r.client.SetAuthEndpoint(ctx, pid, authEndpointBody(&plan), &endpoint)
 	if err != nil {
 		resp.Diagnostics.AddError("Creating auth endpoint", err.Error())
 		return
@@ -414,7 +395,7 @@ func (r *authEndpointResource) Read(ctx context.Context, req resource.ReadReques
 		return
 	}
 	var endpoint client.AuthEndpoint
-	err := r.client.Do(ctx, client.Request{Method: http.MethodGet, Path: projectPath(state.ProjectID.ValueString(), "auth", "endpoint"), Safe: true, Out: &endpoint})
+	err := r.client.GetAuthEndpoint(ctx, state.ProjectID.ValueString(), &endpoint)
 	if err != nil {
 		if client.IsNotFound(err) {
 			resp.State.RemoveResource(ctx)
@@ -438,14 +419,11 @@ func (r *authEndpointResource) Update(ctx context.Context, req resource.UpdateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	endpointPath := projectPath(plan.ProjectID.ValueString(), "auth", "endpoint")
+	pid := plan.ProjectID.ValueString()
 	plan.Origin = prior.Origin
 	if !plan.URL.Equal(prior.URL) || !plan.TimeoutMs.Equal(prior.TimeoutMs) {
 		var endpoint client.AuthEndpoint
-		err := r.client.Do(ctx, client.Request{
-			Method: http.MethodPut, Path: endpointPath,
-			Body: authEndpointBody(&plan), IdempotencyKey: client.NewIdempotencyKey(), Out: &endpoint,
-		})
+		err := r.client.SetAuthEndpoint(ctx, pid, authEndpointBody(&plan), &endpoint)
 		if err != nil {
 			resp.Diagnostics.AddError("Updating auth endpoint", err.Error())
 			return
@@ -468,7 +446,10 @@ func (r *authEndpointResource) Update(ctx context.Context, req resource.UpdateRe
 			return
 		}
 	}
-	if err := plan.applyRotation(ctx, r.client, endpointPath, prior.secretRotation); err != nil {
+	err := plan.applyRotation(prior.secretRotation, func(body client.RotateInput, out *client.RotatedSecret) error {
+		return r.client.RotateAuthEndpoint(ctx, pid, body, out)
+	})
+	if err != nil {
 		resp.Diagnostics.AddError("Rotating auth endpoint secret", err.Error())
 		return
 	}
@@ -481,7 +462,7 @@ func (r *authEndpointResource) Delete(ctx context.Context, req resource.DeleteRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Do(ctx, client.Request{Method: http.MethodDelete, Path: projectPath(state.ProjectID.ValueString(), "auth", "endpoint")})
+	err := r.client.DeleteAuthEndpoint(ctx, state.ProjectID.ValueString())
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Deleting auth endpoint", err.Error())
 	}
@@ -496,11 +477,7 @@ func (r *authEndpointResource) ImportState(ctx context.Context, req resource.Imp
 }
 
 func authEndpointBody(m *authEndpointModel) client.AuthEndpointInput {
-	body := client.AuthEndpointInput{URL: m.URL.ValueString()}
-	if !m.TimeoutMs.IsUnknown() {
-		body.TimeoutMs = client.SetPtr(m.TimeoutMs.ValueInt64Pointer())
-	}
-	return body
+	return client.AuthEndpointInput{URL: m.URL.ValueString(), TimeoutMs: m.TimeoutMs.ValueInt64Pointer()}
 }
 
 func authEndpointState(m *authEndpointModel, endpoint *client.AuthEndpoint) {

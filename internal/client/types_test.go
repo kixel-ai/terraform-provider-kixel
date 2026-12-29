@@ -9,7 +9,7 @@ import (
 func TestWireValuesVerbatim(t *testing.T) {
 	const jwk = `{"y":"y","kty":"EC","x":"x","alg":"ES256"}`
 	const timestamp = "2026-01-01T00:00:00.123400+00:00"
-	var key Key
+	var key SigningKey
 	if err := json.Unmarshal([]byte(`{"publicKey":`+jwk+`,"createdAt":"`+timestamp+`"}`), &key); err != nil {
 		t.Fatal(err)
 	}
