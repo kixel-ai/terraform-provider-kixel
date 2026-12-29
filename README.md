@@ -32,6 +32,7 @@ Not yet published to the Terraform or OpenTofu registries (pre-1.0). See [docs/i
 | [`kixel_session_limits`](docs/resources/session_limits.md) | Resource | Per-token and per-remote live session caps (project singleton) |
 | [`kixel_auth_endpoint`](docs/resources/auth_endpoint.md) | Resource | Tokenless session authorization endpoint (project singleton) |
 | [`kixel_signing_key`](docs/resources/signing_key.md) | Resource | Media token signing keys (`ES256`, `ES384`, `HS256`, or imported JWK) |
+| [`kixel_stream_key`](docs/resources/stream_key.md) | Resource | RTMPS and SRT ingest credentials for one broadcast path |
 | [`kixel_bucket`](docs/resources/bucket.md) | Resource | Customer S3-compatible bucket for HLS recordings |
 | [`kixel_recording_rule`](docs/resources/recording_rule.md) | Resource | Path-prefix recording rules (managed archive or HLS bucket) |
 | [`kixel_webhook`](docs/resources/webhook.md) | Resource | Signed event delivery endpoints |

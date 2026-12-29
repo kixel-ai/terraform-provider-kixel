@@ -72,4 +72,3 @@ and restores the prior billing contact.
 ## Related
 
 - [Add kixel_project_token, kixel_org_token, and data.kixel_org resources](/quest/m1/api-token-resources.md) - shares `orgIDValidator` and org-level scope
-- [Add kixel_stream_key resource](/quest/m1/stream-key-resource.md) - sibling `m1` zero-dashboard resource
