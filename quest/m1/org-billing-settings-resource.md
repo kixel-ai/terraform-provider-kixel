@@ -29,7 +29,7 @@ Implementation:
 - **Wire types / ops (`tools/wire/main.go`, `internal/client/*_gen.go`):**
   - Generate `BillingSettings` and `BillingSettingsPatch` (plus typed
     `getOrgBillingSettings` and `updateOrgBillingSettings` ops if
-    [typed-openapi-client-and-cleanup.md](/quest/m0/typed-openapi-client-and-cleanup.md)
+    typed-openapi-client-and-cleanup.md
     has landed) from `api/openapi.json`.
 - **Resource (`internal/provider/org_billing_settings_resource.go`, `internal/provider/validators.go`, `internal/provider/provider.go`):**
   - Per-org singleton on `/v1/orgs/{oid}/billing/settings` (`x-role: owner`),

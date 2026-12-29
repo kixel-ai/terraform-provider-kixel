@@ -34,10 +34,9 @@ Decided 2026-12-29 (`quest-plan`, maintainer):
 Implementation:
 
 - **Wire types / ops (`tools/wire/main.go`, `internal/client/*_gen.go`):**
-  - Generate `StreamKey`, `StreamKeyInput`, and `RevealedStreamKey` (plus typed
-    `createStreamKey`, `getStreamKey`, `deleteStreamKey` ops if
-    [typed-openapi-client-and-cleanup.md](/quest/m0/typed-openapi-client-and-cleanup.md)
-    has landed) from `api/openapi.json`.
+  - Add `createStreamKey`, `getStreamKey`, and `deleteStreamKey` to
+    `operations`, which generates the ops plus `StreamKey`, `StreamKeyInput`,
+    and `RevealedStreamKey` from `api/openapi.json`.
 - **Resource (`internal/provider/stream_key_resource.go`, `internal/provider/rfc3339.go`, `internal/provider/provider.go`):**
   - `/v1` stream keys expose `POST` (with `Idempotency-Key`), `GET`, and
     `DELETE` (no `PATCH`), and allow up to 4 keys per path, so every input
