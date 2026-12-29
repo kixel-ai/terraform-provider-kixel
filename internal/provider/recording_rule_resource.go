@@ -8,14 +8,14 @@ import (
 	"net/url"
 	"regexp"
 
-	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/objectvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
-	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -27,26 +27,30 @@ import (
 
 var _ resource.ResourceWithConfigure = &recordingRuleResource{}
 var _ resource.ResourceWithImportState = &recordingRuleResource{}
-var _ resource.ResourceWithModifyPlan = &recordingRuleResource{}
 
 type recordingRuleResource struct{ client *client.Client }
 
 type recordingRuleModel struct {
-	ProjectID     types.String `tfsdk:"project_id"`
-	ID            types.String `tfsdk:"id"`
-	Prefix        types.String `tfsdk:"prefix"`
-	Format        types.String `tfsdk:"format"`
-	BucketID      types.String `tfsdk:"bucket_id"`
-	RetentionDays types.Int64  `tfsdk:"retention_days"`
-	Transcribe    types.Bool   `tfsdk:"transcribe"`
-	Enabled       types.Bool   `tfsdk:"enabled"`
-	ForceDestroy  types.Bool   `tfsdk:"force_destroy"`
-	Refusal       types.Object `tfsdk:"refusal"`
-	CreatedAt     types.String `tfsdk:"created_at"`
-	UpdatedAt     types.String `tfsdk:"updated_at"`
+	ProjectID    types.String           `tfsdk:"project_id"`
+	ID           types.String           `tfsdk:"id"`
+	Prefix       types.String           `tfsdk:"prefix"`
+	Archive      *recordingArchiveModel `tfsdk:"archive"`
+	HLS          *recordingHLSModel     `tfsdk:"hls"`
+	Transcribe   types.Bool             `tfsdk:"transcribe"`
+	Enabled      types.Bool             `tfsdk:"enabled"`
+	ForceDestroy types.Bool             `tfsdk:"force_destroy"`
+	CreatedAt    types.String           `tfsdk:"created_at"`
+	UpdatedAt    types.String           `tfsdk:"updated_at"`
 }
 
-var refusalTypes = map[string]attr.Type{"reason": types.StringType, "by": types.StringType, "since": types.StringType}
+type recordingArchiveModel struct {
+	RetentionDays types.Int64 `tfsdk:"retention_days"`
+}
+
+type recordingHLSModel struct {
+	BucketID      types.String `tfsdk:"bucket_id"`
+	RetentionDays types.Int64  `tfsdk:"retention_days"`
+}
 
 func newRecordingRuleResource() resource.Resource { return &recordingRuleResource{} }
 
@@ -57,24 +61,32 @@ func (r *recordingRuleResource) Metadata(_ context.Context, req resource.Metadat
 func (r *recordingRuleResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Record broadcasts matching a path prefix into managed archive storage or a `kixel_bucket`.\n\nChanging `prefix` or `project_id` replaces the rule. With `force_destroy = true`, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.",
+		MarkdownDescription: "Record broadcasts matching a path prefix into managed archive storage or a `kixel_bucket`. Set exactly one of `archive` or `hls`. Switching between them updates the rule in place.\n\nChanging `prefix` or `project_id` replaces the rule. With `force_destroy = true`, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.",
 		Attributes: map[string]schema.Attribute{
-			"project_id":     schema.StringAttribute{MarkdownDescription: "The project's immutable ID. Changing this replaces the rule.", Required: true, PlanModifiers: replace},
-			"id":             schema.StringAttribute{MarkdownDescription: "Rule ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"prefix":         schema.StringAttribute{MarkdownDescription: "Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `\"\"`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace, Validators: []validator.String{stringvalidator.LengthAtMost(200), stringvalidator.RegexMatches(regexp.MustCompile(`^(|[^/](?:.*[^/])?)$`), "must be empty or must not begin or end with `/")}},
-			"format":         schema.StringAttribute{MarkdownDescription: "The API-selected format: `archive` without a bucket, or `hls` with a bucket.", Computed: true},
-			"bucket_id":      schema.StringAttribute{MarkdownDescription: "A `kixel_bucket` ID for HLS recordings, or null for managed archive storage.", Optional: true},
-			"retention_days": schema.Int64Attribute{MarkdownDescription: "Retention window in days. Managed archive accepts `1`, `7`, `30`, `90`, `180`, or `365` (defaults to `7`). HLS accepts `1` to `3650` or `null` to keep recordings until deleted (defaults to `null`).", Optional: true, Computed: true, Validators: []validator.Int64{int64validator.Between(1, 3650)}},
-			"transcribe":     schema.BoolAttribute{MarkdownDescription: "Batch-transcribe completed recordings. Defaults to `false`.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
-			"enabled":        schema.BoolAttribute{MarkdownDescription: "Whether the rule records new broadcasts. Defaults to `true`.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
-			"force_destroy":  schema.BoolAttribute{MarkdownDescription: "On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Apply any change to this flag successfully before destroying or replacing the rule (including before changing `prefix`); a same-apply change cannot affect that operation. With a Project token, requires both `write:recording` and `write:recordings`.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
-			"refusal": schema.SingleNestedAttribute{MarkdownDescription: "The first refusal that stopped a recording, or null.", Computed: true, Attributes: map[string]schema.Attribute{
-				"reason": schema.StringAttribute{MarkdownDescription: "Why recording was refused.", Computed: true},
-				"by":     schema.StringAttribute{MarkdownDescription: "`source` or `bucket`.", Computed: true},
-				"since":  schema.StringAttribute{MarkdownDescription: "When the refusal began, RFC 3339.", Computed: true},
-			}},
-			"created_at": schema.StringAttribute{MarkdownDescription: "Creation time, RFC 3339.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"updated_at": schema.StringAttribute{MarkdownDescription: "Last update time, RFC 3339.", Computed: true},
+			"project_id": schema.StringAttribute{MarkdownDescription: "The project's immutable ID. Changing this replaces the rule.", Required: true, PlanModifiers: replace},
+			"id":         schema.StringAttribute{MarkdownDescription: "Rule ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"prefix":     schema.StringAttribute{MarkdownDescription: "Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `\"\"`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace, Validators: []validator.String{stringvalidator.LengthAtMost(200), stringvalidator.RegexMatches(regexp.MustCompile(`^(|[^/](?:.*[^/])?)$`), "must be empty or must not begin or end with `/")}},
+			"archive": schema.SingleNestedAttribute{
+				MarkdownDescription: "Managed archive storage. Set `archive = {}` for the default retention.",
+				Optional:            true,
+				Validators:          []validator.Object{objectvalidator.ExactlyOneOf(path.MatchRoot("hls"))},
+				Attributes: map[string]schema.Attribute{
+					"retention_days": schema.Int64Attribute{MarkdownDescription: "Days to keep recordings. Accepts `1`, `7`, `30`, `90`, `180`, or `365`. Defaults to `7`.", Optional: true, Computed: true, Default: int64default.StaticInt64(7)},
+				},
+			},
+			"hls": schema.SingleNestedAttribute{
+				MarkdownDescription: "HLS recordings in your own bucket.",
+				Optional:            true,
+				Attributes: map[string]schema.Attribute{
+					"bucket_id":      schema.StringAttribute{MarkdownDescription: "ID of the `kixel_bucket` that stores the recordings.", Required: true},
+					"retention_days": schema.Int64Attribute{MarkdownDescription: "Days to keep recordings, from `1` to `3650`. Omit or set to `null` to keep recordings until deleted.", Optional: true},
+				},
+			},
+			"transcribe":    schema.BoolAttribute{MarkdownDescription: "Batch-transcribe completed recordings. Defaults to `false`.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
+			"enabled":       schema.BoolAttribute{MarkdownDescription: "Whether the rule records new broadcasts. Defaults to `true`.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
+			"force_destroy": schema.BoolAttribute{MarkdownDescription: "On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Apply any change to this flag successfully before destroying or replacing the rule (including before changing `prefix`); a same-apply change cannot affect that operation. With a Project token, requires both `write:recording` and `write:recordings`.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
+			"created_at":    schema.StringAttribute{MarkdownDescription: "Creation time, RFC 3339.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"updated_at":    schema.StringAttribute{MarkdownDescription: "Last update time, RFC 3339.", Computed: true},
 		},
 	}
 }
@@ -83,107 +95,11 @@ func (r *recordingRuleResource) Configure(_ context.Context, req resource.Config
 	r.client = clientFrom(req.ProviderData, &resp.Diagnostics)
 }
 
-func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if req.Plan.Raw.IsNull() {
-		return
+func (m recordingRuleModel) destination() (format string, bucketID types.String, retentionDays types.Int64) {
+	if m.HLS != nil {
+		return "hls", m.HLS.BucketID, m.HLS.RetentionDays
 	}
-	var plan recordingRuleModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	var config recordingRuleModel
-	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	if plan.BucketID.IsUnknown() {
-		// An unknown bucket can change both the API-selected format and the
-		// default retention. Do not carry computed values from prior state into
-		// apply while that choice is unresolved.
-		plan.Format = types.StringUnknown()
-		if config.RetentionDays.IsNull() {
-			plan.RetentionDays = types.Int64Unknown()
-		}
-		plan.UpdatedAt = types.StringUnknown()
-		plan.Refusal = types.ObjectUnknown(refusalTypes)
-		resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
-		return
-	}
-	hasBucket := !plan.BucketID.IsNull()
-	if hasBucket {
-		plan.Format = types.StringValue("hls")
-	} else {
-		plan.Format = types.StringValue("archive")
-	}
-	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("format"), plan.Format)...)
-	if config.RetentionDays.IsNull() {
-		if hasBucket {
-			plan.RetentionDays = types.Int64Null()
-		} else {
-			plan.RetentionDays = types.Int64Value(7)
-		}
-	} else if !config.RetentionDays.IsUnknown() {
-		plan.RetentionDays = config.RetentionDays
-	}
-
-	changed := false
-	if !req.State.Raw.IsNull() {
-		var state recordingRuleModel
-		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		if !state.Format.IsNull() && !state.Format.IsUnknown() && !state.Format.Equal(plan.Format) {
-			changed = true
-		}
-		if !state.RetentionDays.IsUnknown() && !plan.RetentionDays.IsUnknown() && !state.RetentionDays.Equal(plan.RetentionDays) {
-			changed = true
-		}
-		if changed {
-			plan.UpdatedAt = types.StringUnknown()
-			plan.Refusal = types.ObjectUnknown(refusalTypes)
-		}
-	}
-	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
-}
-
-// recordingFormatForBucket derives the API format from the apply-time bucket
-// value. A bucket reference can be unknown during planning and known only when
-// Terraform applies the rule.
-func recordingFormatForBucket(bucketID types.String) (string, bool) {
-	if bucketID.IsUnknown() {
-		return "", false
-	}
-	if bucketID.IsNull() {
-		return "archive", true
-	}
-	return "hls", true
-}
-
-func recordingRetentionForBucket(retention types.Int64, bucketID types.String) (types.Int64, bool) {
-	if bucketID.IsUnknown() {
-		return types.Int64Unknown(), false
-	}
-	if !retention.IsNull() && !retention.IsUnknown() {
-		return retention, true
-	}
-	if bucketID.IsNull() {
-		return types.Int64Value(7), true
-	}
-	return types.Int64Null(), true
-}
-
-// recordingRetentionForUpdate resolves an omitted retention after Terraform
-// has resolved the bucket reference. ModifyPlan intentionally marks an
-// omitted retention unknown when bucket_id is unknown, so Update must derive
-// the wire value again from the now-known bucket kind.
-func recordingRetentionForUpdate(retention types.Int64, bucketID types.String) (types.Int64, bool) {
-	resolved, ok := recordingRetentionForBucket(retention, bucketID)
-	if ok || !retention.IsUnknown() {
-		return resolved, ok
-	}
-	return recordingRetentionForBucket(types.Int64Null(), bucketID)
+	return "archive", types.StringNull(), m.Archive.RetentionDays
 }
 
 func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -192,19 +108,10 @@ func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	format, ok := recordingFormatForBucket(plan.BucketID)
-	if !ok {
-		resp.Diagnostics.AddAttributeError(path.Root("bucket_id"), "Unknown recording bucket", "The bucket_id must be known before creating a recording rule.")
-		return
-	}
+	format, bucketID, retention := plan.destination()
 	body := map[string]any{"prefix": plan.Prefix.ValueString(), "format": format, "transcribe": plan.Transcribe.ValueBool(), "enabled": plan.Enabled.ValueBool()}
-	if !plan.BucketID.IsNull() {
-		body["bucketId"] = plan.BucketID.ValueString()
-	}
-	retention, retentionKnown := recordingRetentionForBucket(plan.RetentionDays, plan.BucketID)
-	if !retentionKnown {
-		resp.Diagnostics.AddAttributeError(path.Root("bucket_id"), "Unknown recording bucket", "The bucket_id must be known before creating a recording rule.")
-		return
+	if !bucketID.IsNull() {
+		body["bucketId"] = bucketID.ValueString()
 	}
 	if !retention.IsNull() {
 		body["retentionDays"] = retention.ValueInt64()
@@ -215,7 +122,7 @@ func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateR
 		addRuleAPIError(&resp.Diagnostics, "Creating recording rule", err, plan.Transcribe.ValueBool())
 		return
 	}
-	ruleState(&plan, &out, &resp.Diagnostics)
+	ruleState(&plan, &out)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -235,7 +142,7 @@ func (r *recordingRuleResource) Read(ctx context.Context, req resource.ReadReque
 		resp.Diagnostics.AddError("Reading recording rule", err.Error())
 		return
 	}
-	ruleState(&state, &out, &resp.Diagnostics)
+	ruleState(&state, &out)
 	if state.ForceDestroy.IsNull() {
 		state.ForceDestroy = types.BoolValue(false)
 	}
@@ -249,33 +156,17 @@ func (r *recordingRuleResource) Update(ctx context.Context, req resource.UpdateR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	desiredFormat, formatKnown := recordingFormatForBucket(plan.BucketID)
-	if !formatKnown {
-		resp.Diagnostics.AddAttributeError(path.Root("bucket_id"), "Unknown recording bucket", "The bucket_id must be known before updating a recording rule.")
-		return
-	}
-	desiredRetention, retentionKnown := recordingRetentionForUpdate(plan.RetentionDays, plan.BucketID)
-	if !retentionKnown {
-		resp.Diagnostics.AddAttributeError(path.Root("bucket_id"), "Unknown recording bucket", "The bucket_id must be known before updating a recording rule.")
-		return
-	}
+	format, bucketID, retention := plan.destination()
+	oldFormat, oldBucketID, oldRetention := state.destination()
 	patch := map[string]any{}
-	if desiredFormat != state.Format.ValueString() {
-		patch["format"] = desiredFormat
+	if format != oldFormat {
+		patch["format"] = format
 	}
-	if !plan.BucketID.Equal(state.BucketID) {
-		if plan.BucketID.IsNull() {
-			patch["bucketId"] = nil
-		} else {
-			patch["bucketId"] = plan.BucketID.ValueString()
-		}
+	if !bucketID.Equal(oldBucketID) {
+		patch["bucketId"] = bucketID.ValueStringPointer()
 	}
-	if !desiredRetention.Equal(state.RetentionDays) {
-		if desiredRetention.IsNull() {
-			patch["retentionDays"] = nil
-		} else {
-			patch["retentionDays"] = desiredRetention.ValueInt64()
-		}
+	if format != oldFormat || !retention.Equal(oldRetention) {
+		patch["retentionDays"] = retention.ValueInt64Pointer()
 	}
 	if !plan.Transcribe.Equal(state.Transcribe) {
 		patch["transcribe"] = plan.Transcribe.ValueBool()
@@ -297,7 +188,7 @@ func (r *recordingRuleResource) Update(ctx context.Context, req resource.UpdateR
 		addRuleAPIError(&resp.Diagnostics, "Updating recording rule", err, plan.Transcribe.ValueBool())
 		return
 	}
-	ruleState(&plan, &out, &resp.Diagnostics)
+	ruleState(&plan, &out)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -355,25 +246,19 @@ func (r *recordingRuleResource) ImportState(ctx context.Context, req resource.Im
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), parts[1])...)
 }
 
-func ruleState(m *recordingRuleModel, rule *client.RecordingRule, diags *diag.Diagnostics) {
+func ruleState(m *recordingRuleModel, rule *client.RecordingRule) {
 	m.ID = types.StringValue(rule.ID)
 	m.Prefix = types.StringValue(rule.Prefix)
-	m.Format = types.StringValue(rule.Format)
-	m.BucketID = optionalString(rule.BucketID)
-	if rule.RetentionDays == nil {
-		m.RetentionDays = types.Int64Null()
+	retention := types.Int64PointerValue(rule.RetentionDays)
+	if rule.BucketID == nil {
+		m.Archive = &recordingArchiveModel{RetentionDays: retention}
+		m.HLS = nil
 	} else {
-		m.RetentionDays = types.Int64Value(*rule.RetentionDays)
+		m.Archive = nil
+		m.HLS = &recordingHLSModel{BucketID: types.StringValue(*rule.BucketID), RetentionDays: retention}
 	}
 	m.Transcribe = types.BoolValue(rule.Transcribe)
 	m.Enabled = types.BoolValue(rule.Enabled)
-	if rule.Refusal == nil {
-		m.Refusal = types.ObjectNull(refusalTypes)
-	} else {
-		obj, d := types.ObjectValue(refusalTypes, map[string]attr.Value{"reason": types.StringValue(rule.Refusal.Reason), "by": types.StringValue(rule.Refusal.By), "since": types.StringValue(rule.Refusal.Since)})
-		diags.Append(d...)
-		m.Refusal = obj
-	}
 	m.CreatedAt = types.StringValue(rule.CreatedAt)
 	m.UpdatedAt = types.StringValue(rule.UpdatedAt)
 }
