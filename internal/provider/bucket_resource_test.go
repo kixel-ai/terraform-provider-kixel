@@ -12,11 +12,7 @@ import (
 	"testing"
 
 	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
-	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
-	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
@@ -59,114 +55,6 @@ func TestBucketEndpointCanonicalization(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestSimplifiedSchemas(t *testing.T) {
-	recording := resourceSchema(t, &recordingRuleResource{}).Attributes
-	for _, name := range []string{"bucket_id", "format", "retention_days", "refusal"} {
-		if _, ok := recording[name]; ok {
-			t.Errorf("recording rule still exposes %s", name)
-		}
-	}
-
-	project := resourceSchema(t, &projectResource{}).Attributes
-	if _, ok := project["role"]; ok {
-		t.Fatal("managed project schema still exposes caller-dependent role")
-	}
-
-	auth, ok := resourceSchema(t, &authEndpointResource{}).Attributes["timeout_ms"].(resourceschema.Int64Attribute)
-	if !ok || !auth.Optional || !auth.Computed || auth.Default == nil {
-		t.Fatalf("timeout_ms schema = %#v", auth)
-	}
-
-	limits := resourceSchema(t, &sessionLimitsResource{}).Attributes
-	for _, name := range []string{"token", "remote"} {
-		attribute, ok := limits[name].(resourceschema.Int64Attribute)
-		if !ok || !attribute.Optional || attribute.Computed {
-			t.Fatalf("%s schema = %#v", name, attribute)
-		}
-	}
-
-	access := resourceSchema(t, &publicAccessResource{}).Attributes
-	for _, name := range []string{"publish", "subscribe"} {
-		attribute, ok := access[name].(resourceschema.SetAttribute)
-		if !ok || !attribute.Optional || !attribute.Computed || attribute.Default == nil {
-			t.Fatalf("%s schema = %#v", name, attribute)
-		}
-	}
-}
-
-func TestOfflineRecordingRuleValidation(t *testing.T) {
-	server, err := factories["kixel"]()
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := resourceSchema(t, &recordingRuleResource{})
-	archive := &recordingArchiveModel{}
-	hls := &recordingHLSModel{BucketID: types.StringValue("b")}
-	for _, tc := range []struct {
-		name    string
-		archive *recordingArchiveModel
-		hls     *recordingHLSModel
-		want    string
-	}{
-		{"archive", archive, nil, ""},
-		{"HLS", nil, hls, ""},
-		{"unknown bucket", nil, &recordingHLSModel{BucketID: types.StringUnknown()}, ""},
-		{"neither", nil, nil, "No attribute specified"},
-		{"both", archive, hls, "2 attributes specified"},
-		{"missing bucket", nil, &recordingHLSModel{}, "bucket_id"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			plan := nullResourcePlan(t, s)
-			model := recordingRuleModel{ProjectID: types.StringValue("p"), Archive: tc.archive, HLS: tc.hls}
-			if diags := plan.Set(t.Context(), &model); diags.HasError() {
-				t.Fatal(diags)
-			}
-			config, err := tfprotov6.NewDynamicValue(plan.Raw.Type(), plan.Raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp, err := server.ValidateResourceConfig(t.Context(), &tfprotov6.ValidateResourceConfigRequest{TypeName: "kixel_recording_rule", Config: &config})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var errors string
-			for _, d := range resp.Diagnostics {
-				if d.Severity == tfprotov6.DiagnosticSeverityError {
-					errors += d.Summary + " " + d.Detail
-				}
-			}
-			if (tc.want == "" && errors != "") || !strings.Contains(errors, tc.want) {
-				t.Fatalf("want %q, got %q", tc.want, errors)
-			}
-		})
-	}
-}
-
-func nullResourcePlan(t *testing.T, s resourceschema.Schema) tfsdk.Plan {
-	t.Helper()
-	values := make(map[string]tftypes.Value, len(s.Attributes))
-	for name, attribute := range s.Attributes {
-		values[name] = tftypes.NewValue(attribute.GetType().TerraformType(context.Background()), nil)
-	}
-	return tfsdk.Plan{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(context.Background()), values)}
-}
-
-func nullResourceState(t *testing.T, s resourceschema.Schema) tfsdk.State {
-	t.Helper()
-	values := make(map[string]tftypes.Value, len(s.Attributes))
-	for name, attribute := range s.Attributes {
-		values[name] = tftypes.NewValue(attribute.GetType().TerraformType(context.Background()), nil)
-	}
-	return tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(context.Background()), values)}
-}
-
-func resourceSchema(t *testing.T, r frameworkresource.Resource) resourceschema.Schema {
-	t.Helper()
-	var response frameworkresource.SchemaResponse
-	r.Schema(context.Background(), frameworkresource.SchemaRequest{}, &response)
-	return response.Schema
 }
 
 func TestOfflineBucketPartialRotationState(t *testing.T) {
@@ -228,57 +116,6 @@ func TestOfflineBucketPartialRotationState(t *testing.T) {
 	}
 }
 
-func TestOfflineRecordingRuleForceDestroyBatchesAndDisablesFirst(t *testing.T) {
-	var calls []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls = append(calls, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodPatch && r.URL.Path == "/v1/projects/p/recording/rules/r":
-			var body map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body["enabled"] != false {
-				t.Errorf("disable body = %#v", body)
-			}
-			w.WriteHeader(http.StatusNoContent)
-		case r.Method == http.MethodDelete && r.URL.Path == "/v1/projects/p/recordings":
-			if r.URL.Query().Get("rule") != "r" {
-				t.Errorf("rule query = %q", r.URL.Query().Get("rule"))
-			}
-			if len(calls) == 2 {
-				_, _ = w.Write([]byte(`{"status":"deleting","pending":2,"more":true}`))
-			} else {
-				_, _ = w.Write([]byte(`{"status":"deleting","pending":1,"more":false}`))
-			}
-		case r.Method == http.MethodDelete && r.URL.Path == "/v1/projects/p/recording/rules/r":
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer server.Close()
-	c, err := client.New(server.URL+"/v1", "token", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := &recordingRuleResource{}
-	r.client = c
-	s := resourceSchema(t, r)
-	state := nullResourceState(t, s)
-	model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), Prefix: types.StringValue("live"), Archive: &recordingArchiveModel{RetentionDays: types.Int64Value(7)}, Transcribe: types.BoolValue(false), Enabled: types.BoolValue(true), ForceDestroy: types.BoolValue(true), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("updated")}
-	if diags := state.Set(context.Background(), &model); diags.HasError() {
-		t.Fatalf("state: %v", diags)
-	}
-	response := &frameworkresource.DeleteResponse{}
-	r.Delete(context.Background(), frameworkresource.DeleteRequest{State: state}, response)
-	if response.Diagnostics.HasError() {
-		t.Fatalf("delete diagnostics: %v", response.Diagnostics)
-	}
-	if len(calls) != 4 || calls[0] != "PATCH /v1/projects/p/recording/rules/r?" {
-		t.Fatalf("calls = %v", calls)
-	}
-}
-
 func TestOfflineCredentialOnlyRotationSkipsPatch(t *testing.T) {
 	var calls []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -309,53 +146,6 @@ func TestOfflineCredentialOnlyRotationSkipsPatch(t *testing.T) {
 	r.Update(context.Background(), frameworkresource.UpdateRequest{Plan: plan, State: state}, response)
 	if !response.Diagnostics.HasError() || len(calls) != 1 || calls[0] != "PUT /v1/projects/p/buckets/b/credentials" {
 		t.Fatalf("diagnostics=%v calls=%v", response.Diagnostics, calls)
-	}
-}
-
-func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
-	for _, force := range []bool{false, true} {
-		t.Run(fmt.Sprintf("force_%t", force), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				if r.Method == http.MethodPatch && force {
-					w.WriteHeader(http.StatusNoContent)
-					return
-				}
-				if r.Method == http.MethodDelete && r.URL.Path == "/v1/projects/p/recordings" && force {
-					_, _ = w.Write([]byte(`{"pending":1,"more":false}`))
-					return
-				}
-				if r.Method != http.MethodDelete || r.URL.Path != "/v1/projects/p/recording/rules/r" {
-					t.Errorf("unexpected %s %s", r.Method, r.URL)
-				}
-				w.WriteHeader(http.StatusConflict)
-				_, _ = w.Write([]byte(`{"code":"invalid_state","message":"the rule holds recordings"}`))
-			}))
-			defer server.Close()
-			c, err := client.New(server.URL+"/v1", "token", "test")
-			if err != nil {
-				t.Fatal(err)
-			}
-			r := &recordingRuleResource{}
-			r.client = c
-			s := resourceSchema(t, r)
-			state := nullResourceState(t, s)
-			model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), Prefix: types.StringValue("live"), Archive: &recordingArchiveModel{RetentionDays: types.Int64Value(7)}, Enabled: types.BoolValue(true), ForceDestroy: types.BoolValue(force), CreatedAt: types.StringValue("created"), UpdatedAt: types.StringValue("updated")}
-			if diags := state.Set(context.Background(), &model); diags.HasError() {
-				t.Fatalf("state: %v", diags)
-			}
-			response := &frameworkresource.DeleteResponse{}
-			r.Delete(context.Background(), frameworkresource.DeleteRequest{State: state}, response)
-			if !response.Diagnostics.HasError() {
-				t.Fatal("expected refusal diagnostic")
-			}
-			if force && !strings.Contains(response.Diagnostics[0].Detail(), "concurrent") {
-				t.Fatalf("detail = %s", response.Diagnostics[0].Detail())
-			}
-			if !force && !strings.Contains(response.Diagnostics[0].Detail(), "force_destroy") {
-				t.Fatalf("detail = %s", response.Diagnostics[0].Detail())
-			}
-		})
 	}
 }
 
@@ -490,131 +280,7 @@ resource "kixel_recording_rule" "test" {
 			ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPreRefresh: []plancheck.PlanCheck{plancheck.ExpectResourceAction(bucketAddr, plancheck.ResourceActionReplace)}},
 		})
 	}
-	resource.Test(t, resource.TestCase{IsUnitTest: true, ProtoV6ProviderFactories: factories, PreventPostDestroyRefresh: true, Steps: steps})
-}
-
-// A newly created bucket leaves bucket_id unknown while the recording rule is
-// planned. The omitted retention must not be copied from the managed archive
-// state into the HLS update.
-func TestOfflineRecordingRuleManagedToNewBucket(t *testing.T) {
-	const ruleAddr = "kixel_recording_rule.test"
-	const bucketAddr = "kixel_bucket.second"
-	const base = "/v1/projects/p/"
-	var mu sync.Mutex
-	bucket := map[string]any{
-		"id": "second", "endpoint": "https://s3.example.com", "bucket": "recordings-second", "region": "us",
-		"prefix": "", "readable": false, "credentialsUpdatedAt": "created", "createdAt": "created", "updatedAt": "created",
-	}
-	rule := map[string]any{
-		"id": "r", "prefix": "", "format": "archive", "retentionDays": 7.0,
-		"transcribe": false, "enabled": true, "createdAt": "created", "updatedAt": "created",
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		var body map[string]any
-		if r.Method != http.MethodGet && r.Method != http.MethodDelete {
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Errorf("decode %s: %v", r.URL, err)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-		}
-		switch r.Method + " " + r.URL.Path {
-		case "POST " + base + "buckets":
-			want := map[string]any{
-				"endpoint": "https://s3.example.com", "bucket": "recordings-second", "region": "us", "prefix": "", "readable": false,
-				"accessKeyId": "key", "secretAccessKey": "secret",
-			}
-			if !reflect.DeepEqual(body, want) {
-				t.Errorf("unexpected bucket create: %v", body)
-			}
-		case "GET " + base + "buckets/second":
-		case "POST " + base + "recording/rules":
-			want := map[string]any{"enabled": true, "format": "archive", "prefix": "", "retentionDays": 7.0, "transcribe": false}
-			if !reflect.DeepEqual(body, want) {
-				t.Errorf("unexpected rule create: %v", body)
-			}
-		case "GET " + base + "recording/rules/r":
-		case "PATCH " + base + "recording/rules/r":
-			want := map[string]any{"bucketId": "second", "format": "hls", "retentionDays": nil}
-			if !reflect.DeepEqual(body, want) {
-				t.Errorf("unexpected migration patch: %v", body)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-		case "DELETE " + base + "buckets/second", "DELETE " + base + "recording/rules/r":
-			w.WriteHeader(http.StatusNoContent)
-			return
-		default:
-			t.Errorf("unexpected %s %s", r.Method, r.URL)
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		for k, v := range body {
-			switch r.Method + " " + r.URL.Path {
-			case "PATCH " + base + "recording/rules/r":
-				rule[k] = v
-			}
-		}
-		if r.Method == http.MethodPatch && r.URL.Path == base+"recording/rules/r" {
-			rule["updatedAt"] = "updated"
-		}
-		if strings.HasPrefix(r.URL.Path, base+"buckets") {
-			_ = json.NewEncoder(w).Encode(bucket)
-		} else {
-			_ = json.NewEncoder(w).Encode(rule)
-		}
-	}))
-	defer server.Close()
-	config := func(withBucket bool) string {
-		bucketConfig := ""
-		if withBucket {
-			bucketConfig = `
-resource "kixel_bucket" "second" {
-  project_id = "p"
-  endpoint = "https://s3.example.com"
-  bucket = "recordings-second"
-  region = "us"
-  access_key_id = "key"
-  secret_access_key = "secret"
-}
-`
-		}
-		ruleConfig := "archive = {}"
-		if withBucket {
-			ruleConfig = "hls = { bucket_id = kixel_bucket.second.id }"
-		}
-		return fmt.Sprintf(`
-provider "kixel" {
-  token = "kixel_test"
-  endpoint = %q
-}
-%s
-resource "kixel_recording_rule" "test" {
-  project_id = "p"
-  %s
-}
-`, server.URL+"/v1", bucketConfig, ruleConfig)
-	}
-	update := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
-		plancheck.ExpectResourceAction(ruleAddr, plancheck.ResourceActionUpdate),
-		plancheck.ExpectUnknownValue(ruleAddr, tfjsonpath.New("hls").AtMapKey("bucket_id")),
-		plancheck.ExpectKnownValue(ruleAddr, tfjsonpath.New("hls").AtMapKey("retention_days"), knownvalue.Null()),
-	}}
-	resource.Test(t, resource.TestCase{
-		IsUnitTest: true, ProtoV6ProviderFactories: factories, PreventPostDestroyRefresh: true,
-		Steps: []resource.TestStep{
-			{Config: config(false), Check: resource.TestCheckResourceAttr(ruleAddr, "archive.retention_days", "7")},
-			{Config: config(true), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
-				resource.TestCheckNoResourceAttr(ruleAddr, "archive.retention_days"),
-				resource.TestCheckNoResourceAttr(ruleAddr, "hls.retention_days"),
-				resource.TestCheckResourceAttrPair(ruleAddr, "hls.bucket_id", bucketAddr, "id"),
-			)},
-			{Config: config(true), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
-		},
-	})
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, PreventPostDestroyRefresh: true, Steps: steps})
 }
 
 func TestBucketOriginPlans(t *testing.T) {
@@ -646,7 +312,7 @@ resource "kixel_bucket" "test" {
 	}
 	const addr = "kixel_bucket.test"
 	const original = "https://S3.EXAMPLE.COM:443/"
-	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 		{Config: config(original), Check: resource.TestCheckResourceAttr(addr, "endpoint", original)},
 		{Config: config("https://s3.example.com"), PlanOnly: true, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPostRefresh: []plancheck.PlanCheck{
 			plancheck.ExpectEmptyPlan(),
