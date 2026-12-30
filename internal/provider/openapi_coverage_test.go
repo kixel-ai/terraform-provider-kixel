@@ -30,6 +30,7 @@ const (
 	mediaToken      = "short-lived media token operation at runtime"
 	recordingAssets = "browsing or deleting recording assets"
 	diagnosticCall  = "on-demand diagnostic or test call"
+	retiredStorage  = "retiring before the /v1 freeze (moq-dev/moq.pro#8031)"
 )
 
 // deferredRoutes maps static surfaces the provider should own to what /v1 has
@@ -56,12 +57,18 @@ var nonGoalRoutes = map[string]string{
 	"GET /v1/orgs/{oid}/members":             listing,
 	"GET /v1/orgs/{oid}/tokens":              listing,
 	"GET /v1/projects":                       listing,
-	"GET /v1/projects/{pid}/buckets":         listing,
 	"GET /v1/projects/{pid}/keys":            listing,
 	"GET /v1/projects/{pid}/recording/rules": listing,
 	"GET /v1/projects/{pid}/stream-keys":     listing,
 	"GET /v1/projects/{pid}/tokens":          listing,
 	"GET /v1/projects/{pid}/webhooks":        listing,
+
+	"GET /v1/projects/{pid}/buckets":                  retiredStorage,
+	"POST /v1/projects/{pid}/buckets":                 retiredStorage,
+	"GET /v1/projects/{pid}/buckets/{id}":             retiredStorage,
+	"PATCH /v1/projects/{pid}/buckets/{id}":           retiredStorage,
+	"DELETE /v1/projects/{pid}/buckets/{id}":          retiredStorage,
+	"PUT /v1/projects/{pid}/buckets/{id}/credentials": retiredStorage,
 
 	"GET /v1/account":                    personalAccount,
 	"PATCH /v1/account":                  personalAccount,

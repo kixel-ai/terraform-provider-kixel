@@ -64,7 +64,7 @@ jobs:
     environment: acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # The legs hold at most 16 projects at once. /v1 has no per-org cap yet, but one is planned:
+    # The legs hold at most 14 projects at once (7 suites per CLI). /v1 has no per-org cap yet, but one is planned:
     # https://github.com/moq-dev/moq.pro/issues/8020
     strategy:
       fail-fast: false
@@ -76,14 +76,6 @@ jobs:
       TF_ACC: "1"
       KIXEL_TOKEN: ${{ secrets.KIXEL_WTF_TOKEN }}
       KIXEL_ENDPOINT: https://api.kixel.wtf/v1
-      # Staging probes the bucket. The two key pairs prove rotation.
-      KIXEL_ACC_BUCKET_ENDPOINT: ${{ vars.KIXEL_ACC_BUCKET_ENDPOINT }}
-      KIXEL_ACC_BUCKET_NAME: ${{ vars.KIXEL_ACC_BUCKET_NAME }}
-      KIXEL_ACC_BUCKET_REGION: ${{ vars.KIXEL_ACC_BUCKET_REGION }}
-      KIXEL_ACC_BUCKET_ACCESS_KEY_ID: ${{ secrets.KIXEL_ACC_BUCKET_ACCESS_KEY_ID }}
-      KIXEL_ACC_BUCKET_SECRET_ACCESS_KEY: ${{ secrets.KIXEL_ACC_BUCKET_SECRET_ACCESS_KEY }}
-      KIXEL_ACC_BUCKET_ROTATED_ACCESS_KEY_ID: ${{ secrets.KIXEL_ACC_BUCKET_ROTATED_ACCESS_KEY_ID }}
-      KIXEL_ACC_BUCKET_ROTATED_SECRET_ACCESS_KEY: ${{ secrets.KIXEL_ACC_BUCKET_ROTATED_SECRET_ACCESS_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

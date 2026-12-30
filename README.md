@@ -35,8 +35,7 @@ Not yet published to the Terraform or OpenTofu registries (pre-1.0). See [docs/i
 | [`kixel_stream_key`](docs/resources/stream_key.md) | Resource | RTMPS and SRT ingest credentials for one broadcast path |
 | [`kixel_project_token`](docs/resources/project_token.md) | Resource | Least-privilege API token for one project |
 | [`kixel_org_token`](docs/resources/org_token.md) | Resource | Organization API token for CI and automation |
-| [`kixel_bucket`](docs/resources/bucket.md) | Resource | Customer S3-compatible bucket for HLS recordings |
-| [`kixel_recording_rule`](docs/resources/recording_rule.md) | Resource | Path-prefix recording rules (managed archive or HLS bucket) |
+| [`kixel_recording_rule`](docs/resources/recording_rule.md) | Resource | Path-prefix recording rules (managed archive) |
 | [`kixel_webhook`](docs/resources/webhook.md) | Resource | Signed event delivery endpoints |
 | [`kixel_org_billing_settings`](docs/resources/org_billing_settings.md) | Resource | Invoice and receipt contact (organization singleton) |
 | [`kixel_project`](docs/data-sources/project.md) | Data Source | Read an existing project |
@@ -93,8 +92,6 @@ Acceptance tests create and destroy real projects named `tfacc-*`. Before runnin
 Use `KIXEL_ACC_ORG_TOKENS=1 just acc -run '^TestAcc(OrgToken|OrgDataSource)$'` to verify organization token rotation and metadata for the provider token's organization. Use an Organization token with `write:orgs/<org_id>/tokens` and access to the organization. The test tokens expire within the 15-minute test budget even if the run is interrupted.
 
 `TestAccOrgBillingSettings` changes the token's own organization, so it is opt-in. Run it with `KIXEL_ACC_ORG_BILLING=1 just acc -run '^TestAccOrgBillingSettings$'` and a token that also has `write:orgs/<org_id>/billing`. It restores the previous billing contact when it finishes.
-
-`TestAccBucket` needs a real S3-compatible bucket, because the API writes a probe object to it (and reads it back when `readable = true`) before saving a bucket, prefix or key pair. Set `KIXEL_ACC_BUCKET_ENDPOINT`, `KIXEL_ACC_BUCKET_NAME`, `KIXEL_ACC_BUCKET_REGION`, and two key pairs that can read and write it: `KIXEL_ACC_BUCKET_ACCESS_KEY_ID` and `KIXEL_ACC_BUCKET_SECRET_ACCESS_KEY`, then `KIXEL_ACC_BUCKET_ROTATED_ACCESS_KEY_ID` and `KIXEL_ACC_BUCKET_ROTATED_SECRET_ACCESS_KEY` for the rotation. It leaves small `tfacc-*/**/.moq-probe` objects behind, so give the bucket an expiry rule. The offline bucket tests need none of this.
 
 On pushes to `main` and manual runs on `main`, [Tests](.github/workflows/test.yml) runs acceptance tests on staging with Terraform and OpenTofu using the `acceptance` environment's `KIXEL_WTF_TOKEN`. Both legs share one Organization, so a separate job sweeps after they finish.
 

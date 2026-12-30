@@ -3,13 +3,13 @@
 page_title: "kixel_recording_rule Resource - kixel"
 subcategory: ""
 description: |-
-  Record broadcasts matching a path prefix into managed archive storage or a kixel_bucket. Set exactly one of archive or hls. Switching between them updates the rule in place.
+  Record broadcasts matching a path prefix into managed archive storage.
   Changing prefix or project_id replaces the rule. With force_destroy = true, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.
 ---
 
 # kixel_recording_rule (Resource)
 
-Record broadcasts matching a path prefix into managed archive storage or a `kixel_bucket`. Set exactly one of `archive` or `hls`. Switching between them updates the rule in place.
+Record broadcasts matching a path prefix into managed archive storage.
 
 Changing `prefix` or `project_id` replaces the rule. With `force_destroy = true`, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.
 
@@ -18,39 +18,9 @@ Changing `prefix` or `project_id` replaces the rule. With `force_destroy = true`
 ```terraform
 # Managed archive storage, kept for 30 days.
 resource "kixel_recording_rule" "live" {
-  project_id = kixel_project.example.id
-  prefix     = "live"
-  archive    = { retention_days = 30 }
-}
-
-# HLS recordings in a customer bucket.
-variable "hls_access_key_id" {
-  type      = string
-  sensitive = true
-  ephemeral = true
-}
-
-variable "hls_secret_access_key" {
-  type      = string
-  sensitive = true
-  ephemeral = true
-}
-
-resource "kixel_bucket" "hls" {
-  project_id          = kixel_project.example.id
-  endpoint            = "https://s3.us-east-1.amazonaws.com"
-  region              = "us-east-1"
-  bucket              = "example-recordings"
-  access_key_id       = var.hls_access_key_id
-  secret_access_key   = var.hls_secret_access_key
-  credentials_version = "v1" # Change this when rotating the key pair.
-  readable            = true
-}
-
-resource "kixel_recording_rule" "hls" {
-  project_id = kixel_project.example.id
-  prefix     = "events"
-  hls        = { bucket_id = kixel_bucket.hls.id }
+  project_id     = kixel_project.example.id
+  prefix         = "live"
+  retention_days = 30
 }
 ```
 
@@ -63,11 +33,10 @@ resource "kixel_recording_rule" "hls" {
 
 ### Optional
 
-- `archive` (Attributes) Managed archive storage. Set `archive = {}` for the default retention. (see [below for nested schema](#nestedatt--archive))
 - `enabled` (Boolean) Whether the rule records new broadcasts. Defaults to `true`.
 - `force_destroy` (Boolean) On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Changing this flag in the same apply as a `prefix` or `project_id` replacement is refused at plan time. Apply the flag alone first. Destroy and other forms of replacement still use the value from prior state. With a Project token, requires both `write:recording` and `write:recordings`.
-- `hls` (Attributes) HLS recordings in your own bucket. (see [below for nested schema](#nestedatt--hls))
 - `prefix` (String) Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `""`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.
+- `retention_days` (Number) Days to keep recordings in managed archive storage. Accepts `1`, `7`, `30`, `90`, `180`, or `365`. Defaults to `7`.
 - `transcribe` (Boolean) Batch-transcribe completed recordings. Defaults to `false`.
 
 ### Read-Only
@@ -75,25 +44,6 @@ resource "kixel_recording_rule" "hls" {
 - `created_at` (String) Creation time, RFC 3339.
 - `id` (String) Rule ID.
 - `updated_at` (String) Last update time, RFC 3339.
-
-<a id="nestedatt--archive"></a>
-### Nested Schema for `archive`
-
-Optional:
-
-- `retention_days` (Number) Days to keep recordings. Accepts `1`, `7`, `30`, `90`, `180`, or `365`. Defaults to `7`.
-
-
-<a id="nestedatt--hls"></a>
-### Nested Schema for `hls`
-
-Required:
-
-- `bucket_id` (String) ID of the `kixel_bucket` that stores the recordings.
-
-Optional:
-
-- `retention_days` (Number) Days to keep recordings, from `1` to `3650`. Omit or set to `null` to keep recordings until deleted.
 
 ## Import
 

@@ -10,53 +10,48 @@ import (
 
 // OperationRoutes maps each generated method's HTTP verb and path to its OpenAPI operation ID.
 var OperationRoutes = map[string]string{
-	"DELETE /v1/orgs/{oid}/tokens/{id}":               "revokeOrgToken",
-	"DELETE /v1/projects/{pid}":                       "deleteProject",
-	"DELETE /v1/projects/{pid}/auth/endpoint":         "deleteAuthEndpoint",
-	"DELETE /v1/projects/{pid}/buckets/{id}":          "deleteBucket",
-	"DELETE /v1/projects/{pid}/keys/{id}":             "deleteKey",
-	"DELETE /v1/projects/{pid}/recording/rules/{id}":  "deleteRecordingRule",
-	"DELETE /v1/projects/{pid}/recordings":            "deleteRuleRecordings",
-	"DELETE /v1/projects/{pid}/stream-keys/{id}":      "deleteStreamKey",
-	"DELETE /v1/projects/{pid}/tokens/{id}":           "revokeProjectToken",
-	"DELETE /v1/projects/{pid}/webhooks/{id}":         "deleteWebhook",
-	"GET /v1/orgs/{oid}":                              "getOrg",
-	"GET /v1/orgs/{oid}/billing/settings":             "getOrgBillingSettings",
-	"GET /v1/orgs/{oid}/tokens/{id}":                  "getOrgToken",
-	"GET /v1/projects":                                "listProjects",
-	"GET /v1/projects/{pid}":                          "getProject",
-	"GET /v1/projects/{pid}/auth/endpoint":            "getAuthEndpoint",
-	"GET /v1/projects/{pid}/buckets/{id}":             "getBucket",
-	"GET /v1/projects/{pid}/keys/{id}":                "getKey",
-	"GET /v1/projects/{pid}/limits":                   "getSessionLimits",
-	"GET /v1/projects/{pid}/public-access":            "getPublicAccess",
-	"GET /v1/projects/{pid}/recording/rules/{id}":     "getRecordingRule",
-	"GET /v1/projects/{pid}/stream-keys/{id}":         "getStreamKey",
-	"GET /v1/projects/{pid}/tokens/{id}":              "getProjectToken",
-	"GET /v1/projects/{pid}/webhooks/{id}":            "getWebhook",
-	"GET /v1/security/tokens/current":                 "getCurrentToken",
-	"PATCH /v1/orgs/{oid}/billing/settings":           "updateOrgBillingSettings",
-	"PATCH /v1/projects/{pid}":                        "updateProject",
-	"PATCH /v1/projects/{pid}/buckets/{id}":           "updateBucket",
-	"PATCH /v1/projects/{pid}/keys/{id}":              "updateKey",
-	"PATCH /v1/projects/{pid}/limits":                 "setSessionLimits",
-	"PATCH /v1/projects/{pid}/recording/rules/{id}":   "updateRecordingRule",
-	"PATCH /v1/projects/{pid}/webhooks/{id}":          "updateWebhook",
-	"POST /v1/orgs/{oid}/tokens":                      "createOrgToken",
-	"POST /v1/projects":                               "createProject",
-	"POST /v1/projects/{pid}/auth/endpoint/rotate":    "rotateAuthEndpoint",
-	"POST /v1/projects/{pid}/buckets":                 "createBucket",
-	"POST /v1/projects/{pid}/keys":                    "createKey",
-	"POST /v1/projects/{pid}/keys/import":             "importKey",
-	"POST /v1/projects/{pid}/keys/{id}/private":       "revealPrivateKey",
-	"POST /v1/projects/{pid}/recording/rules":         "createRecordingRule",
-	"POST /v1/projects/{pid}/stream-keys":             "createStreamKey",
-	"POST /v1/projects/{pid}/tokens":                  "createProjectToken",
-	"POST /v1/projects/{pid}/webhooks":                "createWebhook",
-	"POST /v1/projects/{pid}/webhooks/{id}/rotate":    "rotateWebhook",
-	"PUT /v1/projects/{pid}/auth/endpoint":            "setAuthEndpoint",
-	"PUT /v1/projects/{pid}/buckets/{id}/credentials": "setBucketCredentials",
-	"PUT /v1/projects/{pid}/public-access":            "setPublicAccess",
+	"DELETE /v1/orgs/{oid}/tokens/{id}":              "revokeOrgToken",
+	"DELETE /v1/projects/{pid}":                      "deleteProject",
+	"DELETE /v1/projects/{pid}/auth/endpoint":        "deleteAuthEndpoint",
+	"DELETE /v1/projects/{pid}/keys/{id}":            "deleteKey",
+	"DELETE /v1/projects/{pid}/recording/rules/{id}": "deleteRecordingRule",
+	"DELETE /v1/projects/{pid}/recordings":           "deleteRuleRecordings",
+	"DELETE /v1/projects/{pid}/stream-keys/{id}":     "deleteStreamKey",
+	"DELETE /v1/projects/{pid}/tokens/{id}":          "revokeProjectToken",
+	"DELETE /v1/projects/{pid}/webhooks/{id}":        "deleteWebhook",
+	"GET /v1/orgs/{oid}":                             "getOrg",
+	"GET /v1/orgs/{oid}/billing/settings":            "getOrgBillingSettings",
+	"GET /v1/orgs/{oid}/tokens/{id}":                 "getOrgToken",
+	"GET /v1/projects":                               "listProjects",
+	"GET /v1/projects/{pid}":                         "getProject",
+	"GET /v1/projects/{pid}/auth/endpoint":           "getAuthEndpoint",
+	"GET /v1/projects/{pid}/keys/{id}":               "getKey",
+	"GET /v1/projects/{pid}/limits":                  "getSessionLimits",
+	"GET /v1/projects/{pid}/public-access":           "getPublicAccess",
+	"GET /v1/projects/{pid}/recording/rules/{id}":    "getRecordingRule",
+	"GET /v1/projects/{pid}/stream-keys/{id}":        "getStreamKey",
+	"GET /v1/projects/{pid}/tokens/{id}":             "getProjectToken",
+	"GET /v1/projects/{pid}/webhooks/{id}":           "getWebhook",
+	"GET /v1/security/tokens/current":                "getCurrentToken",
+	"PATCH /v1/orgs/{oid}/billing/settings":          "updateOrgBillingSettings",
+	"PATCH /v1/projects/{pid}":                       "updateProject",
+	"PATCH /v1/projects/{pid}/keys/{id}":             "updateKey",
+	"PATCH /v1/projects/{pid}/limits":                "setSessionLimits",
+	"PATCH /v1/projects/{pid}/recording/rules/{id}":  "updateRecordingRule",
+	"PATCH /v1/projects/{pid}/webhooks/{id}":         "updateWebhook",
+	"POST /v1/orgs/{oid}/tokens":                     "createOrgToken",
+	"POST /v1/projects":                              "createProject",
+	"POST /v1/projects/{pid}/auth/endpoint/rotate":   "rotateAuthEndpoint",
+	"POST /v1/projects/{pid}/keys":                   "createKey",
+	"POST /v1/projects/{pid}/keys/import":            "importKey",
+	"POST /v1/projects/{pid}/keys/{id}/private":      "revealPrivateKey",
+	"POST /v1/projects/{pid}/recording/rules":        "createRecordingRule",
+	"POST /v1/projects/{pid}/stream-keys":            "createStreamKey",
+	"POST /v1/projects/{pid}/tokens":                 "createProjectToken",
+	"POST /v1/projects/{pid}/webhooks":               "createWebhook",
+	"POST /v1/projects/{pid}/webhooks/{id}/rotate":   "rotateWebhook",
+	"PUT /v1/projects/{pid}/auth/endpoint":           "setAuthEndpoint",
+	"PUT /v1/projects/{pid}/public-access":           "setPublicAccess",
 }
 
 // GetCurrentToken calls GET /v1/security/tokens/current.
@@ -310,54 +305,6 @@ func (c *Client) RevealPrivateKey(ctx context.Context, pid string, id string, ou
 	return call(ctx, c, request{
 		Method: http.MethodPost,
 		Path:   "/projects/" + url.PathEscape(pid) + "/keys/" + url.PathEscape(id) + "/private",
-		Safe:   true,
-	}, out)
-}
-
-// CreateBucket calls POST /v1/projects/{pid}/buckets.
-func (c *Client) CreateBucket(ctx context.Context, pid string, body BucketInput, out *Bucket) error {
-	return call(ctx, c, request{
-		Method:         http.MethodPost,
-		Path:           "/projects/" + url.PathEscape(pid) + "/buckets",
-		Body:           body,
-		IdempotencyKey: newIdempotencyKey(),
-	}, out)
-}
-
-// GetBucket calls GET /v1/projects/{pid}/buckets/{id}.
-func (c *Client) GetBucket(ctx context.Context, pid string, id string, out *Bucket) error {
-	return call(ctx, c, request{
-		Method: http.MethodGet,
-		Path:   "/projects/" + url.PathEscape(pid) + "/buckets/" + url.PathEscape(id),
-		Safe:   true,
-	}, out)
-}
-
-// UpdateBucket calls PATCH /v1/projects/{pid}/buckets/{id}.
-func (c *Client) UpdateBucket(ctx context.Context, pid string, id string, body BucketPatch, out *Bucket) error {
-	return call(ctx, c, request{
-		Method: http.MethodPatch,
-		Path:   "/projects/" + url.PathEscape(pid) + "/buckets/" + url.PathEscape(id),
-		Body:   body,
-		Safe:   true,
-	}, out)
-}
-
-// DeleteBucket calls DELETE /v1/projects/{pid}/buckets/{id}.
-func (c *Client) DeleteBucket(ctx context.Context, pid string, id string) error {
-	return c.do(ctx, request{
-		Method: http.MethodDelete,
-		Path:   "/projects/" + url.PathEscape(pid) + "/buckets/" + url.PathEscape(id),
-		Safe:   true,
-	})
-}
-
-// SetBucketCredentials calls PUT /v1/projects/{pid}/buckets/{id}/credentials.
-func (c *Client) SetBucketCredentials(ctx context.Context, pid string, id string, body BucketCredentials, out *Bucket) error {
-	return call(ctx, c, request{
-		Method: http.MethodPut,
-		Path:   "/projects/" + url.PathEscape(pid) + "/buckets/" + url.PathEscape(id) + "/credentials",
-		Body:   body,
 		Safe:   true,
 	}, out)
 }

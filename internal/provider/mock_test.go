@@ -30,7 +30,6 @@ import (
 const (
 	createdAt = "2026-01-01T00:00:00Z"
 	patchedAt = "2026-01-02T00:00:00Z"
-	rotatedAt = "2026-01-03T00:00:00Z"
 	expiresAt = "2026-12-31T12:00:00Z"
 )
 
@@ -46,7 +45,6 @@ type mockV1 struct {
 	keys        map[string]client.SigningKey
 	streamKeys  map[string]client.StreamKey
 	hook        client.Webhook
-	buckets     map[string]client.Bucket
 	rules       map[string]client.RecordingRule
 	billing     client.BillingSettings
 	org         client.Org
@@ -57,7 +55,6 @@ type mockV1 struct {
 	replay      map[string]mockReply
 	issued      string            // prefix that marks issued secrets for leak checks
 	secrets     map[string]string // latest signing secret by resource
-	credentials map[string]client.BucketCredentials
 	rotations   int
 	authCreates int
 	streams     int
@@ -80,12 +77,10 @@ func newMockV1(t *testing.T) (*mockV1, *httptest.Server) {
 		public:      client.PublicAccessResponse{Publish: []string{}, Subscribe: []string{}},
 		keys:        make(map[string]client.SigningKey),
 		streamKeys:  make(map[string]client.StreamKey),
-		buckets:     make(map[string]client.Bucket),
 		rules:       make(map[string]client.RecordingRule),
 		faults:      make(map[string][]mockReply),
 		replay:      make(map[string]mockReply),
 		secrets:     make(map[string]string),
-		credentials: make(map[string]client.BucketCredentials),
 		org:         client.Org{ID: "org-test", Slug: "demo", Name: "Demo", Kind: "team", Role: "owner", CreatedAt: createdAt},
 		tokens:      make(map[string]client.ApiToken),
 		tokenCounts: make(map[string]int),
@@ -120,9 +115,9 @@ func (m *mockV1) checkEmpty() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.project.ID != "" || len(m.public.Publish)+len(m.public.Subscribe) != 0 || m.limits != (client.SessionLimits{}) ||
-		m.auth != (client.AuthEndpoint{}) || len(m.keys)+len(m.streamKeys)+len(m.buckets)+len(m.rules)+len(m.tokens) != 0 || m.hook.ID != "" || m.billing.BillingContact != nil {
-		return fmt.Errorf("left behind: project %+v, access %+v, limits %+v, auth %+v, keys %+v, stream keys %+v, buckets %+v, rules %+v, tokens %+v, webhook %+v, billing %+v",
-			m.project, m.public, m.limits, m.auth, m.keys, m.streamKeys, m.buckets, m.rules, m.tokens, m.hook, m.billing)
+		m.auth != (client.AuthEndpoint{}) || len(m.keys)+len(m.streamKeys)+len(m.rules)+len(m.tokens) != 0 || m.hook.ID != "" || m.billing.BillingContact != nil {
+		return fmt.Errorf("left behind: project %+v, access %+v, limits %+v, auth %+v, keys %+v, stream keys %+v, rules %+v, tokens %+v, webhook %+v, billing %+v",
+			m.project, m.public, m.limits, m.auth, m.keys, m.streamKeys, m.rules, m.tokens, m.hook, m.billing)
 	}
 	return nil
 }
@@ -221,7 +216,7 @@ func (m *mockV1) respond(op string, params map[string]string, call mockCall) moc
 func (m *mockV1) handle(op string, params map[string]string, body string) mockReply {
 	id, pid, oid := params["id"], params["pid"], params["oid"]
 	// Decode into existing state for merge patches. An absent field retains
-	// its value. Null clears pointer members like bucketId and retentionDays.
+	// its value. Null clears pointer members like retentionDays.
 	decode := func(v any) {
 		if err := json.Unmarshal([]byte(body), v); err != nil {
 			m.t.Errorf("%s: %v", op, err)
@@ -440,30 +435,6 @@ func (m *mockV1) handle(op string, params map[string]string, body string) mockRe
 			m.auth.PreviousSecretExpiresAt, m.secrets["auth_endpoint"] = expiry, secret
 		}
 		return jsonReply(200, client.RotatedSecret{Secret: secret, PreviousSecretExpiresAt: expiry})
-	case "createBucket":
-		bucket := client.Bucket{ID: freeID("b", m.buckets), CreatedAt: createdAt, UpdatedAt: createdAt, CredentialsUpdatedAt: createdAt}
-		decode(&bucket)
-		bucket.Endpoint = strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(bucket.Endpoint), "/"), ":443")
-		m.buckets[bucket.ID] = bucket
-		m.saveCredentials(bucket.ID, body)
-		return jsonReply(201, bucket)
-	case "getBucket", "updateBucket", "setBucketCredentials":
-		bucket, ok := m.buckets[id]
-		if !ok {
-			return missing
-		}
-		if op == "updateBucket" {
-			decode(&bucket)
-			bucket.UpdatedAt = patchedAt
-		}
-		if op == "setBucketCredentials" {
-			bucket.CredentialsUpdatedAt, bucket.UpdatedAt = rotatedAt, rotatedAt
-			m.saveCredentials(id, body)
-		}
-		m.buckets[id] = bucket
-		return jsonReply(200, bucket)
-	case "deleteBucket":
-		delete(m.buckets, id)
 	case "getOrgBillingSettings", "updateOrgBillingSettings":
 		if op == "updateOrgBillingSettings" {
 			decode(&m.billing)
@@ -498,14 +469,6 @@ func (m *mockV1) handle(op string, params map[string]string, body string) mockRe
 		return missing
 	}
 	return mockReply{status: 204}
-}
-
-func (m *mockV1) saveCredentials(id, body string) {
-	var credentials client.BucketCredentials
-	if err := json.Unmarshal([]byte(body), &credentials); err != nil {
-		m.t.Error(err)
-	}
-	m.credentials[id] = credentials
 }
 
 // The first resource of a kind gets the bare prefix, so tests can name its routes.
@@ -750,7 +713,6 @@ func TestContractValidators(t *testing.T) {
 		}
 		resp, err := server.ValidateResourceConfig(t.Context(), &tfprotov6.ValidateResourceConfigRequest{
 			TypeName: "kixel_" + kind, Config: &config,
-			ClientCapabilities: &tfprotov6.ValidateResourceConfigClientCapabilities{WriteOnlyAttributesAllowed: true},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -777,12 +739,8 @@ func TestContractValidators(t *testing.T) {
 		"signing_key":          {"algorithm": "FUTURE"},
 		"stream_key":           {"path": "live/demo", "label": strings.Repeat("l", 101), "expires_at": "2000-01-01T00:00:00.123456+01:00"},
 		"webhook":              {"url": "https://hooks.example.com", "events": []tftypes.Value{tftypes.NewValue(tftypes.String, "future.event")}},
-		"bucket":               {"endpoint": "https://s3.example.com", "bucket": "recordings", "access_key_id": "key", "secret_access_key": "secret"},
 		"org_billing_settings": {"billing_contact": "not-an-email"},
-		"recording_rule": {"hls": map[string]tftypes.Value{
-			"bucket_id":      tftypes.NewValue(tftypes.String, "b"),
-			"retention_days": tftypes.NewValue(tftypes.Number, 3651),
-		}},
+		"recording_rule":       {"retention_days": 3651},
 	} {
 		t.Run(kind, func(t *testing.T) {
 			id, name := "project_id", "project ID"
@@ -812,28 +770,19 @@ func TestContractValidators(t *testing.T) {
 					delete(fields, attr)
 				}
 			}
-			if version := map[string]string{"bucket": "credentials_version", "auth_endpoint": "secret_rotation_version", "webhook": "secret_rotation_version"}[kind]; version != "" {
+			if kind == "auth_endpoint" || kind == "webhook" {
+				const version = "secret_rotation_version"
 				fields[version] = ""
 				validate(t, kind, fields, "string length must be at least 1")
 				fields[version] = " v1 "
 				validate(t, kind, fields, "")
 			}
-			for _, attr := range []string{"url", "endpoint"} {
-				if raw, ok := fields[attr].(string); ok {
-					for _, invalid := range []string{raw + "\n", strings.Replace(raw, ".", ".\t", 1)} {
-						fields[attr] = invalid
-						validate(t, kind, fields, "Invalid URL")
-					}
-					fields[attr] = raw
+			if raw, ok := fields["url"].(string); ok {
+				for _, invalid := range []string{raw + "\n", strings.Replace(raw, ".", ".\t", 1)} {
+					fields["url"] = invalid
+					validate(t, kind, fields, "Invalid URL")
 				}
-			}
-			if kind == "bucket" {
-				for _, prefix := range []string{"live", "/live/", "live//", "/"} {
-					fields["prefix"] = prefix
-					validate(t, kind, fields, "exactly one trailing /")
-				}
-				fields["prefix"] = "live/"
-				validate(t, kind, fields, "")
+				fields["url"] = raw
 			}
 			if kind == "stream_key" {
 				for _, tc := range []struct{ attr, value, want string }{

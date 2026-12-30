@@ -44,38 +44,6 @@ type BillingSettingsPatch struct {
 	BillingContact Patch[string] `json:"billingContact,omitzero"`
 }
 
-type Bucket struct {
-	Bucket               string `json:"bucket"`
-	CreatedAt            string `json:"createdAt"`
-	CredentialsUpdatedAt string `json:"credentialsUpdatedAt"`
-	Endpoint             string `json:"endpoint"`
-	ID                   string `json:"id"`
-	Prefix               string `json:"prefix"`
-	Readable             bool   `json:"readable"`
-	Region               string `json:"region"`
-	UpdatedAt            string `json:"updatedAt"`
-}
-
-type BucketCredentials struct {
-	AccessKeyID     string `json:"accessKeyId"`
-	SecretAccessKey string `json:"secretAccessKey"`
-}
-
-type BucketInput struct {
-	AccessKeyID     string  `json:"accessKeyId"`
-	Bucket          string  `json:"bucket"`
-	Endpoint        string  `json:"endpoint"`
-	Prefix          *string `json:"prefix,omitzero"`
-	Readable        *bool   `json:"readable,omitzero"`
-	Region          *string `json:"region,omitzero"`
-	SecretAccessKey string  `json:"secretAccessKey"`
-}
-
-type BucketPatch struct {
-	Prefix   Patch[string] `json:"prefix,omitzero"`
-	Readable Patch[bool]   `json:"readable,omitzero"`
-}
-
 type CreatedApiToken struct {
 	Audience    *string                    `json:"audience"`
 	CreatedAt   string                     `json:"createdAt"`

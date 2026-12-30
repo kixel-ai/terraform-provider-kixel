@@ -17,9 +17,7 @@ Decided 2026-12-27 (`quest-plan`, maintainer), refined 2026-12-29
   `kixel_public_access`, `kixel_session_limits`, `kixel_auth_endpoint`,
   `kixel_signing_key`, `kixel_recording_rule`, `kixel_webhook`,
   `data.kixel_project`; `kixel_sync_target` removed via
-  [#38](https://github.com/kixel-ai/terraform-provider-kixel/issues/38) and
-  `kixel_bucket`/HLS removed via
-  [remove-bucket-and-hls.md](/quest/m0/remove-bucket-and-hls.md)) is aligned
+  [#38](https://github.com/kixel-ai/terraform-provider-kixel/issues/38)) is aligned
   with the frozen signing-key contract
   ([align-signing-keys-pre-freeze.md](/quest/m0/align-signing-keys-pre-freeze.md))
   and gated CI/release checks
@@ -30,15 +28,13 @@ Decided 2026-12-27 (`quest-plan`, maintainer), refined 2026-12-29
   before the upstream `/v1` pre-publish cut.)
 - ✅ Gate `v0.1.0` on
   [#74](https://github.com/kixel-ai/terraform-provider-kixel/pull/74),
-  [remove-bucket-and-hls.md](/quest/m0/remove-bucket-and-hls.md), and
+  [#86](https://github.com/kixel-ai/terraform-provider-kixel/pull/86), and
   [align-signing-keys-pre-freeze.md](/quest/m0/align-signing-keys-pre-freeze.md)
   so the first public release ships through a mechanically gated `release.yml`
   with complete live project-scoped acceptance coverage on the frozen `/v1`
-  contract (without retiring BYOB/HLS surfaces), while running decoupled `m1`
-  zero-dashboard topology quests in parallel without waiting on `v0.1.0`
-  tagging. (Rejected: publishing `v0.1.0` through an ungated release workflow,
-  shipping retiring `kixel_bucket`/HLS schemas, or serializing ready `m1`
-  resources behind `v0.1.0` publish.)
+  contract. Run decoupled `m1` topology quests in parallel. (Rejected: publishing
+  `v0.1.0` through an ungated release workflow or serializing ready `m1` resources
+  behind the first release.)
 
 Implementation (runs once `v0.1.0` is tagged and published):
 
@@ -69,7 +65,6 @@ the public registries with `version = "~> 0.1.0"`.
 
 ## Required
 
-- [Remove kixel_bucket and HLS recording rules](/quest/m0/remove-bucket-and-hls.md) - removes retiring BYOB buckets and HLS recording rules (`#77`), drops the `KIXEL_ACC_BUCKET_*` acceptance gate, and resolves alert `#59`
 - [Align kixel_signing_key with pre-freeze /v1 custody, scope, jwk, and enabled contracts](/quest/m0/align-signing-keys-pre-freeze.md) - migrates `kixel_signing_key` onto the single-stage frozen `/v1` contract (`moq-dev/moq.pro#8003`)
 
 ## Waiting
