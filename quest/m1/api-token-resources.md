@@ -10,8 +10,8 @@ CI/automation tokens (`kixel_org_token`), and organization metadata lookups
 Non-goals: managing personal account tokens (`/v1/security/tokens`),
 interactive email invitations (`/v1/orgs/{oid}/invites`), org billing settings
 (`kixel_org_billing_settings`, whose `orgIDValidator` these resources reuse),
-or media/AI pipeline rules (wait for `moq-dev/moq.pro`'s
-`quest/m2/pipelines-spike.md` to settle `/v1` route shapes).
+or media/AI transforms (wait for `/v1/projects/{pid}/transforms`, planned in
+[moq-dev/moq.pro#8046](https://github.com/moq-dev/moq.pro/pull/8046), to ship).
 
 ## Plan
 
@@ -134,7 +134,7 @@ against `https://api.kixel.wtf/v1` with a staging Owner-role token holding
 
 ## Waiting
 
-- moq-dev/moq.pro: [moq-dev/moq.pro#7997](https://github.com/moq-dev/moq.pro/pull/7997) (merged; rejects unknown, empty, and unreachable API token permissions at creation) must be deployed to both `api.kixel.wtf` (staging) and `api.kixel.ai` (production) so `/v1` enforces non-empty and reachable token permissions server-side. Verify: confirm `#7997` is deployed to staging and production, and a live `POST /v1/projects/{pid}/tokens` with `{"name":"probe","permissions":{"read":[],"write":[]}}` fails with `400 invalid_request`.
+- moq-dev/moq.pro: [moq-dev/moq.pro#7997](https://github.com/moq-dev/moq.pro/pull/7997) (merged and cut for `live-v2` in [moq-dev/moq.pro#8039](https://github.com/moq-dev/moq.pro/pull/8039); rejects unknown, empty, and unreachable API token permissions at creation) must be deployed to both `api.kixel.wtf` (staging) and `api.kixel.ai` (production) so `/v1` enforces non-empty and reachable token permissions server-side. Verify: confirm `#7997` is deployed to staging and production, and a live `POST /v1/projects/{pid}/tokens` with `{"name":"probe","permissions":{"read":[],"write":[]}}` fails with `400 invalid_request`.
 
 ## Related
 

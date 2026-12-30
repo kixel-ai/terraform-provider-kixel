@@ -59,7 +59,7 @@ passes once deployed.
 
 ## Waiting
 
-- moq-dev/moq.pro: `POST` and `PATCH` on `/v1/projects/{pid}/auth/endpoint` (tracked in [moq-dev/moq.pro#7938](https://github.com/moq-dev/moq.pro/issues/7938) / `quest/m2/auth-endpoint-post-patch.md`) must be live on `api.kixel.ai` and `api.kixel.wtf` and published in `https://doc.kixel.ai/api.json`. Cleared once `curl -sf https://doc.kixel.ai/api.json | jq -e '.paths["/v1/projects/{pid}/auth/endpoint"] | has("post") and has("patch")'` exits 0.
+- moq-dev/moq.pro: `POST` and `PATCH` on `/v1/projects/{pid}/auth/endpoint` (merged in [moq-dev/moq.pro#8035](https://github.com/moq-dev/moq.pro/pull/8035), closing [#7938](https://github.com/moq-dev/moq.pro/issues/7938)) must be deployed to `api.kixel.ai` and `api.kixel.wtf` and published in `https://doc.kixel.ai/api.json`. Cleared once `curl -sf https://doc.kixel.ai/api.json | jq -e '.paths["/v1/projects/{pid}/auth/endpoint"] | has("post") and has("patch")'` exits 0.
 
 ## Related
 
