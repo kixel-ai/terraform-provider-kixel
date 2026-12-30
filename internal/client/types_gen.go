@@ -138,9 +138,11 @@ type RecordingRefusal struct {
 type RecordingRule struct {
 	BucketID      *string           `json:"bucketId"`
 	CreatedAt     string            `json:"createdAt"`
+	Description   string            `json:"description"`
 	Enabled       bool              `json:"enabled"`
 	Format        string            `json:"format"`
 	ID            string            `json:"id"`
+	Name          string            `json:"name"`
 	Prefix        string            `json:"prefix"`
 	Refusal       *RecordingRefusal `json:"refusal,omitzero"`
 	RetentionDays *int64            `json:"retentionDays"`
@@ -150,8 +152,10 @@ type RecordingRule struct {
 
 type RecordingRuleInput struct {
 	BucketID      *string `json:"bucketId,omitzero"`
+	Description   *string `json:"description,omitzero"`
 	Enabled       *bool   `json:"enabled,omitzero"`
 	Format        *string `json:"format,omitzero"`
+	Name          *string `json:"name,omitzero"`
 	Prefix        *string `json:"prefix,omitzero"`
 	RetentionDays *int64  `json:"retentionDays,omitzero"`
 	Transcribe    *bool   `json:"transcribe,omitzero"`
@@ -159,8 +163,10 @@ type RecordingRuleInput struct {
 
 type RecordingRulePatch struct {
 	BucketID      Patch[string] `json:"bucketId,omitzero"`
+	Description   Patch[string] `json:"description,omitzero"`
 	Enabled       Patch[bool]   `json:"enabled,omitzero"`
 	Format        Patch[string] `json:"format,omitzero"`
+	Name          Patch[string] `json:"name,omitzero"`
 	Prefix        Patch[string] `json:"prefix,omitzero"`
 	RetentionDays Patch[int64]  `json:"retentionDays,omitzero"`
 	Transcribe    Patch[bool]   `json:"transcribe,omitzero"`

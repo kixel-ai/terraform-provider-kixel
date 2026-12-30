@@ -53,7 +53,7 @@ sync-spec:
 	set -euo pipefail
 	tmp=$(mktemp api/openapi.json.XXXXXX)
 	trap 'rm -f "$tmp"' EXIT
-	curl -fsSL "${KIXEL_OPENAPI_URL:-https://doc.kixel.ai/api.json}" | jq -eS '.components.schemas.ApiError.properties.billingUrl //= {"type":["string","null"],"format":"uri"}' > "$tmp"
+	curl -fsSL "${KIXEL_OPENAPI_URL:-https://doc.kixel.ai/api.json}" | jq -eS . > "$tmp"
 	mv "$tmp" api/openapi.json
 	go generate ./internal/client
 

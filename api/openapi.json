@@ -107,11 +107,8 @@
         "description": "The error body every `/v1` operation answers a failure with.",
         "properties": {
           "billingUrl": {
-            "format": "uri",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "The dashboard page where a person settles a `payment_required`: only that\ncode carries it.",
+            "type": "string"
           },
           "code": {
             "description": "What went wrong, for programs.",
@@ -202,7 +199,7 @@
             "type": "string"
           },
           "permissions": {
-            "description": "Account and organization tokens use paths relative to `/v1`, with bare `projects` for every project; project tokens use paths relative to their project. Each pattern grants its subtree, and a `*` segment matches any one segment. `GET` and `HEAD` read; every other method writes.",
+            "description": "Account and organization tokens use paths relative to `/v1`, with bare `projects` for every project; project tokens use paths relative to their project. Each pattern grants its subtree, and a `*` segment matches any one segment. `GET` and `HEAD` read; every other method writes. Empty permissions and patterns that match no reachable operation are refused when a token or consent is created.",
             "properties": {
               "read": {
                 "description": "Subtrees the token may read.",
@@ -373,7 +370,7 @@
           },
           "permissions": {
             "additionalProperties": false,
-            "description": "Account and organization tokens use paths relative to `/v1`, with bare `projects` for every project; project tokens use paths relative to their project. Each pattern grants its subtree, and a `*` segment matches any one segment. `GET` and `HEAD` read; every other method writes.",
+            "description": "Account and organization tokens use paths relative to `/v1`, with bare `projects` for every project; project tokens use paths relative to their project. Each pattern grants its subtree, and a `*` segment matches any one segment. `GET` and `HEAD` read; every other method writes. Empty permissions and patterns that match no reachable operation are refused when a token or consent is created.",
             "properties": {
               "read": {
                 "description": "Subtrees the token may read.",
@@ -473,6 +470,70 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "BroadcastRun": {
+        "description": "One run of a broadcast, from its start to its end. A path that starts again is\nanother run.",
+        "properties": {
+          "endReason": {
+            "description": "Why it ended: its publisher left, or the connection was lost. `null` while it is live. Known values: \"unannounced\", \"connection_lost\", null. Additional values may appear.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-extensible-enum": [
+              "unannounced",
+              "connection_lost",
+              null
+            ]
+          },
+          "endedAt": {
+            "description": "`null` while it is live.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The run's ID, the `broadcastId` its webhooks carry.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Its path, relative to the project.",
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "startedAt"
+        ],
+        "type": "object"
+      },
+      "BroadcastRunPage": {
+        "description": "A page of broadcast runs, newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BroadcastRun"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
         "type": "object"
       },
       "Bucket": {
@@ -864,15 +925,51 @@
               "recording.deleted",
               "webhook.test"
             ]
+          },
+          "webhookId": {
+            "description": "The webhook endpoint that received the event.",
+            "type": "string"
           }
         },
         "required": [
           "id",
+          "webhookId",
           "type",
           "status",
           "attempts",
           "nextAttemptAt",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "DeliveryHour": {
+        "description": "The deliveries queued to a webhook in one hour, by the state each is in now.",
+        "properties": {
+          "delivered": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "failed": {
+            "description": "Those that failed for good.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending": {
+            "description": "Those not delivered yet.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "start": {
+            "description": "When the hour starts, in UTC.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "delivered",
+          "failed",
+          "pending"
         ],
         "type": "object"
       },
@@ -907,7 +1004,7 @@
           },
           "permissions": {
             "additionalProperties": false,
-            "description": "Account and organization tokens use paths relative to `/v1`, with bare `projects` for every project; project tokens use paths relative to their project. Each pattern grants its subtree, and a `*` segment matches any one segment. `GET` and `HEAD` read; every other method writes.",
+            "description": "Account and organization tokens use paths relative to `/v1`, with bare `projects` for every project; project tokens use paths relative to their project. Each pattern grants its subtree, and a `*` segment matches any one segment. `GET` and `HEAD` read; every other method writes. Empty permissions and patterns that match no reachable operation are refused when a token or consent is created.",
             "properties": {
               "read": {
                 "description": "Subtrees the token may read.",
@@ -967,7 +1064,7 @@
             "type": "string"
           },
           "permissions": {
-            "description": "Account and organization tokens use paths relative to `/v1`, with bare `projects` for every project; project tokens use paths relative to their project. Each pattern grants its subtree, and a `*` segment matches any one segment. `GET` and `HEAD` read; every other method writes.",
+            "description": "Account and organization tokens use paths relative to `/v1`, with bare `projects` for every project; project tokens use paths relative to their project. Each pattern grants its subtree, and a `*` segment matches any one segment. `GET` and `HEAD` read; every other method writes. Empty permissions and patterns that match no reachable operation are refused when a token or consent is created.",
             "properties": {
               "read": {
                 "description": "Subtrees the token may read.",
@@ -1976,7 +2073,7 @@
         "description": "This month's metered usage so far at list price.",
         "properties": {
           "freeMicros": {
-            "description": "What the personal org's monthly free allowance covers at list price.",
+            "description": "What the org's monthly free allowance covers at list price. Zero for a\n`billingExempt` org.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -2226,7 +2323,7 @@
           },
           "permissions": {
             "additionalProperties": false,
-            "description": "Account and organization tokens use paths relative to `/v1`, with bare `projects` for every project; project tokens use paths relative to their project. Each pattern grants its subtree, and a `*` segment matches any one segment. `GET` and `HEAD` read; every other method writes.",
+            "description": "Account and organization tokens use paths relative to `/v1`, with bare `projects` for every project; project tokens use paths relative to their project. Each pattern grants its subtree, and a `*` segment matches any one segment. `GET` and `HEAD` read; every other method writes. Empty permissions and patterns that match no reachable operation are refused when a token or consent is created.",
             "properties": {
               "read": {
                 "description": "Subtrees the token may read.",
@@ -2501,7 +2598,7 @@
         "description": "List prices.",
         "properties": {
           "freeAllowanceMicros": {
-            "description": "What usage each personal org gets free each month, in micro-USD, at list price.",
+            "description": "What usage each org gets free each month, in micro-USD, at list price.\nLimited to one allowance per payment card.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -2649,7 +2746,7 @@
           },
           "permissions": {
             "additionalProperties": false,
-            "description": "Path grants relative to one project. A `*` grant reaches the whole project, and `*` segments match one path segment.",
+            "description": "Path grants relative to one project. A `*` grant reaches the whole project, and `*` segments match one path segment. Empty permissions and patterns that match no reachable operation are refused when a token or consent is created.",
             "properties": {
               "read": {
                 "description": "Subtrees the token may read.",
@@ -2967,6 +3064,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "description": {
+            "description": "What it's for.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -2979,6 +3080,10 @@
             ]
           },
           "id": {
+            "type": "string"
+          },
+          "name": {
+            "description": "What people call it, or empty for a rule nobody named.",
             "type": "string"
           },
           "prefix": {
@@ -3008,6 +3113,8 @@
         },
         "required": [
           "id",
+          "name",
+          "description",
           "prefix",
           "format",
           "transcribe",
@@ -3028,6 +3135,11 @@
               "null"
             ]
           },
+          "description": {
+            "description": "What it's for, up to 500 characters.",
+            "maxLength": 500,
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -3037,6 +3149,11 @@
               "archive",
               "hls"
             ],
+            "type": "string"
+          },
+          "name": {
+            "description": "What people call it, up to 100 characters.",
+            "maxLength": 100,
             "type": "string"
           },
           "prefix": {
@@ -3092,6 +3209,14 @@
               "null"
             ]
           },
+          "description": {
+            "description": "What it's for, up to 500 characters.",
+            "maxLength": 500,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "enabled": {
             "type": [
               "boolean",
@@ -3105,6 +3230,14 @@
               "hls",
               null
             ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "What people call it, up to 100 characters.",
+            "maxLength": 100,
             "type": [
               "string",
               "null"
@@ -3558,6 +3691,14 @@
         ],
         "type": "object"
       },
+      "StorageKind": {
+        "description": "Where a recording is kept.",
+        "enum": [
+          "managed",
+          "bucket"
+        ],
+        "type": "string"
+      },
       "StreamKey": {
         "description": "A stream key, without its secrets.",
         "properties": {
@@ -3655,6 +3796,12 @@
             "description": "It admitted the session with this grant, as the edge reads it.",
             "properties": {
               "grant": {},
+              "ignored": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "kind": {
                 "const": "grant",
                 "type": "string"
@@ -3894,7 +4041,7 @@
           },
           "permissions": {
             "additionalProperties": false,
-            "description": "Account and organization tokens use paths relative to `/v1`, with bare `projects` for every project; project tokens use paths relative to their project. Each pattern grants its subtree, and a `*` segment matches any one segment. `GET` and `HEAD` read; every other method writes.",
+            "description": "Account and organization tokens use paths relative to `/v1`, with bare `projects` for every project; project tokens use paths relative to their project. Each pattern grants its subtree, and a `*` segment matches any one segment. `GET` and `HEAD` read; every other method writes. Empty permissions and patterns that match no reachable operation are refused when a token or consent is created.",
             "properties": {
               "read": {
                 "description": "Subtrees the token may read.",
@@ -3927,6 +4074,162 @@
         "required": [
           "name",
           "permissions"
+        ],
+        "type": "object"
+      },
+      "Traffic": {
+        "description": "Traffic over a span.",
+        "properties": {
+          "from": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "granularity": {
+            "$ref": "#/components/schemas/TrafficGranularityResponse"
+          },
+          "items": {
+            "description": "Every bucket starting in the span, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/TrafficPeriod"
+            },
+            "type": "array"
+          },
+          "to": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "granularity",
+          "from",
+          "to",
+          "items"
+        ],
+        "type": "object"
+      },
+      "TrafficGranularity": {
+        "description": "How wide a bucket each period covers.",
+        "enum": [
+          "hour",
+          "day"
+        ],
+        "type": "string"
+      },
+      "TrafficGranularityResponse": {
+        "description": "How wide a bucket each period covers. Known values: \"hour\", \"day\". Additional values may appear.",
+        "type": "string",
+        "x-extensible-enum": [
+          "hour",
+          "day"
+        ]
+      },
+      "TrafficPeriod": {
+        "description": "One bucket's traffic. `\"0\"` means nothing moved, and `null` that the bucket was\nnot fully recorded, as before traffic history began.",
+        "properties": {
+          "ingress": {
+            "description": "Payload bytes published into the project over each protocol, as decimal\nstrings.",
+            "properties": {
+              "moq": {
+                "description": "MoQ over native QUIC. A MoQ publisher mostly sends only the tracks someone\nwatches or records.",
+                "type": "string"
+              },
+              "rtmp": {
+                "type": "string"
+              },
+              "srt": {
+                "type": "string"
+              },
+              "webrtc": {
+                "description": "WHIP.",
+                "type": "string"
+              },
+              "websocket": {
+                "description": "MoQ over the WebSocket fallback.",
+                "type": "string"
+              },
+              "webtransport": {
+                "description": "MoQ over WebTransport, as browsers publish.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "moq",
+              "webtransport",
+              "websocket",
+              "rtmp",
+              "srt",
+              "webrtc"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "pipelines": {
+            "$ref": "#/components/schemas/TrafficPipelines"
+          },
+          "start": {
+            "description": "The bucket's start, in UTC.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "ingress",
+          "pipelines"
+        ],
+        "type": "object"
+      },
+      "TrafficPipelines": {
+        "description": "Each pipeline's live work. Transcribing a finished recording is not included.",
+        "properties": {
+          "transcode": {
+            "description": "Compressed media one pipeline read and wrote, in payload bytes as decimal\nstrings.",
+            "properties": {
+              "bytesIn": {
+                "description": "Read from source broadcasts. A stream two pipelines read counts in each.",
+                "type": "string"
+              },
+              "bytesOut": {
+                "description": "Written to the broadcasts it publishes.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "bytesIn",
+              "bytesOut"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "transcribe": {
+            "description": "Compressed media one pipeline read and wrote, in payload bytes as decimal\nstrings.",
+            "properties": {
+              "bytesIn": {
+                "description": "Read from source broadcasts. A stream two pipelines read counts in each.",
+                "type": "string"
+              },
+              "bytesOut": {
+                "description": "Written to the broadcasts it publishes.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "bytesIn",
+              "bytesOut"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "transcode",
+          "transcribe"
         ],
         "type": "object"
       },
@@ -3986,10 +4289,18 @@
                 "format": "date-time",
                 "type": "string"
               },
+              "description": {
+                "description": "What it's for.",
+                "type": "string"
+              },
               "enabled": {
                 "type": "boolean"
               },
               "id": {
+                "type": "string"
+              },
+              "name": {
+                "description": "What people call it, or empty for a rule nobody named.",
                 "type": "string"
               },
               "prefix": {
@@ -4003,6 +4314,8 @@
             },
             "required": [
               "id",
+              "name",
+              "description",
               "prefix",
               "enabled",
               "createdAt",
@@ -4017,6 +4330,11 @@
         "additionalProperties": false,
         "description": "A transcribe rule to save. Enabling one needs a payment method.",
         "properties": {
+          "description": {
+            "description": "What it's for, up to 500 characters.",
+            "maxLength": 500,
+            "type": "string"
+          },
           "detectEntities": {
             "description": "Label entity spans (English only).",
             "type": "boolean"
@@ -4044,6 +4362,11 @@
               "string",
               "null"
             ]
+          },
+          "name": {
+            "description": "What people call it, up to 100 characters.",
+            "maxLength": 100,
+            "type": "string"
           },
           "prefix": {
             "type": "string"
@@ -4087,6 +4410,14 @@
         "additionalProperties": false,
         "description": "A JSON merge patch: any subset of the fields; `null` clears an optional one.",
         "properties": {
+          "description": {
+            "description": "What it's for, up to 500 characters.",
+            "maxLength": 500,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "detectEntities": {
             "description": "Label entity spans (English only).",
             "type": [
@@ -4126,6 +4457,14 @@
             "maxLength": 35,
             "minLength": 1,
             "pattern": "^[A-Za-z0-9]{1,8}(-[A-Za-z0-9]{1,8})*$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "What people call it, up to 100 characters.",
+            "maxLength": 100,
             "type": [
               "string",
               "null"
@@ -4466,6 +4805,52 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "WebhookTotals": {
+        "description": "One webhook's recent deliveries.",
+        "properties": {
+          "hours": {
+            "description": "Oldest first. An hour without deliveries is absent.",
+            "items": {
+              "$ref": "#/components/schemas/DeliveryHour"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "latest": {
+            "description": "The delivery state. Known values: \"pending\", \"delivered\", \"failed\". Additional values may appear.",
+            "type": "string",
+            "x-extensible-enum": [
+              "pending",
+              "delivered",
+              "failed"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "latest",
+          "hours"
+        ],
+        "type": "object"
+      },
+      "WebhooksSummary": {
+        "description": "How many deliveries a project's webhooks were sent.",
+        "properties": {
+          "totals": {
+            "description": "Totals per webhook over the last 7 days, tests included. A webhook\nwithout deliveries is absent.",
+            "items": {
+              "$ref": "#/components/schemas/WebhookTotals"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "totals"
+        ],
         "type": "object"
       },
       "Word": {
@@ -7243,6 +7628,7 @@
         "tags": [
           "keys"
         ],
+        "x-demo": true,
         "x-role": "read"
       }
     },
@@ -7343,6 +7729,7 @@
         "tags": [
           "keys"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "put": {
@@ -7572,6 +7959,97 @@
         "x-role": "write"
       }
     },
+    "/v1/projects/{pid}/broadcasts": {
+      "get": {
+        "operationId": "listBroadcasts",
+        "parameters": [
+          {
+            "description": "The project's ID.",
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only runs whose path starts with this text.",
+            "in": "query",
+            "name": "prefix",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only runs live now, or with `false` only those that ended.",
+            "in": "query",
+            "name": "live",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "How many items to return, 1 to 200; 100 when absent.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `nextCursor`.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "pattern": "^[0-9]{1,14}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BroadcastRunPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "A failure, its status and `code` saying what went wrong."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "List a project's broadcast runs, newest first: those live now and those that\nended in the last 30 days.",
+        "tags": [
+          "broadcasts"
+        ],
+        "x-demo": true,
+        "x-role": "read"
+      }
+    },
     "/v1/projects/{pid}/buckets": {
       "get": {
         "operationId": "listBuckets",
@@ -7640,6 +8118,7 @@
         "tags": [
           "media"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "post": {
@@ -7841,6 +8320,7 @@
         "tags": [
           "media"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "patch": {
@@ -8066,6 +8546,7 @@
         "tags": [
           "keys"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "post": {
@@ -8352,6 +8833,7 @@
         "tags": [
           "keys"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "patch": {
@@ -8708,6 +9190,7 @@
         "tags": [
           "projects"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "patch": {
@@ -8821,7 +9304,7 @@
             "session": []
           }
         ],
-        "summary": "Mint a log token, lasting up to an hour (`expiresAt`) and no longer than the\nAPI token minting it, for a project's platform data: stats, the\ndashboard broadcast, and the billed-usage signal with read on\n`projects/{pid}/usage`, and each audit feed and resource snapshot only when\nthe caller may read what it carries over REST. The transcode rules snapshot\nalso requires an open transcode pipeline. Minting returns 403 if the\nproject grant permits no log paths.",
+        "summary": "Mint a log token, lasting up to an hour (`expiresAt`) and no longer than the\nAPI token minting it, for a project's platform data: stats, the\ndashboard broadcast, and the billed-usage signal with read on\n`projects/{pid}/usage`, and each audit feed only when the caller may read\nevery resource it carries over REST. Media rule changes are on `read.media`.\nMinting returns 403 if the project grant permits no log paths.",
         "tags": [
           "keys"
         ],
@@ -8896,6 +9379,7 @@
         "tags": [
           "keys"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "post": {
@@ -9010,7 +9494,7 @@
             "session": []
           }
         ],
-        "summary": "Mint an hour's subscribe-only token for watching the project's live\nbroadcasts, signed by its Dashboard previews key, or `disabled` while that\nkey is.",
+        "summary": "Mint a 10-minute subscribe-only token for watching the project's live\nbroadcasts, signed by its Dashboard previews key, or `disabled` while that\nkey is.",
         "tags": [
           "keys"
         ],
@@ -9204,6 +9688,7 @@
         "tags": [
           "media"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "post": {
@@ -9405,6 +9890,7 @@
         "tags": [
           "media"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "patch": {
@@ -9574,6 +10060,24 @@
             }
           },
           {
+            "description": "Only those in the BYOB bucket with this ID.",
+            "in": "query",
+            "name": "bucket",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only those in managed storage, or in any BYOB bucket.",
+            "in": "query",
+            "name": "storage",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/StorageKind"
+            }
+          },
+          {
             "description": "How many items to return, 1 to 200; 100 when absent.",
             "in": "query",
             "name": "limit",
@@ -9637,6 +10141,7 @@
         "tags": [
           "recordings"
         ],
+        "x-demo": true,
         "x-role": "read"
       }
     },
@@ -9718,6 +10223,7 @@
         "tags": [
           "recordings"
         ],
+        "x-demo": true,
         "x-role": "read"
       }
     },
@@ -9777,6 +10283,7 @@
         "tags": [
           "recordings"
         ],
+        "x-demo": true,
         "x-role": "read"
       }
     },
@@ -9904,6 +10411,7 @@
         "tags": [
           "recordings"
         ],
+        "x-demo": true,
         "x-role": "read"
       }
     },
@@ -9960,10 +10468,11 @@
             "session": []
           }
         ],
-        "summary": "Locate and authorize playback until expiresAt. Call again for a fresh token.\nManaged archives use MoQ. Their subscribe token also reads the live source,\nits other epochs and descendants. HLS tokens read only the named recording.\nFor managed archives, API tokens need a preview grant or the request returns\n403. Project-token grants are relative to the project.\nReturns 409 for a bucket without delivery or an archive without stored media,\nan enabled Dashboard previews key or an open project.",
+        "summary": "Locate and authorize playback until expiresAt. Call again for a fresh token.\nManaged archives use MoQ. Their subscribe token also reads the live source,\nits other epochs and descendants. HLS tokens read only the named recording.\nFor managed archives, API tokens need a preview grant or the request returns\n403. Project-token grants are relative to the project.\nReturns 409 for a bucket without delivery or an archive without stored media\nor an enabled Dashboard previews key. For an archive, returns 402 while the\norg needs a payment method or has an overdue balance, and 403 while the\nproject is banned.",
         "tags": [
           "recordings"
         ],
+        "x-demo": true,
         "x-role": "read"
       }
     },
@@ -10024,6 +10533,7 @@
         "tags": [
           "recordings"
         ],
+        "x-demo": true,
         "x-role": "read"
       }
     },
@@ -10084,6 +10594,7 @@
         "tags": [
           "recordings"
         ],
+        "x-demo": true,
         "x-role": "read"
       }
     },
@@ -10155,6 +10666,7 @@
         "tags": [
           "keys"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "post": {
@@ -10357,6 +10869,7 @@
         "tags": [
           "keys"
         ],
+        "x-demo": true,
         "x-role": "read"
       }
     },
@@ -10698,6 +11211,86 @@
         "x-role": "read"
       }
     },
+    "/v1/projects/{pid}/traffic": {
+      "get": {
+        "operationId": "getProjectTraffic",
+        "parameters": [
+          {
+            "description": "The project's ID.",
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The bucket width; `day` when absent.",
+            "in": "query",
+            "name": "granularity",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TrafficGranularity"
+            }
+          },
+          {
+            "description": "The first bucket's start (RFC 3339); a day or a month before `to` when\nabsent, for hours or days. Hour buckets are kept 35 days, so an hourly read\nfrom before then is refused.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The end, exclusive (RFC 3339); now when absent.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Traffic"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "A failure, its status and `code` saying what went wrong."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "The bytes published into a project, by protocol, and what its live pipelines\nread and wrote. None of it is charged: `getProjectUsage` has what is.",
+        "tags": [
+          "usage"
+        ],
+        "x-demo": true,
+        "x-role": "read"
+      }
+    },
     "/v1/projects/{pid}/transcribe/rules": {
       "get": {
         "operationId": "listTranscribeRules",
@@ -10766,6 +11359,7 @@
         "tags": [
           "media"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "post": {
@@ -10967,6 +11561,7 @@
         "tags": [
           "media"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "patch": {
@@ -11256,6 +11851,7 @@
         "tags": [
           "webhooks"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "post": {
@@ -11339,6 +11935,170 @@
         ],
         "x-audited": true,
         "x-role": "write"
+      }
+    },
+    "/v1/projects/{pid}/webhooks/deliveries": {
+      "get": {
+        "operationId": "listProjectWebhookDeliveries",
+        "parameters": [
+          {
+            "description": "The project's ID.",
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only deliveries sent to this webhook endpoint.",
+            "in": "query",
+            "name": "webhook",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "description": "The delivery state.",
+              "enum": [
+                "pending",
+                "delivered",
+                "failed"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "description": "The delivered event type.",
+              "enum": [
+                "broadcast.started",
+                "broadcast.ended",
+                "recording.started",
+                "recording.ready",
+                "recording.failed",
+                "recording.deleted",
+                "webhook.test"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many items to return, 1 to 200; 100 when absent.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `nextCursor`.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "A failure, its status and `code` saying what went wrong."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "A project's webhook deliveries, retained for a week.",
+        "tags": [
+          "webhooks"
+        ],
+        "x-demo": true,
+        "x-role": "read"
+      }
+    },
+    "/v1/projects/{pid}/webhooks/summary": {
+      "get": {
+        "operationId": "getWebhooksSummary",
+        "parameters": [
+          {
+            "description": "The project's ID.",
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhooksSummary"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "A failure, its status and `code` saying what went wrong."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "How many deliveries each of a project's webhooks was sent, by the hour, over\nthe last 7 days.",
+        "tags": [
+          "webhooks"
+        ],
+        "x-demo": true,
+        "x-role": "read"
       }
     },
     "/v1/projects/{pid}/webhooks/{id}": {
@@ -11456,6 +12216,7 @@
         "tags": [
           "webhooks"
         ],
+        "x-demo": true,
         "x-role": "read"
       },
       "patch": {
@@ -11644,6 +12405,7 @@
         "tags": [
           "webhooks"
         ],
+        "x-demo": true,
         "x-role": "read"
       }
     },
@@ -12208,6 +12970,10 @@
       "name": "media"
     },
     {
+      "description": "Live and recently ended broadcasts.",
+      "name": "broadcasts"
+    },
+    {
       "description": "Recordings: managed archives and BYOB HLS uploads.",
       "name": "recordings"
     },
@@ -12220,7 +12986,7 @@
       "name": "billing"
     },
     {
-      "description": "What an org's projects were metered and charged.",
+      "description": "What an org's projects were metered and charged, and the traffic that is free.",
       "name": "usage"
     }
   ],
