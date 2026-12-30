@@ -105,13 +105,16 @@ var nonGoalRoutes = map[string]string{
 	"DELETE /v1/orgs/{oid}/payment-method":    payment,
 	"POST /v1/orgs/{oid}/payment-method/link": payment,
 
-	"GET /v1/orgs/{oid}/billing":           runtimeUsage,
-	"GET /v1/orgs/{oid}/billing/log/token": runtimeUsage,
-	"GET /v1/orgs/{oid}/members/changes":   runtimeUsage,
-	"GET /v1/orgs/{oid}/usage":             runtimeUsage,
-	"GET /v1/pricing":                      runtimeUsage,
-	"GET /v1/projects/{pid}/log/token":     runtimeUsage,
-	"GET /v1/projects/{pid}/usage":         runtimeUsage,
+	"GET /v1/orgs/{oid}/billing":              runtimeUsage,
+	"GET /v1/orgs/{oid}/billing/log/token":    runtimeUsage,
+	"GET /v1/orgs/{oid}/members/changes":      runtimeUsage,
+	"GET /v1/orgs/{oid}/usage":                runtimeUsage,
+	"GET /v1/pricing":                         runtimeUsage,
+	"GET /v1/projects/{pid}/log/token":        runtimeUsage,
+	"GET /v1/projects/{pid}/usage":            runtimeUsage,
+	"GET /v1/projects/{pid}/broadcasts":       runtimeUsage,
+	"GET /v1/projects/{pid}/traffic":          runtimeUsage,
+	"GET /v1/projects/{pid}/webhooks/summary": runtimeUsage,
 
 	"POST /v1/projects/{pid}/keys/{id}/token":      mediaToken,
 	"GET /v1/projects/{pid}/preview/token":         mediaToken,
@@ -129,6 +132,7 @@ var nonGoalRoutes = map[string]string{
 
 	"GET /v1/projects/{pid}/auth/check":               diagnosticCall,
 	"POST /v1/projects/{pid}/auth/endpoint/test":      diagnosticCall,
+	"GET /v1/projects/{pid}/webhooks/deliveries":      diagnosticCall,
 	"GET /v1/projects/{pid}/webhooks/{id}/deliveries": diagnosticCall,
 	"POST /v1/projects/{pid}/webhooks/{id}/test":      diagnosticCall,
 
