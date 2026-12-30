@@ -25,6 +25,7 @@ import (
 // Their request and response schemas follow transitively.
 var operations = []string{
 	"getCurrentToken",
+	"getOrg", "getOrgToken", "createOrgToken", "revokeOrgToken",
 	"getOrgBillingSettings", "updateOrgBillingSettings",
 	"listProjects", "createProject", "getProject", "updateProject", "deleteProject",
 	"getPublicAccess", "setPublicAccess",
@@ -35,6 +36,7 @@ var operations = []string{
 	"createRecordingRule", "getRecordingRule", "updateRecordingRule", "deleteRecordingRule", "deleteRuleRecordings",
 	"createWebhook", "getWebhook", "updateWebhook", "deleteWebhook", "rotateWebhook",
 	"createStreamKey", "getStreamKey", "deleteStreamKey",
+	"getProjectToken", "createProjectToken", "revokeProjectToken",
 }
 
 // readOnlyPosts change nothing, so they can be repeated without an

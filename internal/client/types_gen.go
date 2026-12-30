@@ -76,6 +76,26 @@ type BucketPatch struct {
 	Readable Patch[bool]   `json:"readable,omitzero"`
 }
 
+type CreatedApiToken struct {
+	Audience    *string                    `json:"audience"`
+	CreatedAt   string                     `json:"createdAt"`
+	CreatedBy   *string                    `json:"createdBy"`
+	ExpiresAt   *string                    `json:"expiresAt"`
+	ID          string                     `json:"id"`
+	Kind        string                     `json:"kind"`
+	LastUsedAt  *string                    `json:"lastUsedAt"`
+	Name        string                     `json:"name"`
+	Org         string                     `json:"org"`
+	Permissions CreatedApiTokenPermissions `json:"permissions"`
+	Project     *string                    `json:"project"`
+	Secret      string                     `json:"secret"`
+}
+
+type CreatedApiTokenPermissions struct {
+	Read  []string `json:"read,omitzero"`
+	Write []string `json:"write,omitzero"`
+}
+
 type DeletingRecordings struct {
 	More    *bool  `json:"more,omitzero"`
 	Pending int64  `json:"pending"`
@@ -95,6 +115,27 @@ type KeyInput struct {
 type KeyPatch struct {
 	Enabled Patch[bool]   `json:"enabled,omitzero"`
 	Label   Patch[string] `json:"label,omitzero"`
+}
+
+type Org struct {
+	CreatedAt    string  `json:"createdAt"`
+	FounderEmail *string `json:"founderEmail"`
+	ID           string  `json:"id"`
+	Kind         string  `json:"kind"`
+	Name         string  `json:"name"`
+	Role         string  `json:"role"`
+	Slug         string  `json:"slug"`
+}
+
+type OrgTokenInput struct {
+	ExpiresAt   *string                  `json:"expiresAt,omitzero"`
+	Name        string                   `json:"name"`
+	Permissions OrgTokenInputPermissions `json:"permissions"`
+}
+
+type OrgTokenInputPermissions struct {
+	Read  []string `json:"read,omitzero"`
+	Write []string `json:"write,omitzero"`
 }
 
 type PrivateKey struct {
@@ -117,6 +158,17 @@ type ProjectInput struct {
 
 type ProjectPatch struct {
 	Name Patch[string] `json:"name,omitzero"`
+}
+
+type ProjectTokenInput struct {
+	ExpiresAt   *string                      `json:"expiresAt,omitzero"`
+	Name        string                       `json:"name"`
+	Permissions ProjectTokenInputPermissions `json:"permissions"`
+}
+
+type ProjectTokenInputPermissions struct {
+	Read  []string `json:"read,omitzero"`
+	Write []string `json:"write,omitzero"`
 }
 
 type PublicAccess struct {

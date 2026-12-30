@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -15,16 +16,133 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
 func importID(resourceName string) resource.ImportStateIdFunc {
+	return scopedImportID(resourceName, "project_id")
+}
+
+func scopedImportID(resourceName, scope string) resource.ImportStateIdFunc {
 	return func(s *terraform.State) (string, error) {
 		rs, ok := s.RootModule().Resources[resourceName]
 		if !ok {
 			return "", fmt.Errorf("%s not in state", resourceName)
 		}
-		return rs.Primary.Attributes["project_id"] + "/" + rs.Primary.ID, nil
+		return rs.Primary.Attributes[scope] + "/" + rs.Primary.ID, nil
 	}
+}
+
+func TestAccProjectToken(t *testing.T) {
+	project := testProjectName()
+	config := fmt.Sprintf(`
+resource "kixel_project" "test" {
+  name = %q
+}
+resource "kixel_project_token" "test" {
+  project_id = kixel_project.test.id
+  read       = ["keys"]
+  write      = ["webhooks"]
+`, project)
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { preCheck(t) },
+		ProtoV6ProviderFactories: factories,
+		Steps:                    tokenSteps("kixel_project_token.test", "project_id", config, project),
+	})
+}
+
+func accTokenOrg(t *testing.T) string {
+	t.Helper()
+	if os.Getenv(resource.EnvTfAcc) == "" || os.Getenv("KIXEL_ACC_ORG_TOKENS") != "1" {
+		t.Skip("set TF_ACC=1 and KIXEL_ACC_ORG_TOKENS=1 to test organization tokens and metadata")
+	}
+	preCheck(t)
+	endpoint := os.Getenv("KIXEL_ENDPOINT")
+	if endpoint == "" {
+		endpoint = client.DefaultEndpoint
+	}
+	c, err := client.New(endpoint, os.Getenv("KIXEL_TOKEN"), "terraform-provider-kixel/test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var token client.ApiToken
+	if err := c.GetCurrentToken(t.Context(), &token); err != nil {
+		t.Fatal(err)
+	}
+	return token.Org
+}
+
+func TestAccOrgToken(t *testing.T) {
+	org := accTokenOrg(t)
+	config := fmt.Sprintf(`
+resource "kixel_org_token" "test" {
+  org_id = %q
+  read   = ["orgs/%s/tokens"]
+`, org, org)
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps:                    tokenSteps("kixel_org_token.test", "org_id", config, testProjectName()),
+	})
+}
+
+func tokenSteps(addr, scope, config, name string) []resource.TestStep {
+	// Bound the life of tokens left by an interrupted run to the acceptance
+	// suite's 15-minute budget (just acc and the Tests workflow).
+	expiry := time.Now().UTC().Add(15 * time.Minute).Format(time.RFC3339)
+	configure := func(name string) string {
+		return config + fmt.Sprintf(`
+  name       = %q
+  expires_at = %q
+  lifecycle { create_before_destroy = true }
+}
+`, name, expiry)
+	}
+	var priorID, priorSecret string
+	check := resource.ComposeAggregateTestCheckFunc(
+		resource.TestCheckResourceAttrSet(addr, "org"),
+		resource.TestCheckResourceAttrSet(addr, "created_at"),
+		resource.TestCheckResourceAttr(addr, "expires_at", expiry),
+		resource.TestCheckResourceAttrWith(addr, "id", func(id string) error {
+			if id == "" || id == priorID {
+				return fmt.Errorf("expected a fresh token ID")
+			}
+			priorID = id
+			return nil
+		}),
+		resource.TestCheckResourceAttrWith(addr, "token", func(secret string) error {
+			if !strings.HasPrefix(secret, "kixel_") || secret == priorSecret {
+				return fmt.Errorf("expected a fresh bearer secret")
+			}
+			priorSecret = secret
+			return nil
+		}),
+	)
+	return []resource.TestStep{
+		{Config: configure(name), Check: check},
+		{ResourceName: addr, ImportState: true, ImportStateIdFunc: scopedImportID(addr, scope), ImportStateVerify: true, ImportStateVerifyIgnore: []string{"token"}},
+		{Config: configure(name + "-rotated"), Check: check, ConfigPlanChecks: resource.ConfigPlanChecks{
+			PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, plancheck.ResourceActionCreateBeforeDestroy)},
+		}},
+	}
+}
+
+func TestAccOrgDataSource(t *testing.T) {
+	org := accTokenOrg(t)
+	const addr = "data.kixel_org.test"
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{{
+			Config: fmt.Sprintf(`data "kixel_org" "test" { id = %q }`, org),
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(addr, "id", org),
+				resource.TestCheckResourceAttrSet(addr, "slug"),
+				resource.TestCheckResourceAttrSet(addr, "kind"),
+				resource.TestCheckResourceAttrSet(addr, "role"),
+				resource.TestCheckResourceAttrSet(addr, "created_at"),
+			),
+		}},
+	})
 }
 
 func TestAccProject(t *testing.T) {

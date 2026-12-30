@@ -33,11 +33,14 @@ Not yet published to the Terraform or OpenTofu registries (pre-1.0). See [docs/i
 | [`kixel_auth_endpoint`](docs/resources/auth_endpoint.md) | Resource | Tokenless session authorization endpoint (project singleton) |
 | [`kixel_signing_key`](docs/resources/signing_key.md) | Resource | Media token signing keys (`ES256`, `ES384`, `HS256`, or imported JWK) |
 | [`kixel_stream_key`](docs/resources/stream_key.md) | Resource | RTMPS and SRT ingest credentials for one broadcast path |
+| [`kixel_project_token`](docs/resources/project_token.md) | Resource | Least-privilege API token for one project |
+| [`kixel_org_token`](docs/resources/org_token.md) | Resource | Organization API token for CI and automation |
 | [`kixel_bucket`](docs/resources/bucket.md) | Resource | Customer S3-compatible bucket for HLS recordings |
 | [`kixel_recording_rule`](docs/resources/recording_rule.md) | Resource | Path-prefix recording rules (managed archive or HLS bucket) |
 | [`kixel_webhook`](docs/resources/webhook.md) | Resource | Signed event delivery endpoints |
 | [`kixel_org_billing_settings`](docs/resources/org_billing_settings.md) | Resource | Invoice and receipt contact (organization singleton) |
 | [`kixel_project`](docs/data-sources/project.md) | Data Source | Read an existing project |
+| [`kixel_org`](docs/data-sources/org.md) | Data Source | Read organization metadata |
 
 ## Local Installation
 
@@ -85,7 +88,9 @@ just sweep              # delete leftover tfacc-* projects from failed acceptanc
 
 The offline tests validate the fake API against [api/openapi.json](api/openapi.json). `TestOpenAPICoverage` fails until every `/v1` operation is classified as implemented, planned, deferred, or a non-goal. `TestLifecycleSimulation` drives every resource through random changes, drift, and faults from a fixed seed. Set `KIXEL_SIM_SEED` to replay a failure or explore other sequences. Run `go generate ./internal/client` after editing the generator. To refresh from staging or a local export, set `KIXEL_OPENAPI_URL` to an HTTPS or `file://` URL before running `just sync-spec`. Review and commit the snapshot and generated types together. [OpenAPI Drift](.github/workflows/openapi-drift.yml) runs daily. It fails if production has drifted from the snapshot, and runs `just check` against both the production and staging specs.
 
-Acceptance tests create and destroy real projects named `tfacc-*`. Before running `just acc` or `just sweep`, set `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and set `KIXEL_TOKEN` to a dedicated staging Organization token with `write:projects`.
+Acceptance tests create and destroy real projects named `tfacc-*`. Before running `just acc` or `just sweep`, set `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and set `KIXEL_TOKEN` to a dedicated staging Organization token with `write:projects`. The API also requires `write:orgs/<org_id>/tokens` to mint a project token in `TestAccProjectToken`.
+
+Use `KIXEL_ACC_ORG_TOKENS=1 just acc -run '^TestAcc(OrgToken|OrgDataSource)$'` to verify organization token rotation and metadata for the provider token's organization. Use an Organization token with `write:orgs/<org_id>/tokens` and access to the organization. The test tokens expire within the 15-minute test budget even if the run is interrupted.
 
 `TestAccOrgBillingSettings` changes the token's own organization, so it is opt-in. Run it with `KIXEL_ACC_ORG_BILLING=1 just acc -run '^TestAccOrgBillingSettings$'` and a token that also has `write:orgs/<org_id>/billing`. It restores the previous billing contact when it finishes.
 

@@ -60,7 +60,3 @@ passes once deployed.
 ## Waiting
 
 - moq-dev/moq.pro: `POST` and `PATCH` on `/v1/projects/{pid}/auth/endpoint` (merged in [moq-dev/moq.pro#8035](https://github.com/moq-dev/moq.pro/pull/8035), closing [#7938](https://github.com/moq-dev/moq.pro/issues/7938)) must be deployed to `api.kixel.ai` and `api.kixel.wtf` and published in `https://doc.kixel.ai/api.json`. Cleared once `curl -sf https://doc.kixel.ai/api.json | jq -e '.paths["/v1/projects/{pid}/auth/endpoint"] | has("post") and has("patch")'` exits 0.
-
-## Related
-
-- [Add kixel_project_token, kixel_org_token, and data.kixel_org resources](/quest/m1/api-token-resources.md) - sibling post-`v0.1.0` improvement

@@ -59,16 +59,20 @@ const (
 	simBucket
 	simRule
 	simHook
+	simProjectToken
+	simOrgToken
 	simKinds
 )
 
 var simTypes = [simKinds]string{
 	"kixel_project", "kixel_public_access", "kixel_session_limits", "kixel_org_billing_settings",
 	"kixel_auth_endpoint", "kixel_signing_key", "kixel_stream_key", "kixel_bucket", "kixel_recording_rule", "kixel_webhook",
+	"kixel_project_token", "kixel_org_token",
 }
 
-func (k simKind) addr() string  { return simTypes[k] + ".sim" }
-func (k simKind) rotates() bool { return k == simAuth || k == simHook || k == simBucket }
+func (k simKind) addr() string    { return simTypes[k] + ".sim" }
+func (k simKind) rotates() bool   { return k == simAuth || k == simHook || k == simBucket }
+func (k simKind) orgScoped() bool { return k == simBilling || k == simOrgToken }
 
 // simWorld is the desired configuration and what state should know about it.
 // Copies are independent because slices are replaced, never modified.
@@ -91,6 +95,7 @@ type simWorld struct {
 	streams                         int    // number created, which determines the ID
 	streamPath, streamLabel, expiry string // no expiry is null
 	streamSecret                    bool
+	apiTokens                       [simKinds]simAPIToken
 
 	spelling, credentials int
 	region, bucketPrefix  string
@@ -101,6 +106,32 @@ type simWorld struct {
 	hls                            bool
 	retention                      int64 // 0 is the default
 	transcribe, ruleEnabled, force bool
+}
+
+type simAPIToken struct {
+	issued int
+	secret bool
+	write  bool
+}
+
+func (w simWorld) tokenID(kind simKind) string {
+	scope := "project"
+	if kind == simOrgToken {
+		scope = "org"
+	}
+	return fmt.Sprintf("%s-%d", scope, w.apiTokens[kind].issued)
+}
+
+func (w simWorld) permissions(kind simKind) client.ApiTokenPermissions {
+	read, write := "keys", "webhooks"
+	if kind == simOrgToken {
+		read, write = "projects", "orgs/"+simOrg+"/tokens"
+	}
+	grants := client.ApiTokenPermissions{Read: []string{read}, Write: []string{}}
+	if w.apiTokens[kind].write {
+		grants.Write = []string{write}
+	}
+	return grants
 }
 
 type simEndpoint struct {
@@ -180,7 +211,7 @@ func (w simWorld) render(endpoint string) string {
 			fmt.Fprintf(&b, "import {\n  to = %s\n  id = %q\n}\n", kind.addr(), w.importID(kind))
 		}
 		fmt.Fprintf(&b, "resource %q \"sim\" {\n", simTypes[kind])
-		if kind == simBilling {
+		if kind.orgScoped() {
 			quoted("org_id", simOrg)
 		} else if kind != simProject {
 			set("project_id", reference(simProject, simID))
@@ -203,6 +234,12 @@ func (w simWorld) render(endpoint string) string {
 			if w.contact != "" {
 				quoted("billing_contact", w.contact)
 			}
+		case simProjectToken, simOrgToken:
+			quoted("name", "automation")
+			grants := w.permissions(kind)
+			list("read", grants.Read)
+			list("write", grants.Write)
+			b.WriteString("  lifecycle { create_before_destroy = true }\n")
 		case simStream:
 			quoted("path", w.streamPath)
 			quoted("label", w.streamLabel)
@@ -270,6 +307,10 @@ func (w simWorld) importID(kind simKind) string {
 	switch kind {
 	case simBilling:
 		return simOrg
+	case simProjectToken:
+		return simID + "/" + w.tokenID(kind)
+	case simOrgToken:
+		return simOrg + "/" + w.tokenID(kind)
 	case simStream:
 		return simID + "/" + w.streamID()
 	case simKey:
@@ -287,11 +328,15 @@ func (w simWorld) importID(kind simKind) string {
 
 // itemPath and createRoute name the API operations faults are injected into.
 func (w simWorld) itemPath(kind simKind) string {
+	if kind == simOrgToken {
+		return "/v1/orgs/" + simOrg + "/tokens/" + w.tokenID(kind)
+	}
 	if kind == simBilling {
 		return "/v1/orgs/" + simOrg + "/billing/settings"
 	}
 	return simPath + map[simKind]string{
-		simPublic: "/public-access", simLimits: "/limits", simAuth: "/auth/endpoint", simKey: "/keys/" + w.keyID(), simStream: "/stream-keys/" + w.streamID(),
+		simProjectToken: "/tokens/" + w.tokenID(kind),
+		simPublic:       "/public-access", simLimits: "/limits", simAuth: "/auth/endpoint", simKey: "/keys/" + w.keyID(), simStream: "/stream-keys/" + w.streamID(),
 		simBucket: "/buckets/b", simRule: "/recording/rules/r", simHook: "/webhooks/h1",
 	}[kind]
 }
@@ -368,6 +413,8 @@ func TestLifecycleSimulation(t *testing.T) {
 		func(s *simulator) { s.missSecret(simHook) },
 		func(s *simulator) { s.missSecret(simKey) },
 		func(s *simulator) { s.missSecret(simStream) },
+		func(s *simulator) { s.missSecret(simProjectToken) },
+		func(s *simulator) { s.missSecret(simOrgToken) },
 		func(s *simulator) { s.readopt(half, "") },
 		func(s *simulator) { s.readopt(rest, "") },
 		func(s *simulator) { s.readopt([]simKind{simKey}, "HS256") },
@@ -396,7 +443,7 @@ func TestLifecycleSimulation(t *testing.T) {
 			for kind := range simKinds {
 				s.world.on[kind] = true
 			}
-			s.created(simAuth, simHook, simKey, simStream)
+			s.created(simAuth, simHook, simKey, simStream, simProjectToken, simOrgToken)
 			s.converge("create", s.world, nil, nil)
 			for n := i; n < len(scenarios); n += sequences {
 				s.randomStep()
@@ -466,6 +513,9 @@ func (s *simulator) created(kinds ...simKind) {
 		case simStream:
 			s.world.streams++
 			s.world.streamSecret = true
+		case simProjectToken, simOrgToken:
+			s.world.apiTokens[kind].issued++
+			s.world.apiTokens[kind].secret = true
 		case simKey:
 			s.world.privateKey = s.world.algorithm != ""
 		}
@@ -508,7 +558,7 @@ func (s *simulator) randomStep() {
 		case n < 5:
 			op = "drift"
 			drifts = append(drifts, s.drift(kind))
-			if actions[kind] = plancheck.ResourceActionUpdate; kind == simStream {
+			if actions[kind] = plancheck.ResourceActionUpdate; kind == simStream || kind == simProjectToken || kind == simOrgToken {
 				actions[kind] = plancheck.ResourceActionReplace
 				s.created(kind)
 			}
@@ -598,6 +648,10 @@ func (s *simulator) update(kind simKind) plancheck.ResourceActionType {
 		}
 	case simBilling:
 		w.contact = pickOther(s, simContacts, w.contact)
+	case simProjectToken, simOrgToken:
+		w.apiTokens[kind].write = !w.apiTokens[kind].write
+		s.created(kind)
+		return plancheck.ResourceActionReplace
 	case simStream:
 		switch s.rng.IntN(3) {
 		case 0:
@@ -706,6 +760,10 @@ func (s *simulator) drift(kind simKind) func() {
 			}
 		case simBilling:
 			m.billing.BillingContact = new("drift@example.com")
+		case simProjectToken, simOrgToken:
+			token := m.tokens[w.tokenID(kind)]
+			token.Name = "drift"
+			m.tokens[token.ID] = token
 		case simStream:
 			key := m.streamKeys[w.streamID()]
 			if first {
@@ -774,6 +832,12 @@ func (s *simulator) lose(kind simKind) {
 		clear(s.mock.keys)
 	case simStream:
 		clear(s.mock.streamKeys)
+	case simProjectToken, simOrgToken:
+		for id, token := range s.mock.tokens {
+			if (token.Project != nil) == (kind == simProjectToken) {
+				delete(s.mock.tokens, id)
+			}
+		}
 	case simBucket:
 		clear(s.mock.buckets)
 	case simRule:
@@ -862,6 +926,8 @@ func (s *simulator) missSecret(kind simKind) {
 		reply, want = jsonReply(200, client.AuthEndpoint{Origin: new(simURLs[0]), TimeoutMs: new(int64(1000))}), "omitted the one-time auth endpoint secret"
 	case simStream:
 		reply, want = jsonReply(201, client.RevealedStreamKey{ID: "lost", Path: s.world.streamPath, CreatedAt: createdAt}), "omitted the stream key's secret or passphrase"
+	case simProjectToken, simOrgToken:
+		reply, want = jsonReply(201, client.CreatedApiToken{ID: "lost", Org: simOrg, CreatedAt: createdAt}), "omitted the one-time token secret"
 	case simKey:
 		if s.world.algorithm == "" {
 			s.world.algorithm = "ES256"
@@ -926,6 +992,8 @@ func (s *simulator) readopt(kinds []simKind, algorithm string) {
 			adopted.privateKey = adopted.algorithm == "HS256"
 		case simStream:
 			adopted.streamSecret = false
+		case simProjectToken, simOrgToken:
+			adopted.apiTokens[kind].secret = false
 		}
 	}
 	var calls int
@@ -993,8 +1061,7 @@ func (s *simulator) refusePlan(name string, next simWorld, want string) {
 func (s *simulator) wipe() {
 	actions := s.settle()
 	for kind := range actions {
-		// Billing belongs to the organization, which stays.
-		if kind != simBilling {
+		if !kind.orgScoped() {
 			actions[kind] = plancheck.ResourceActionCreate
 		}
 	}
@@ -1006,12 +1073,12 @@ func (s *simulator) wipe() {
 	if delete(actions, simLimits); w.on[simLimits] && w.token+w.remote != 0 {
 		actions[simLimits] = plancheck.ResourceActionUpdate
 	}
-	s.created(simAuth, simHook, simKey, simStream)
+	s.created(simAuth, simHook, simKey, simStream, simProjectToken)
 	s.converge("lose the whole project", s.world, actions, func() {
 		s.mock.mu.Lock()
 		defer s.mock.mu.Unlock()
 		for kind := range simKinds {
-			if kind != simBilling {
+			if !kind.orgScoped() {
 				s.lose(kind)
 			}
 		}
@@ -1021,7 +1088,7 @@ func (s *simulator) wipe() {
 func (s *simulator) recreate() {
 	s.ensure("prepare destroy", true)
 	s.step("destroy", resource.TestStep{Config: s.world.render(s.endpoint), Destroy: true})
-	s.created(simAuth, simHook, simKey, simStream)
+	s.created(simAuth, simHook, simKey, simStream, simProjectToken, simOrgToken)
 	actions := map[simKind]plancheck.ResourceActionType{}
 	for kind := range simKinds {
 		if s.world.on[kind] {
@@ -1089,6 +1156,17 @@ func (s *simulator) checkServer(w simWorld) error {
 		contact = &w.contact
 	}
 	expect("billing contact", m.billing.BillingContact, contact)
+	expect("number of API tokens", len(m.tokens), count(w.on[simProjectToken])+count(w.on[simOrgToken]))
+	for _, kind := range []simKind{simProjectToken, simOrgToken} {
+		if w.on[kind] {
+			token := m.tokens[w.tokenID(kind)]
+			var project *string
+			if kind == simProjectToken {
+				project = new(simID)
+			}
+			expect(kind.addr(), []any{token.Name, token.Org, token.Project, token.Permissions}, []any{"automation", simOrg, project, w.permissions(kind)})
+		}
+	}
 
 	expect("number of stream keys", len(m.streamKeys), count(w.on[simStream]))
 	if key := m.streamKeys[w.streamID()]; w.on[simStream] {
@@ -1209,6 +1287,13 @@ func (s *simulator) checkState(w simWorld, state *terraform.State) error {
 			}
 			expect(kind, "secret", secret)
 			expect(kind, "passphrase", passphrase)
+		case simProjectToken, simOrgToken:
+			secret := ""
+			if w.apiTokens[kind].secret {
+				secret = "kixel_" + simIssued + w.tokenID(kind)
+			}
+			expect(kind, "id", w.tokenID(kind))
+			expect(kind, "token", secret)
 		case simBucket:
 			expect(kind, "credentials_version", version(w.credentialsVersion))
 			expect(kind, "access_key_id", "")

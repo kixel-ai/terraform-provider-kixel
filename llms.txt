@@ -1,6 +1,6 @@
 # Kixel Terraform and OpenTofu provider
 
-> Manage [Kixel](https://kixel.ai) CDN projects, public access, session limits, auth endpoints, signing keys, stream keys, customer buckets, recording rules, webhooks, and organization billing settings through the `/v1` management API.
+> Manage [Kixel](https://kixel.ai) CDN projects, API tokens, public access, session limits, auth endpoints, signing keys, stream keys, customer buckets, recording rules, webhooks, and organization billing settings through the `/v1` management API.
 
 Generated from the provider schema by `just docs`. Do not edit.
 
@@ -30,7 +30,7 @@ provider "kixel" {}
 
 Export an API token (`kixel_...`) as `KIXEL_TOKEN`, or set the `token` attribute:
 
-- **Organization token** (**Organization → API tokens** in [Kixel](https://kixel.ai/project)): recommended for Terraform and CI. Its `Owner` role is required to destroy `kixel_project`; `write:projects` permits creating and managing projects and their sub-resources, and `write:orgs/<org_id>/billing` permits managing `kixel_org_billing_settings`. It outlives individual members.
+- An **Organization token** (**Organization → API tokens** in [Kixel](https://kixel.ai/project)) outlives individual members and has the `Owner` role needed to delete projects. Grant `write:projects` for project management. Creating project tokens also requires `write:orgs/<org_id>/tokens`. Creating organization tokens requires that token grant and the permissions you delegate. Managing `kixel_org_billing_settings` requires `write:orgs/<org_id>/billing`.
 - **Project token** (**Settings → API tokens** inside a project): scoped to one existing project. Cannot create or delete `kixel_project` resources or manage `kixel_org_billing_settings`. Using `force_destroy = true` on `kixel_recording_rule` requires both `write:recording` and `write:recordings` (otherwise the rule is disabled before recording deletion fails with `403`).
 
 [Personal Account tokens](https://kixel.ai/settings/tokens) tie CI to one member's access. They cannot delete projects unless the member has the `owner` role. See [API tokens](https://doc.kixel.ai/tokens#api-tokens) for permissions.
@@ -38,6 +38,12 @@ Export an API token (`kixel_...`) as `KIXEL_TOKEN`, or set the `token` attribute
 The provider defaults to `https://api.kixel.ai/v1`. For staging, set `KIXEL_ENDPOINT` (or `endpoint`) to `https://api.kixel.wtf/v1` and use a staging token.
 
 ## Secret Rotation
+
+### API tokens
+
+Every argument change replaces a `kixel_project_token` or `kixel_org_token`. Use `lifecycle { create_before_destroy = true }` so dependent resources can switch to the new `token` before Terraform revokes the old one. For callers outside Terraform, add a second resource, switch callers, then remove the first resource in a later apply. Revocation takes effect immediately.
+
+The API returns the secret only on creation. Terraform marks `token` sensitive but stores it in state, so restrict access to the state and its backups. Imported tokens keep `token = null` until replacement. After revocation or expiration, refresh removes the token from state. Set a future `expires_at` before recreating an expired token. A new token cannot outlive the token used to create it.
 
 ### Webhooks and auth endpoints
 
@@ -275,6 +281,50 @@ Import: `terraform import kixel_org_billing_settings.<name> <org_id>`
 | `org_id` | string | required, replaces | The organization's immutable ID, such as the `org` attribute of a `kixel_project`. Changing this replaces the resource. |
 | `billing_contact` | string | optional | Email address that receives invoices and receipts, in lowercase with an ASCII (punycode) domain. Omit it or set it to null to use the organization's first owner. |
 
+### kixel_project_token
+
+An API token for one project. To create it, use an Organization token with both `write:projects` and `write:orgs/<org_id>/tokens`. Supply at least one reachable grant in `read` or `write`. The API checks the grants when you apply.
+
+Every argument change replaces the token. Set `lifecycle { create_before_destroy = true }` to issue the replacement before revoking the old token. Switch callers before revocation. Protect Terraform state because it contains the bearer secret.
+
+Docs: [docs/resources/project_token.md](docs/resources/project_token.md)
+
+Import: `terraform import kixel_project_token.<name> <project_id>/<id>`
+
+| Attribute | Type | Use | Description |
+| --- | --- | --- | --- |
+| `name` | string | required, replaces | A non-empty name with no leading or trailing whitespace. |
+| `project_id` | string | required, replaces | The project's immutable ID. Changing this replaces the resource. |
+| `expires_at` | string | optional, replaces | RFC 3339 expiration time with at most microsecond precision. Omit for no expiry. A token must expire no later than its parent. Equivalent spellings of the same instant do not replace the token. |
+| `read` | set(string) | optional, computed, replaces | Subtrees the token may read. Use project-relative paths such as `keys` or `webhooks`. Defaults to `[]`. |
+| `write` | set(string) | optional, computed, replaces | Subtrees the token may read and write. Use project-relative paths such as `keys` or `webhooks`. Defaults to `[]`. |
+| `created_at` | string | computed | Creation time, RFC 3339. |
+| `id` | string | computed | Token ID used for import and revocation. |
+| `org` | string | computed | ID of the organization that owns the token. |
+| `token` | string | computed, sensitive | Bearer secret (`kixel_...`), returned only on creation. Remains `null` after import until replacement. |
+
+### kixel_org_token
+
+An organization-owned API token for automation. Use an Organization token with `write:orgs/<org_id>/tokens` and all the grants you delegate. Supply at least one reachable grant in `read` or `write`. The API checks the grants when you apply.
+
+Every argument change replaces the token. Set `lifecycle { create_before_destroy = true }` to issue the replacement before revoking the old token. Switch callers before revocation. Protect Terraform state because it contains the bearer secret.
+
+Docs: [docs/resources/org_token.md](docs/resources/org_token.md)
+
+Import: `terraform import kixel_org_token.<name> <org_id>/<id>`
+
+| Attribute | Type | Use | Description |
+| --- | --- | --- | --- |
+| `name` | string | required, replaces | A non-empty name with no leading or trailing whitespace. |
+| `org_id` | string | required, replaces | The organization's immutable ID. Changing this replaces the token. |
+| `expires_at` | string | optional, replaces | RFC 3339 expiration time with at most microsecond precision. Omit for no expiry. A token must expire no later than its parent. Equivalent spellings of the same instant do not replace the token. |
+| `read` | set(string) | optional, computed, replaces | Subtrees the token may read. Use paths relative to `/v1`, such as `projects` or `orgs/<org_id>/tokens`. Spell out the organization ID because the API rewrites `orgs/*`. Defaults to `[]`. |
+| `write` | set(string) | optional, computed, replaces | Subtrees the token may read and write. Use paths relative to `/v1`, such as `projects` or `orgs/<org_id>/tokens`. Spell out the organization ID because the API rewrites `orgs/*`. Defaults to `[]`. |
+| `created_at` | string | computed | Creation time, RFC 3339. |
+| `id` | string | computed | Token ID used for import and revocation. |
+| `org` | string | computed | ID of the organization that owns the token. |
+| `token` | string | computed, sensitive | Bearer secret (`kixel_...`), returned only on creation. Remains `null` after import until replacement. |
+
 ## Data sources
 
 ### data.kixel_project
@@ -290,3 +340,18 @@ Docs: [docs/data-sources/project.md](docs/data-sources/project.md)
 | `name` | string | computed | Display name. |
 | `org` | string | computed | The organization that owns the project. |
 | `role` | string | computed | The token owner's role on the project. |
+
+### data.kixel_org
+
+Reads organization metadata the provider token can reach.
+
+Docs: [docs/data-sources/org.md](docs/data-sources/org.md)
+
+| Attribute | Type | Use | Description |
+| --- | --- | --- | --- |
+| `id` | string | required | The organization's immutable ID. |
+| `created_at` | string | computed | When the organization was created, RFC 3339. |
+| `kind` | string | computed | The organization kind, such as `personal` or `team`. |
+| `name` | string | computed | The organization's display name. |
+| `role` | string | computed | The provider token's role in the organization. |
+| `slug` | string | computed | The organization's URL slug. |

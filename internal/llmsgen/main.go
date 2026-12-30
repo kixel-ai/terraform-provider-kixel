@@ -282,7 +282,33 @@ func replaces(ctx context.Context, s resourceschema.Schema, a attribute) (bool, 
 	case resourceschema.Int64Attribute:
 		unsupported = len(a.PlanModifiers)
 	case resourceschema.SetAttribute:
-		unsupported = len(a.PlanModifiers)
+		if len(a.PlanModifiers) == 0 {
+			return false, nil
+		}
+		if !a.ElementType.Equal(types.StringType) {
+			return false, fmt.Errorf("add plan modifier support for sets of %s", a.ElementType)
+		}
+		raw := emptyObject(ctx, s)
+		req := planmodifier.SetRequest{
+			State:      tfsdk.State{Schema: s, Raw: raw},
+			Plan:       tfsdk.Plan{Schema: s, Raw: raw},
+			Config:     tfsdk.Config{Schema: s, Raw: raw},
+			StateValue: types.SetValueMust(types.StringType, []attr.Value{types.StringValue("old")}),
+			PlanValue:  types.SetValueMust(types.StringType, []attr.Value{types.StringValue("new")}),
+		}
+		req.ConfigValue = req.PlanValue
+		for _, m := range a.PlanModifiers {
+			resp := planmodifier.SetResponse{PlanValue: req.PlanValue}
+			m.PlanModifySet(ctx, req, &resp)
+			if err := failed(resp.Diagnostics); err != nil {
+				return false, err
+			}
+			if resp.RequiresReplace {
+				return true, nil
+			}
+			req.PlanValue = resp.PlanValue
+		}
+		return false, nil
 	case resourceschema.SingleNestedAttribute:
 		unsupported = len(a.PlanModifiers)
 	default:
