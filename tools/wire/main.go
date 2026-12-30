@@ -21,8 +21,8 @@ import (
 	"github.com/ogen-go/ogen/openapi"
 )
 
-// operations lists every operationId the provider calls. Their request and
-// response schemas follow transitively.
+// operations lists the operation IDs used by the provider and its tests.
+// Their request and response schemas follow transitively.
 var operations = []string{
 	"getCurrentToken",
 	"getOrgBillingSettings", "updateOrgBillingSettings",
@@ -62,13 +62,22 @@ func main() {
 		byID[op.Spec.OperationID] = op.Spec
 	}
 	m := model{types: g.Types(), structs: map[string]structKind{}}
+	routes := map[string]string{}
 	// Visit every request before any response, so a schema used by both keeps
 	// the request encoding.
 	for _, id := range operations {
-		m.request(byID[id])
+		op := byID[id]
+		m.request(op)
+		routes[op.HTTPMethod+" "+op.Path.String()] = id
 	}
 	var ops bytes.Buffer
 	ops.WriteString(header + "import (\n\"context\"\n\"net/http\"\n\"net/url\"\n)\n")
+	ops.WriteString("\n// OperationRoutes maps each generated method's HTTP verb and path to its OpenAPI operation ID.\n")
+	ops.WriteString("var OperationRoutes = map[string]string{\n")
+	for _, route := range slices.Sorted(maps.Keys(routes)) {
+		fmt.Fprintf(&ops, "%q: %q,\n", route, routes[route])
+	}
+	ops.WriteString("}\n")
 	for _, id := range operations {
 		m.method(&ops, byID[id])
 	}
@@ -93,7 +102,7 @@ func write(path string, source []byte) {
 	check(os.WriteFile(path, out, 0644))
 }
 
-// selectOperations drops every operation the provider does not call.
+// selectOperations drops operations outside the client allowlist.
 func selectOperations(spec *ogen.Spec) {
 	found := map[string]bool{}
 	for _, item := range spec.Paths {

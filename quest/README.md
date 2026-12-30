@@ -11,8 +11,7 @@ agent docs, and green live staging acceptance on both CLIs.
 ## Plan
 
 - `m0`: Finish and publish the mechanically verified `v0.1.0` registry release
-  on the frozen `/v1` contract—pruning the unused `eval-hcl` harness and
-  deriving OpenAPI route coverage from `tools/wire`, removing retiring
+  on the frozen `/v1` contract by removing retiring
   `kixel_bucket` and HLS recording rules (`#77`, flattening `retention_days`),
   aligning `kixel_signing_key` with pre-freeze `/v1` (`custody`, `scope`,
   `jwk`, `enabled` via `moq-dev/moq.pro#8003`), and cutting the signed `v0.1.0`
