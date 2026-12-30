@@ -64,7 +64,7 @@ jobs:
     environment: acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # The legs hold at most 14 projects at once (7 suites per CLI). /v1 has no per-org cap yet, but one is planned:
+    # The legs hold at most 12 projects at once (6 suites per CLI). /v1 has no per-org cap yet, but one is planned:
     # https://github.com/moq-dev/moq.pro/issues/8020
     strategy:
       fail-fast: false
