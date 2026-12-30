@@ -2,9 +2,8 @@
 
 ## Goal
 
-Bring the `v0.1.0` provider onto the frozen `/v1` contract with compile-time
-typed OpenAPI wire bindings, fuzz/property/lifecycle fault proofs, schema-derived
-`llms.txt` + OpenAPI route coverage + cold-start HCL evals, complete live
-staging acceptance on Terraform and OpenTofu, gated `release.yml` publishing,
-pre-freeze signing-key alignment (`custody`, `scope`, `jwk`, `enabled`), and
-the signed `v0.1.0` registry release.
+Finish the pre-`v0.1.0` pruning and frozen-`/v1` alignment—pruning `eval-hcl`
+and deriving OpenAPI route coverage from `tools/wire`, removing retiring
+`kixel_bucket` and HLS recording rules (`#77`), aligning `kixel_signing_key`
+with pre-freeze `/v1` (`custody`, `scope`, `jwk`, `enabled`), and shipping the
+signed `v0.1.0` Terraform and OpenTofu registry release.
