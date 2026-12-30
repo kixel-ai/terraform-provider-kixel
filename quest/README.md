@@ -16,8 +16,7 @@ agent docs, and green live staging acceptance on both CLIs.
   cutting the signed release once staging acceptance turns green.
 - `m1`: Expand toward `VISION.md`'s full zero-dashboard topology (decoupled
   from `v0.1.0` publish)—add least-privilege API token resources
-  (`kixel_project_token`, `kixel_org_token`, `data.kixel_org`) once
-  `moq-dev/moq.pro#7997` deploys, and switch `kixel_auth_endpoint` to atomic
+  (`kixel_project_token`, `kixel_org_token`, `data.kixel_org`), and switch `kixel_auth_endpoint` to atomic
   `POST`/`PATCH` once merged `moq-dev/moq.pro#8035` deploys. Media/AI transform
   resources (`transcode`, `transcribe`, `dubbing`, `voice`, `container`) follow
   once `/v1/projects/{pid}/transforms` (planned in `moq-dev/moq.pro#8046`)

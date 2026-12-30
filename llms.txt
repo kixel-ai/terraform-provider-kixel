@@ -30,8 +30,8 @@ provider "kixel" {}
 
 Export an API token (`kixel_...`) as `KIXEL_TOKEN`, or set the `token` attribute:
 
-- An **Organization token** (**Organization → API tokens** in [Kixel](https://kixel.ai/project)) outlives individual members and has the `Owner` role needed to delete projects. Grant `write:projects` for project management. Creating project tokens also requires `write:orgs/<org_id>/tokens`. Creating organization tokens requires that token grant and the permissions you delegate. Managing `kixel_org_billing_settings` requires `write:orgs/<org_id>/billing`.
-- **Project token** (**Settings → API tokens** inside a project): scoped to one existing project. Cannot create or delete `kixel_project` resources or manage `kixel_org_billing_settings`. Using `force_destroy = true` on `kixel_recording_rule` requires both `write:recording` and `write:recordings` (otherwise the rule is disabled before recording deletion fails with `403`).
+- **Organization token** (**Organization → API tokens** in [Kixel](https://kixel.ai/project)): recommended for Terraform and CI. It outlives individual members and has the `Owner` role needed to delete projects. Grant `write:projects` for project management. Creating project tokens also requires `write:orgs/<org_id>/tokens`. Creating organization tokens requires that token grant and the permissions you delegate. Managing `kixel_org_billing_settings` requires `write:orgs/<org_id>/billing`.
+- **Project token** (**Settings → API tokens** inside a project): scoped to one existing project. Cannot create or delete `kixel_project`, `kixel_project_token`, or `kixel_org_token` resources, or manage `kixel_org_billing_settings`. Using `force_destroy = true` on `kixel_recording_rule` requires both `write:recording` and `write:recordings` (otherwise the rule is disabled before recording deletion fails with `403`).
 
 [Personal Account tokens](https://kixel.ai/settings/tokens) tie CI to one member's access. They cannot delete projects unless the member has the `owner` role. See [API tokens](https://doc.kixel.ai/tokens#api-tokens) for permissions.
 
