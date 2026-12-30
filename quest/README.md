@@ -10,18 +10,18 @@ agent docs, and green live staging acceptance on both CLIs.
 
 ## Plan
 
-- `m0`: Ship the mechanically verified `v0.1.0` registry release on the frozen
-  `/v1` contract—adding fuzz/property/lifecycle fault-simulation proofs and
-  applied-example tests, live `TestAccBucket`/HLS/auth-rotation acceptance +
-  gated `release.yml` + dual-env `openapi-drift.yml`, schema-generated
-  `llms.txt` + OpenAPI static-route coverage + cold-start HCL evals, pre-freeze
-  signing-key alignment (`custody`, `scope`, `jwk`, `enabled`), and the signed
-  `v0.1.0` registry publish.
-- `m1`: Expand immediately toward `VISION.md`'s full zero-dashboard topology
-  (decoupled from `v0.1.0` publish)—add `kixel_stream_key`,
-  `kixel_org_billing_settings`, least-privilege API token resources
-  (`kixel_project_token`, `kixel_org_token`, `data.kixel_org`), and atomic
-  `POST`/`PATCH` writes on `kixel_auth_endpoint` once `moq-dev/moq.pro#7938`
-  deploys. Media/AI pipeline resources (`transcode`, `transcribe`, `dubbing`,
-  `voice`, `container`) co-evolve once `moq-dev/moq.pro`'s
-  `quest/m2/pipelines-spike.md` settles the `/v1` route shape.
+- `m0`: Finish and publish the mechanically verified `v0.1.0` registry release
+  on the frozen `/v1` contract—pruning the unused `eval-hcl` harness and
+  deriving OpenAPI route coverage from `tools/wire`, removing retiring
+  `kixel_bucket` and HLS recording rules (`#77`, flattening `retention_days`),
+  aligning `kixel_signing_key` with pre-freeze `/v1` (`custody`, `scope`,
+  `jwk`, `enabled` via `moq-dev/moq.pro#8003`), and cutting the signed `v0.1.0`
+  release once staging acceptance turns green.
+- `m1`: Expand toward `VISION.md`'s full zero-dashboard topology (decoupled
+  from `v0.1.0` publish)—add least-privilege API token resources
+  (`kixel_project_token`, `kixel_org_token`, `data.kixel_org`) once
+  `moq-dev/moq.pro#7997` deploys, and switch `kixel_auth_endpoint` to atomic
+  `POST`/`PATCH` once merged `moq-dev/moq.pro#8035` deploys. Media/AI transform
+  resources (`transcode`, `transcribe`, `dubbing`, `voice`, `container`) follow
+  once `/v1/projects/{pid}/transforms` (planned in `moq-dev/moq.pro#8046`)
+  ships.
