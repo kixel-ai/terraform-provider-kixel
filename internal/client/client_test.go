@@ -450,7 +450,7 @@ func TestParallelProbeDrain(t *testing.T) {
 		var probes sync.WaitGroup
 		for range 10 {
 			probes.Go(func() {
-				if err := c.do(t.Context(), request{Method: http.MethodPost, Path: "/projects/p/buckets", IdempotencyKey: newIdempotencyKey()}); err != nil {
+				if err := c.do(t.Context(), request{Method: http.MethodPost, Path: "/projects/p/webhooks", IdempotencyKey: newIdempotencyKey()}); err != nil {
 					t.Error(err)
 				}
 			})

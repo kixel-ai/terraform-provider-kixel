@@ -42,7 +42,7 @@ func (r *projectResource) Metadata(_ context.Context, req resource.MetadataReque
 
 func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "A project namespace for broadcasts with its own keys, buckets, recording rules, and webhooks.\n\nDeleting a project requires the `owner` role (use an Organization token rather than a write-role Account token) and fails if the project is banned.",
+		MarkdownDescription: "A project namespace for broadcasts with its own keys, recording rules, and webhooks.\n\nDeleting a project requires the `owner` role (use an Organization token rather than a write-role Account token) and fails if the project is banned.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				MarkdownDescription: "Immutable project ID used in API paths and relay URLs (4 to 32 lowercase letters, digits, and inner hyphens; cannot match the generated ID format). The API generates one when omitted. Changing this replaces the project.",

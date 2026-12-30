@@ -32,7 +32,6 @@ func TestRender(t *testing.T) {
 		"signing_key":          {"<project_id>/<id>", []string{"algorithm", "project_id", "public_key"}},
 		"stream_key":           {"<project_id>/<id>", []string{"expires_at", "label", "path", "project_id"}},
 		"recording_rule":       {"<project_id>/<id>", []string{"prefix", "project_id"}},
-		"bucket":               {"<project_id>/<id>", []string{"bucket", "endpoint", "project_id", "region"}},
 		"webhook":              {"<project_id>/<id>", []string{"project_id"}},
 		"org_billing_settings": {"<org_id>", []string{"org_id"}},
 	} {
@@ -60,8 +59,7 @@ func TestRender(t *testing.T) {
 		})
 	}
 	for _, line := range []string{
-		"| `secret_access_key` | string | required, sensitive, write-only |",
-		"| `hls.bucket_id` | string | required |",
+		"| `retention_days` | number | optional, computed |",
 		"| `events` | set(string) | required |",
 		"### data.kixel_project",
 	} {

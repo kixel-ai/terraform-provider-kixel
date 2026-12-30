@@ -42,7 +42,6 @@ const (
 
 	// Every secret contains one of these markers, so a leak is unmistakable.
 	simURLSecret = "sim-url-credential"
-	simS3Secret  = "sim-s3-credential"
 	simIssued    = "sim-issued-secret-"
 )
 
@@ -56,7 +55,6 @@ const (
 	simAuth
 	simKey
 	simStream
-	simBucket
 	simRule
 	simHook
 	simKinds
@@ -64,11 +62,11 @@ const (
 
 var simTypes = [simKinds]string{
 	"kixel_project", "kixel_public_access", "kixel_session_limits", "kixel_org_billing_settings",
-	"kixel_auth_endpoint", "kixel_signing_key", "kixel_stream_key", "kixel_bucket", "kixel_recording_rule", "kixel_webhook",
+	"kixel_auth_endpoint", "kixel_signing_key", "kixel_stream_key", "kixel_recording_rule", "kixel_webhook",
 }
 
 func (k simKind) addr() string  { return simTypes[k] + ".sim" }
-func (k simKind) rotates() bool { return k == simAuth || k == simHook || k == simBucket }
+func (k simKind) rotates() bool { return k == simAuth || k == simHook }
 
 // simWorld is the desired configuration and what state should know about it.
 // Copies are independent because slices are replaced, never modified.
@@ -92,13 +90,7 @@ type simWorld struct {
 	streamPath, streamLabel, expiry string // no expiry is null
 	streamSecret                    bool
 
-	spelling, credentials int
-	region, bucketPrefix  string
-	readable              bool
-	credentialsVersion    int // 0 is null
-
 	rulePrefix                     string
-	hls                            bool
 	retention                      int64 // 0 is the default
 	transcribe, ruleEnabled, force bool
 }
@@ -128,7 +120,6 @@ var (
 	simContacts = []string{"", "billing@example.com", "ops@example.com"}
 	simPaths    = []string{"live/a", "live/b"}
 	simExpiries = []string{"", "2030-01-01T00:00:00Z", "2030-01-01T01:00:00.000+01:00", "2031-01-01T00:00:00Z"}
-	simBuckets  = []string{"https://s3.example.com", "https://S3.example.com/", "https://s3.example.com:443"}
 )
 
 func simJWK(material, encoding int) string {
@@ -222,27 +213,10 @@ func (w simWorld) render(endpoint string) string {
 			}
 			quoted("label", w.label)
 			set("enabled", w.keyEnabled)
-		case simBucket:
-			quoted("endpoint", simBuckets[w.spelling])
-			quoted("bucket", "recordings")
-			quoted("region", w.region)
-			quoted("prefix", w.bucketPrefix)
-			set("readable", w.readable)
-			quoted("access_key_id", fmt.Sprintf("%s-id-%d", simS3Secret, w.credentials))
-			quoted("secret_access_key", fmt.Sprintf("%s-key-%d", simS3Secret, w.credentials))
-			if w.credentialsVersion != 0 {
-				quoted("credentials_version", fmt.Sprint("v", w.credentialsVersion))
-			}
 		case simRule:
 			quoted("prefix", w.rulePrefix)
-			var retention string
 			if w.retention != 0 {
-				retention = fmt.Sprintf("retention_days = %d", w.retention)
-			}
-			if w.hls {
-				set("hls", fmt.Sprintf("{\n    bucket_id = %s\n    %s\n  }", reference(simBucket, "b"), retention))
-			} else {
-				set("archive", fmt.Sprintf("{ %s }", retention))
+				set("retention_days", w.retention)
 			}
 			set("transcribe", w.transcribe)
 			set("enabled", w.ruleEnabled)
@@ -274,8 +248,6 @@ func (w simWorld) importID(kind simKind) string {
 		return simID + "/" + w.streamID()
 	case simKey:
 		return simID + "/" + w.keyID()
-	case simBucket:
-		return simID + "/b"
 	case simRule:
 		return simID + "/r"
 	case simHook:
@@ -292,7 +264,7 @@ func (w simWorld) itemPath(kind simKind) string {
 	}
 	return simPath + map[simKind]string{
 		simPublic: "/public-access", simLimits: "/limits", simAuth: "/auth/endpoint", simKey: "/keys/" + w.keyID(), simStream: "/stream-keys/" + w.streamID(),
-		simBucket: "/buckets/b", simRule: "/recording/rules/r", simHook: "/webhooks/h1",
+		simRule: "/recording/rules/r", simHook: "/webhooks/h1",
 	}[kind]
 }
 
@@ -321,9 +293,6 @@ func (w simWorld) updateRoute(kind simKind) string {
 }
 
 func (w simWorld) rotateRoute(kind simKind) string {
-	if kind == simBucket {
-		return "PUT " + w.itemPath(kind) + "/credentials"
-	}
 	return "POST " + w.itemPath(kind) + "/rotate"
 }
 
@@ -363,7 +332,6 @@ func TestLifecycleSimulation(t *testing.T) {
 	scenarios := []func(*simulator){
 		func(s *simulator) { s.failRotation(simAuth) },
 		func(s *simulator) { s.failRotation(simHook) },
-		func(s *simulator) { s.failRotation(simBucket) },
 		func(s *simulator) { s.missSecret(simAuth) },
 		func(s *simulator) { s.missSecret(simHook) },
 		func(s *simulator) { s.missSecret(simKey) },
@@ -436,11 +404,6 @@ func (s *simulator) step(name string, step resource.TestStep) {
 // converge applies next and compares the result with the model.
 func (s *simulator) converge(name string, next simWorld, actions map[simKind]plancheck.ResourceActionType, before func()) {
 	s.world = next
-	// A new bucket's ID is unknown until apply, so a rule that refers to it is
-	// planned as an update even if the ID turns out to be the same.
-	if next.on[simRule] && next.hls && actions[simBucket] == plancheck.ResourceActionCreate && actions[simRule] == plancheck.ResourceActionNoop {
-		actions[simRule] = plancheck.ResourceActionUpdate // HLS rule follows its bucket
-	}
 	var checks []plancheck.PlanCheck
 	for kind, action := range actions {
 		checks = append(checks, plancheck.ExpectResourceAction(kind.addr(), action))
@@ -517,7 +480,7 @@ func (s *simulator) randomStep() {
 			drifts = append(drifts, func() { s.lose(kind) })
 			actions[kind] = plancheck.ResourceActionCreate
 			s.created(kind)
-		case n == 6 && kind != simProject && (kind != simBucket || !w.on[simRule] || !w.hls):
+		case n == 6 && kind != simProject:
 			op, w.on[kind], actions[kind] = "destroy", false, plancheck.ResourceActionDestroy
 		case n == 7 && kind.rotates():
 			op, rotated, actions[kind] = "rotate", true, plancheck.ResourceActionUpdate
@@ -570,10 +533,6 @@ func (s *simulator) randomStep() {
 
 func (s *simulator) rotate(kind simKind) {
 	s.version++
-	if kind == simBucket {
-		s.world.credentialsVersion, s.world.credentials = s.version, s.version
-		return
-	}
 	e := s.world.endpoint(kind)
 	e.version, e.overlap, e.secret = s.version, pick(s, append([]int64{0}, simOverlaps...)), true
 }
@@ -649,32 +608,15 @@ func (s *simulator) update(kind simKind) plancheck.ResourceActionType {
 		}
 		s.created(simKey)
 		return plancheck.ResourceActionReplace
-	case simBucket:
-		switch n := s.rng.IntN(5); {
-		case n == 0:
-			w.spelling = pickOther(s, []int{0, 1, 2}, w.spelling)
-			return plancheck.ResourceActionNoop
-		case n == 1 && (!w.on[simRule] || !w.hls):
-			w.region = pickOther(s, []string{"", "eu", "us"}, w.region)
-			return plancheck.ResourceActionReplace
-		case n == 2 && w.credentialsVersion != 0:
-			w.credentialsVersion = 0 // keeps the current credentials
-		case n == 3:
-			w.readable = !w.readable
-		default:
-			w.bucketPrefix = pickOther(s, []string{"", "a/", "a/b/"}, w.bucketPrefix)
-		}
 	case simRule:
-		switch n := s.rng.IntN(6); {
-		case n == 0 && (w.hls || w.on[simBucket]):
-			w.hls, w.retention = !w.hls, 0
-		case n == 1:
+		switch s.rng.IntN(5) {
+		case 1:
 			w.retention = pickOther(s, []int64{0, 1, 30}, w.retention)
-		case n == 2:
+		case 2:
 			w.transcribe = !w.transcribe
-		case n == 3:
+		case 3:
 			w.force = !w.force
-		case n == 4:
+		case 4:
 			w.rulePrefix = pickOther(s, []string{"", "live", "live/a"}, w.rulePrefix)
 			return plancheck.ResourceActionReplace
 		default:
@@ -737,22 +679,14 @@ func (s *simulator) drift(kind simKind) func() {
 				}
 			}
 			m.keys[key.ID] = key
-		case simBucket:
-			bucket := m.buckets["b"]
-			if first {
-				bucket.Prefix = "drift/"
-			} else {
-				bucket.Readable = !w.readable
-			}
-			m.buckets["b"] = bucket
 		case simRule:
 			rule := m.rules["r"]
 			if first {
 				rule.Enabled = !w.ruleEnabled
-			} else if rule.Format == "hls" {
-				rule.Format, rule.BucketID, rule.RetentionDays = "archive", nil, new(int64(90))
+			} else if s.rng.IntN(2) == 0 {
+				rule.Transcribe = !w.transcribe
 			} else {
-				rule.Format, rule.BucketID, rule.RetentionDays = "hls", new("drift"), nil
+				rule.RetentionDays = new(int64(90))
 			}
 			m.rules["r"] = rule
 		}
@@ -774,8 +708,6 @@ func (s *simulator) lose(kind simKind) {
 		clear(s.mock.keys)
 	case simStream:
 		clear(s.mock.streamKeys)
-	case simBucket:
-		clear(s.mock.buckets)
 	case simRule:
 		clear(s.mock.rules)
 	case simHook:
@@ -826,19 +758,15 @@ func (s *simulator) unchanged(name string, w simWorld, before func() error) {
 // The metadata must stick, and the rotation must stay pending.
 func (s *simulator) failRotation(kind simKind) {
 	s.ensure("prepare failed rotation", true, kind)
-	if kind == simBucket {
-		s.world.bucketPrefix = pickOther(s, []string{"", "a/", "a/b/"}, s.world.bucketPrefix)
-	} else {
-		e := s.world.endpoint(kind)
-		e.url = pickOther(s, simURLs, e.url)
-	}
+	e := s.world.endpoint(kind)
+	e.url = pickOther(s, simURLs, e.url)
 	partial := s.world
 	s.rotate(kind)
 
 	// The API echoes the token, which must not reach the diagnostic.
 	status := pick(s, []int{400, 403, 501})
 	reply, want := failure(status, "refused", "rotation refused for "+simToken), `rotation refused for \[REDACTED\]`
-	if kind != simBucket && s.rng.IntN(4) == 0 {
+	if s.rng.IntN(4) == 0 {
 		reply, want = jsonReply(200, client.RotatedSecret{}), "omitted the new signing secret"
 	}
 	route := s.world.rotateRoute(kind)
@@ -891,14 +819,13 @@ func (s *simulator) useKey(algorithm string) {
 // respell writes the same values differently, which must not touch the API.
 func (s *simulator) respell() {
 	s.useKey("")
-	s.ensure("prepare spellings", true, simBucket, simStream)
+	s.ensure("prepare spellings", true, simStream)
 	if !sameInstant(types.StringValue(s.world.expiry), types.StringValue(simExpiries[1])) {
 		s.world.expiry = simExpiries[1]
 		s.created(simStream)
 		s.converge("set expiry", s.world, map[simKind]plancheck.ResourceActionType{simStream: plancheck.ResourceActionReplace}, nil)
 	}
 	next := s.world
-	next.spelling = pickOther(s, []int{0, 1, 2}, next.spelling)
 	next.encoding = pickOther(s, []int{0, 1, 2}, next.encoding)
 	next.expiry = pickOther(s, simExpiries[1:3], next.expiry)
 	s.world = next
@@ -1122,23 +1049,14 @@ func (s *simulator) checkServer(w simWorld) error {
 		}
 	}
 
-	expect("number of buckets", len(m.buckets), count(w.on[simBucket]))
-	if bucket := m.buckets["b"]; w.on[simBucket] {
-		expect("bucket", []any{bucket.Endpoint, bucket.Region, bucket.Prefix, bucket.Readable}, []any{simBuckets[0], w.region, w.bucketPrefix, w.readable})
-		expect("bucket credentials", m.credentials["b"], client.BucketCredentials{AccessKeyID: fmt.Sprintf("%s-id-%d", simS3Secret, w.credentials), SecretAccessKey: fmt.Sprintf("%s-key-%d", simS3Secret, w.credentials)})
-	}
-
 	expect("number of rules", len(m.rules), count(w.on[simRule]))
 	if rule := m.rules["r"]; w.on[simRule] {
-		format, bucket, retention := "archive", (*string)(nil), optional(true, 7)
-		if w.hls {
-			format, bucket, retention = "hls", new("b"), nil
-		}
+		retention := new(int64(7))
 		if w.retention != 0 {
 			retention = &w.retention
 		}
-		expect("rule", []any{rule.Prefix, rule.Format, rule.BucketID, rule.RetentionDays, rule.Transcribe, rule.Enabled},
-			[]any{w.rulePrefix, format, bucket, retention, w.transcribe, w.ruleEnabled})
+		expect("rule", []any{rule.Prefix, rule.Format, rule.RetentionDays, rule.Transcribe, rule.Enabled},
+			[]any{w.rulePrefix, "archive", retention, w.transcribe, w.ruleEnabled})
 	}
 
 	if hook := m.hook; w.on[simHook] {
@@ -1209,33 +1127,23 @@ func (s *simulator) checkState(w simWorld, state *terraform.State) error {
 			}
 			expect(kind, "secret", secret)
 			expect(kind, "passphrase", passphrase)
-		case simBucket:
-			expect(kind, "credentials_version", version(w.credentialsVersion))
-			expect(kind, "access_key_id", "")
-			expect(kind, "secret_access_key", "")
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// simServer inspects everything the provider returns to Terraform.
+// simServer inspects provider diagnostics for leaked secrets.
 type simServer struct {
 	tfprotov6.ProviderServer
 	t *testing.T
 }
 
-func (s *simServer) check(diags []*tfprotov6.Diagnostic, states ...*tfprotov6.DynamicValue) {
+func (s *simServer) check(diags []*tfprotov6.Diagnostic) {
 	for _, d := range diags {
-		for _, secret := range []string{simToken, simURLSecret, simS3Secret, simIssued} {
+		for _, secret := range []string{simToken, simURLSecret, simIssued} {
 			if strings.Contains(d.Summary+d.Detail, secret) {
 				s.t.Errorf("diagnostic leaks %s: %s: %s", secret, d.Summary, d.Detail)
 			}
-		}
-	}
-	// Plans and state may hold other secrets, but never write-only credentials.
-	for _, state := range states {
-		if state != nil && (bytes.Contains(state.MsgPack, []byte(simS3Secret)) || bytes.Contains(state.JSON, []byte(simS3Secret))) {
-			s.t.Error("bucket credentials reached a plan or state")
 		}
 	}
 }
@@ -1259,7 +1167,7 @@ func (s *simServer) ValidateResourceConfig(ctx context.Context, req *tfprotov6.V
 func (s *simServer) PlanResourceChange(ctx context.Context, req *tfprotov6.PlanResourceChangeRequest) (*tfprotov6.PlanResourceChangeResponse, error) {
 	resp, err := s.ProviderServer.PlanResourceChange(ctx, req)
 	if resp != nil {
-		s.check(resp.Diagnostics, resp.PlannedState)
+		s.check(resp.Diagnostics)
 	}
 	return resp, err
 }
@@ -1267,7 +1175,7 @@ func (s *simServer) PlanResourceChange(ctx context.Context, req *tfprotov6.PlanR
 func (s *simServer) ApplyResourceChange(ctx context.Context, req *tfprotov6.ApplyResourceChangeRequest) (*tfprotov6.ApplyResourceChangeResponse, error) {
 	resp, err := s.ProviderServer.ApplyResourceChange(ctx, req)
 	if resp != nil {
-		s.check(resp.Diagnostics, resp.NewState)
+		s.check(resp.Diagnostics)
 	}
 	return resp, err
 }
@@ -1275,7 +1183,7 @@ func (s *simServer) ApplyResourceChange(ctx context.Context, req *tfprotov6.Appl
 func (s *simServer) ReadResource(ctx context.Context, req *tfprotov6.ReadResourceRequest) (*tfprotov6.ReadResourceResponse, error) {
 	resp, err := s.ProviderServer.ReadResource(ctx, req)
 	if resp != nil {
-		s.check(resp.Diagnostics, resp.NewState)
+		s.check(resp.Diagnostics)
 	}
 	return resp, err
 }

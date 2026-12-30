@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -183,78 +184,60 @@ func FuzzEquivalentPublicJWK(f *testing.F) {
 	})
 }
 
-func FuzzBucketOrigin(f *testing.F) {
-	for _, raw := range []string{
-		"https://s3.example.com", "https://S3.EXAMPLE.COM:0443/", "https://s3.example.com:9443", "https://bücher.example",
-		"http://s3.example.com", "https://user@s3.example.com", "https://s3.example.com//", "https://s3.example.com/key",
-		"https://s3.example.com?", "https://s3.example.com#", "https://[::1]:443", "https://[fe80::1%25eth0]/",
-		"https://%ff.example", "https://\u00ad", "https://a:b", "https://İ.example", "https://.", "https://:443", "https://s3.example.com:",
-	} {
-		f.Add(raw, uint16(443), "/path?query#fragment")
+func FuzzOriginAndWithheldURL(f *testing.F) {
+	hosts := []struct{ raw, canonical string }{
+		{"HOOKS.Example", "hooks.example"},
+		{"BÜCHER.example", "xn--bcher-kva.example"},
+		{"[FE80::1%25eth0]", "[fe80::1%25eth0]"},
 	}
-	f.Add("https://a.example", uint16(0), "")
-	f.Fuzz(func(t *testing.T, raw string, port uint16, suffix string) {
-		origin, err := canonicalBucketEndpoint(raw)
+	for i := range hosts {
+		f.Add(uint8(i), true, uint32(443), "token")
+		f.Add(uint8(i), false, uint32(443), "query")
+		f.Add(uint8(i), true, uint32(9443), "custom")
+		f.Add(uint8(i), true, uint32(65536), "invalid")
+	}
+	f.Fuzz(func(t *testing.T, index uint8, https bool, port uint32, secret string) {
+		host := hosts[int(index)%len(hosts)]
+		scheme := "http://"
+		if https {
+			scheme = "https://"
+		}
+		digits := strconv.FormatUint(uint64(port), 10)
+		raw := scheme + host.raw + ":0" + digits
+		full := types.StringValue(raw + "/hook?key=" + url.QueryEscape(secret))
+		u, err := url.Parse(full.ValueString())
 		if err != nil {
-			if origin != "" || sameBucketOrigin(raw, raw) {
-				t.Fatalf("rejected endpoint %q still has an identity", raw)
+			t.Fatal(err)
+		}
+		origin, err := normalizeOrigin(u)
+		if port > 65535 {
+			if err == nil || withheldURL(full, raw).ValueString() != raw {
+				t.Fatalf("accepted invalid port in %q", raw)
 			}
 			return
 		}
-		u, err := url.Parse(raw)
-		if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || strings.ContainsAny(raw, "?#") {
-			t.Fatalf("accepted %q as a bare HTTPS origin", raw)
+		want := scheme + host.canonical
+		if !https || port != 443 {
+			want += ":" + digits
 		}
-		if again, err := canonicalBucketEndpoint(origin); err != nil || again != origin {
-			t.Fatalf("canonicalizing %q gave %q, then %q, %v", raw, origin, again, err)
+		if err != nil || origin != want {
+			t.Fatalf("normalizeOrigin(%q) = %q, %v, want %q", raw, origin, err, want)
 		}
-
-		// Spellings of one origin are all equal, so the relation is reflexive,
-		// symmetric and transitive within the class.
-		class := []string{raw, origin, origin + "/", strings.Replace(origin, "https://", "HTTPS://", 1)}
-		if c, err := url.Parse(origin); err != nil {
+		canonical, err := url.Parse(origin)
+		if err != nil {
 			t.Fatal(err)
-		} else if c.Port() == "" {
-			class = append(class, origin+":443", origin+":0443/", origin+":")
 		}
-		for _, a := range class {
-			for _, b := range class {
-				if !sameBucketOrigin(a, b) {
-					t.Fatalf("%q and %q should be the same origin", a, b)
-				}
-			}
-			// A configured URL with a hidden path survives reads of its origin.
-			for _, full := range []string{a, strings.TrimSuffix(a, "/") + "/path?token=hidden"} {
-				if got := withheldURL(types.StringValue(full), origin); got.ValueString() != full {
-					t.Fatalf("withheldURL(%q, %q) = %s", full, origin, got)
-				}
+		if again, err := normalizeOrigin(canonical); err != nil || again != origin {
+			t.Fatalf("normalizing %q again gave %q, %v", origin, again, err)
+		}
+		for _, read := range []string{origin, raw} {
+			if got := withheldURL(full, read); !got.Equal(full) {
+				t.Fatalf("lost configured URL reading %q", read)
 			}
 		}
-
-		// Equality across classes must agree with the canonical form, both ways.
-		other := (&url.URL{Scheme: "https", Host: strings.TrimSuffix(u.Host, ":"+u.Port())}).String()
-		if port != 443 {
-			other = strings.TrimSuffix(other, ":") + ":" + types.Int64Value(int64(port)).String()
-		}
-		if canonical, err := canonicalBucketEndpoint(other); err == nil {
-			for _, a := range class {
-				if want := canonical == origin; sameBucketOrigin(a, other) != want || sameBucketOrigin(other, a) != want {
-					t.Fatalf("%q and %q should be the same origin: %t", a, other, want)
-				}
-			}
-			if got := withheldURL(types.StringValue(other+"/path"), origin); canonical != origin && got.ValueString() != origin {
-				t.Fatalf("withheldURL hid the change from %q to %q", other, origin)
-			}
-		}
-
-		host := strings.TrimPrefix(origin, "https://")
-		for _, bad := range []string{
-			"http://" + host, "https://user@" + host, "https://user:password@" + host, "https://@" + host,
-			origin + "//", origin + "/key", origin + "/%2F", origin + "?", origin + "?a=b", origin + "#", origin + "/#fragment",
-			origin + "/x" + suffix, origin + "?" + suffix, origin + "#" + suffix,
-		} {
-			if got, err := canonicalBucketEndpoint(bad); err == nil {
-				t.Fatalf("accepted %q as %q", bad, got)
+		for _, read := range []string{scheme + "other.example", origin + "/other", origin + "?changed", origin + "#changed"} {
+			if got := withheldURL(full, read); got.ValueString() != read {
+				t.Fatalf("hid drift from %q to %q", raw, read)
 			}
 		}
 	})

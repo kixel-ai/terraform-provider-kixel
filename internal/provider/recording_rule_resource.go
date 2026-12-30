@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"regexp"
 
-	"github.com/hashicorp/terraform-plugin-framework-validators/objectvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -31,25 +30,15 @@ var _ resource.ResourceWithModifyPlan = &recordingRuleResource{}
 type recordingRuleResource struct{ client *client.Client }
 
 type recordingRuleModel struct {
-	ProjectID    types.String           `tfsdk:"project_id"`
-	ID           types.String           `tfsdk:"id"`
-	Prefix       types.String           `tfsdk:"prefix"`
-	Archive      *recordingArchiveModel `tfsdk:"archive"`
-	HLS          *recordingHLSModel     `tfsdk:"hls"`
-	Transcribe   types.Bool             `tfsdk:"transcribe"`
-	Enabled      types.Bool             `tfsdk:"enabled"`
-	ForceDestroy types.Bool             `tfsdk:"force_destroy"`
-	CreatedAt    types.String           `tfsdk:"created_at"`
-	UpdatedAt    types.String           `tfsdk:"updated_at"`
-}
-
-type recordingArchiveModel struct {
-	RetentionDays types.Int64 `tfsdk:"retention_days"`
-}
-
-type recordingHLSModel struct {
-	BucketID      types.String `tfsdk:"bucket_id"`
+	ProjectID     types.String `tfsdk:"project_id"`
+	ID            types.String `tfsdk:"id"`
+	Prefix        types.String `tfsdk:"prefix"`
 	RetentionDays types.Int64  `tfsdk:"retention_days"`
+	Transcribe    types.Bool   `tfsdk:"transcribe"`
+	Enabled       types.Bool   `tfsdk:"enabled"`
+	ForceDestroy  types.Bool   `tfsdk:"force_destroy"`
+	CreatedAt     types.String `tfsdk:"created_at"`
+	UpdatedAt     types.String `tfsdk:"updated_at"`
 }
 
 func newRecordingRuleResource() resource.Resource { return &recordingRuleResource{} }
@@ -61,35 +50,20 @@ func (r *recordingRuleResource) Metadata(_ context.Context, req resource.Metadat
 func (r *recordingRuleResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Record broadcasts matching a path prefix into managed archive storage or a `kixel_bucket`. Set exactly one of `archive` or `hls`. Switching between them updates the rule in place.\n\nChanging `prefix` or `project_id` replaces the rule. With `force_destroy = true`, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.",
+		MarkdownDescription: "Record broadcasts matching a path prefix into managed archive storage.\n\nChanging `prefix` or `project_id` replaces the rule. With `force_destroy = true`, destroy or replacement disables the rule and deletes all of its recordings before deleting the rule.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": projectIDAttribute(),
 			"id":         schema.StringAttribute{MarkdownDescription: "Rule ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"prefix": schema.StringAttribute{
 				MarkdownDescription: "Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `\"\"`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace,
-				Validators: []validator.String{stringvalidator.RegexMatches(regexp.MustCompile(`^$|^[^/](?:.*[^/])?$`), "must be empty or have no leading or trailing '/' (unlike kixel_bucket.prefix)")},
+				Validators: []validator.String{stringvalidator.RegexMatches(regexp.MustCompile(`^$|^[^/](?:.*[^/])?$`), "must be empty or have no leading or trailing '/'")},
 			},
-			"archive": schema.SingleNestedAttribute{
-				MarkdownDescription: "Managed archive storage. Set `archive = {}` for the default retention.",
-				Optional:            true,
-				Validators:          []validator.Object{objectvalidator.ExactlyOneOf(path.MatchRoot("hls"))},
-				Attributes: map[string]schema.Attribute{
-					"retention_days": schema.Int64Attribute{MarkdownDescription: "Days to keep recordings. Accepts `1`, `7`, `30`, `90`, `180`, or `365`. Defaults to `7`.", Optional: true, Computed: true, Default: int64default.StaticInt64(7)},
-				},
-			},
-			"hls": schema.SingleNestedAttribute{
-				MarkdownDescription: "HLS recordings in your own bucket.",
-				Optional:            true,
-				Attributes: map[string]schema.Attribute{
-					"bucket_id":      schema.StringAttribute{MarkdownDescription: "ID of the `kixel_bucket` that stores the recordings.", Required: true},
-					"retention_days": schema.Int64Attribute{MarkdownDescription: "Days to keep recordings, from `1` to `3650`. Omit or set to `null` to keep recordings until deleted.", Optional: true},
-				},
-			},
-			"transcribe":    schema.BoolAttribute{MarkdownDescription: "Batch-transcribe completed recordings. Defaults to `false`.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
-			"enabled":       schema.BoolAttribute{MarkdownDescription: "Whether the rule records new broadcasts. Defaults to `true`.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
-			"force_destroy": schema.BoolAttribute{MarkdownDescription: "On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Changing this flag in the same apply as a `prefix` or `project_id` replacement is refused at plan time. Apply the flag alone first. Destroy and other forms of replacement still use the value from prior state. With a Project token, requires both `write:recording` and `write:recordings`.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
-			"created_at":    schema.StringAttribute{MarkdownDescription: "Creation time, RFC 3339.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"updated_at":    schema.StringAttribute{MarkdownDescription: "Last update time, RFC 3339.", Computed: true},
+			"retention_days": schema.Int64Attribute{MarkdownDescription: "Days to keep recordings in managed archive storage. Accepts `1`, `7`, `30`, `90`, `180`, or `365`. Defaults to `7`.", Optional: true, Computed: true, Default: int64default.StaticInt64(7)},
+			"transcribe":     schema.BoolAttribute{MarkdownDescription: "Batch-transcribe completed recordings. Defaults to `false`.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
+			"enabled":        schema.BoolAttribute{MarkdownDescription: "Whether the rule records new broadcasts. Defaults to `true`.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
+			"force_destroy":  schema.BoolAttribute{MarkdownDescription: "On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Changing this flag in the same apply as a `prefix` or `project_id` replacement is refused at plan time. Apply the flag alone first. Destroy and other forms of replacement still use the value from prior state. With a Project token, requires both `write:recording` and `write:recordings`.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
+			"created_at":     schema.StringAttribute{MarkdownDescription: "Creation time, RFC 3339.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"updated_at":     schema.StringAttribute{MarkdownDescription: "Last update time, RFC 3339.", Computed: true},
 		},
 	}
 }
@@ -102,21 +76,16 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
 		return
 	}
-	var planPrefix, statePrefix, planProject, stateProject types.String
-	var planForce, stateForce types.Bool
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("prefix"), &planPrefix)...)
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("prefix"), &statePrefix)...)
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("project_id"), &planProject)...)
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("project_id"), &stateProject)...)
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("force_destroy"), &planForce)...)
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("force_destroy"), &stateForce)...)
+	var plan, state recordingRuleModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	// Attribute-level replacement paths are merged after ModifyPlan returns.
-	if (planForce.IsUnknown() || !planForce.Equal(stateForce)) && (!planPrefix.Equal(statePrefix) || !planProject.Equal(stateProject)) {
-		detail := fmt.Sprintf("Terraform destroys the old rule using force_destroy = %t from prior state.", stateForce.ValueBool())
-		if stateForce.ValueBool() {
+	if (plan.ForceDestroy.IsUnknown() || !plan.ForceDestroy.Equal(state.ForceDestroy)) && (!plan.Prefix.Equal(state.Prefix) || !plan.ProjectID.Equal(state.ProjectID)) {
+		detail := fmt.Sprintf("Terraform destroys the old rule using force_destroy = %t from prior state.", state.ForceDestroy.ValueBool())
+		if state.ForceDestroy.ValueBool() {
 			detail += " All recordings for the old rule would be deleted."
 		}
 		resp.Diagnostics.AddAttributeError(path.Root("force_destroy"), "Cannot change force_destroy during replacement",
@@ -124,37 +93,9 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 		return
 	}
 
-	// Keep unknown destinations as Terraform objects during planning.
-	var planArchive, stateArchive, planHLS, stateHLS types.Object
-	var planTranscribe, stateTranscribe, planEnabled, stateEnabled types.Bool
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("archive"), &planArchive)...)
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("archive"), &stateArchive)...)
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("hls"), &planHLS)...)
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("hls"), &stateHLS)...)
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("transcribe"), &planTranscribe)...)
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("transcribe"), &stateTranscribe)...)
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("enabled"), &planEnabled)...)
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("enabled"), &stateEnabled)...)
-	var updatedAt types.String
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("updated_at"), &updatedAt)...)
-	if resp.Diagnostics.HasError() {
-		return
+	if plan.RetentionDays.Equal(state.RetentionDays) && plan.Transcribe.Equal(state.Transcribe) && plan.Enabled.Equal(state.Enabled) {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("updated_at"), state.UpdatedAt)...)
 	}
-	if planArchive.Equal(stateArchive) && planHLS.Equal(stateHLS) &&
-		planTranscribe.Equal(stateTranscribe) && planEnabled.Equal(stateEnabled) {
-		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("updated_at"), updatedAt)...)
-	}
-}
-
-func (m recordingRuleModel) destination(diags *diag.Diagnostics) (format string, bucketID types.String, retentionDays types.Int64) {
-	if m.HLS != nil {
-		return "hls", m.HLS.BucketID, m.HLS.RetentionDays
-	}
-	if m.Archive == nil {
-		diags.AddError("Missing recording rule destination", "Set exactly one of archive or hls.")
-		return "", types.StringNull(), types.Int64Null()
-	}
-	return "archive", types.StringNull(), m.Archive.RetentionDays
 }
 
 func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -163,14 +104,10 @@ func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	format, bucketID, retention := plan.destination(&resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
-		return
-	}
 	body := client.RecordingRuleInput{
-		Prefix: plan.Prefix.ValueStringPointer(), Format: &format,
+		Prefix: plan.Prefix.ValueStringPointer(), Format: new("archive"),
 		Transcribe: plan.Transcribe.ValueBoolPointer(), Enabled: plan.Enabled.ValueBoolPointer(),
-		BucketID: bucketID.ValueStringPointer(), RetentionDays: retention.ValueInt64Pointer(),
+		RetentionDays: plan.RetentionDays.ValueInt64Pointer(),
 	}
 	var out client.RecordingRule
 	err := r.client.CreateRecordingRule(ctx, plan.ProjectID.ValueString(), body, &out)
@@ -228,20 +165,9 @@ func (r *recordingRuleResource) Update(ctx context.Context, req resource.UpdateR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	format, bucketID, retention := plan.destination(&resp.Diagnostics)
-	oldFormat, oldBucketID, oldRetention := state.destination(&resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
-		return
-	}
 	patch := client.RecordingRulePatch{}
-	if format != oldFormat {
-		patch.Format = client.Set(format)
-	}
-	if !bucketID.Equal(oldBucketID) {
-		patch.BucketID = client.SetPtr(bucketID.ValueStringPointer())
-	}
-	if format != oldFormat || !retention.Equal(oldRetention) {
-		patch.RetentionDays = client.SetPtr(retention.ValueInt64Pointer())
+	if !plan.RetentionDays.Equal(state.RetentionDays) {
+		patch.RetentionDays = client.Set(plan.RetentionDays.ValueInt64())
 	}
 	if !plan.Transcribe.Equal(state.Transcribe) {
 		patch.Transcribe = client.Set(plan.Transcribe.ValueBool())
@@ -324,25 +250,13 @@ func (r *recordingRuleResource) ImportState(ctx context.Context, req resource.Im
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), parts[1])...)
 }
 
-const ruleRecovery = " Switch the rule back to a supported destination outside Terraform or upgrade to a provider that supports it. If the resource is already in state, you can also remove it with terraform state rm <resource-address>."
+const ruleRecovery = " Switch the rule back to managed archive storage outside Terraform or upgrade to a provider that supports it. If the resource is already in state, you can also remove it with terraform state rm <resource-address>."
 
 func ruleState(m *recordingRuleModel, rule *client.RecordingRule) diag.Diagnostics {
-	retention := types.Int64PointerValue(rule.RetentionDays)
-	switch {
-	case rule.Format == "archive" && rule.BucketID == nil:
-		m.Archive = &recordingArchiveModel{RetentionDays: retention}
-		m.HLS = nil
-	case rule.Format == "hls" && rule.BucketID != nil:
-		m.Archive = nil
-		m.HLS = &recordingHLSModel{BucketID: types.StringValue(*rule.BucketID), RetentionDays: retention}
-	default:
-		bucket := "null"
-		if rule.BucketID != nil {
-			bucket = fmt.Sprintf("%q", *rule.BucketID)
-		}
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Unsupported recording rule destination",
-			fmt.Sprintf("The provider does not support format %q with bucketId %s. Use archive without a bucket or hls with a bucket.", rule.Format, bucket))}
+	if rule.Format != "archive" {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Unsupported recording rule format", fmt.Sprintf("The API returned format %q. Only managed archive recording is supported.", rule.Format))}
 	}
+	m.RetentionDays = types.Int64PointerValue(rule.RetentionDays)
 	m.ID = types.StringValue(rule.ID)
 	m.Prefix = types.StringValue(rule.Prefix)
 	m.Transcribe = types.BoolValue(rule.Transcribe)
@@ -359,7 +273,7 @@ func addRuleAPIError(diags *diag.Diagnostics, summary string, err error, transcr
 		return
 	}
 	if client.HasCode(err, "invalid_state") {
-		diags.AddError(summary, fmt.Sprintf("The API rejected this state transition. Resolve the active recording, payment method, readable bucket, or other prerequisite and retry. API error: %s", err))
+		diags.AddError(summary, fmt.Sprintf("The API rejected this state transition. Resolve the active recording, payment method, or other prerequisite and retry. API error: %s", err))
 		return
 	}
 	diags.AddError(summary, err.Error())

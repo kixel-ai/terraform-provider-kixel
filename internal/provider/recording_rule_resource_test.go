@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,7 +14,6 @@ import (
 	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
@@ -24,10 +24,17 @@ import (
 
 func TestSimplifiedSchemas(t *testing.T) {
 	recording := resourceSchema(t, &recordingRuleResource{}).Attributes
-	for _, name := range []string{"bucket_id", "format", "retention_days", "refusal"} {
+	for _, name := range []string{"bucket_id", "format", "archive", "hls", "refusal"} {
 		if _, ok := recording[name]; ok {
 			t.Errorf("recording rule still exposes %s", name)
 		}
+	}
+	retention, ok := recording["retention_days"].(resourceschema.Int64Attribute)
+	if !ok || !retention.Optional || !retention.Computed || retention.Default == nil {
+		t.Fatalf("retention_days schema = %#v", retention)
+	}
+	if slices.Contains(managedTypes(t), "kixel_bucket") {
+		t.Error("kixel_bucket is still registered")
 	}
 
 	project := resourceSchema(t, &projectResource{}).Attributes
@@ -58,59 +65,21 @@ func TestSimplifiedSchemas(t *testing.T) {
 }
 
 func TestOfflineRecordingRuleValidation(t *testing.T) {
-	server, err := factories["kixel"]()
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := resourceSchema(t, &recordingRuleResource{})
-	archive := &recordingArchiveModel{}
-	hls := &recordingHLSModel{BucketID: types.StringValue("b")}
-	for _, tc := range []struct {
-		name    string
-		archive *recordingArchiveModel
-		hls     *recordingHLSModel
-		want    string
-	}{
-		{"archive", archive, nil, ""},
-		{"HLS", nil, hls, ""},
-		{"unknown bucket", nil, &recordingHLSModel{BucketID: types.StringUnknown()}, ""},
-		{"neither", nil, nil, "No attribute specified"},
-		{"both", archive, hls, "2 attributes specified"},
-		{"missing bucket", nil, &recordingHLSModel{}, "bucket_id"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			plan := nullResourcePlan(t, s)
-			model := recordingRuleModel{ProjectID: types.StringValue("p"), Archive: tc.archive, HLS: tc.hls}
-			if diags := plan.Set(t.Context(), &model); diags.HasError() {
-				t.Fatal(diags)
-			}
-			config, err := tfprotov6.NewDynamicValue(plan.Raw.Type(), plan.Raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp, err := server.ValidateResourceConfig(t.Context(), &tfprotov6.ValidateResourceConfigRequest{TypeName: "kixel_recording_rule", Config: &config})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var errors string
-			for _, d := range resp.Diagnostics {
-				if d.Severity == tfprotov6.DiagnosticSeverityError {
-					errors += d.Summary + " " + d.Detail
-				}
-			}
-			if (tc.want == "" && errors != "") || !strings.Contains(errors, tc.want) {
-				t.Fatalf("want %q, got %q", tc.want, errors)
-			}
+	const rule = `resource "kixel_recording_rule" "test" {
+  project_id = "p"
+  %s
+}`
+	steps := []resource.TestStep{{
+		Config: `resource "kixel_bucket" "test" {}`, PlanOnly: true,
+		ExpectError: regexp.MustCompile(`(?s)Invalid resource type.*kixel_bucket`),
+	}}
+	for arg, value := range map[string]string{"archive": "{}", "hls": `{ bucket_id = "b" }`, "bucket_id": `"b"`} {
+		steps = append(steps, resource.TestStep{
+			Config: fmt.Sprintf(rule, arg+" = "+value), PlanOnly: true,
+			ExpectError: regexp.MustCompile(`(?s)Unsupported argument.*"` + arg + `"`),
 		})
 	}
-}
-
-func TestOfflineRecordingRuleMissingDestination(t *testing.T) {
-	var diags diag.Diagnostics
-	recordingRuleModel{}.destination(&diags)
-	if !diags.HasError() || !strings.Contains(diags[0].Detail(), "archive or hls") {
-		t.Fatalf("missing destination diagnostics = %v", diags)
-	}
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: steps})
 }
 
 func TestOfflineRecordingRuleUnsupportedFormatDiagnostics(t *testing.T) {
@@ -120,10 +89,10 @@ func TestOfflineRecordingRuleUnsupportedFormatDiagnostics(t *testing.T) {
 		cleanup              int
 		wantCleanup          string
 	}{
-		{"archive with bucket", `{"id":"r","format":"archive","bucketId":"b"}`, `format "archive" with bucketId "b"`, 204, `Rule "r" was removed`},
-		{"hls without bucket", `{"id":"r","format":"hls","bucketId":null}`, `format "hls" with bucketId null`, 404, `Rule "r" was removed`},
-		{"unknown format", `{"id":"r","format":"future","bucketId":null}`, `format "future" with bucketId null`, 403, `Cleanup failed for rule "r". Delete it manually before retrying. API error: 403 forbidden: deletion refused`},
-		{"missing format and ID", `{"bucketId":null}`, `format "" with bucketId null`, 0, "omitted the rule ID"},
+		{"retired format", `{"id":"r","format":"hls"}`, `format "hls"`, 204, `Rule "r" was removed`},
+		{"already removed", `{"id":"r","format":"future"}`, `format "future"`, 404, `Rule "r" was removed`},
+		{"cleanup denied", `{"id":"r","format":"future"}`, `format "future"`, 403, `Cleanup failed for rule "r". Delete it manually before retrying. API error: 403 forbidden: deletion refused`},
+		{"missing format and ID", `{}`, `format ""`, 0, "omitted the rule ID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mock, server := newMockV1(t)
@@ -153,14 +122,14 @@ func TestOfflineRecordingRuleUnsupportedFormatDiagnostics(t *testing.T) {
 			r := &recordingRuleResource{client: c}
 			s := resourceSchema(t, r)
 			plan := nullResourcePlan(t, s)
-			model := recordingRuleModel{ProjectID: types.StringValue("p"), Archive: &recordingArchiveModel{RetentionDays: types.Int64Value(7)}}
+			model := recordingRuleModel{ProjectID: types.StringValue("p"), RetentionDays: types.Int64Value(7)}
 			if diags := plan.Set(t.Context(), &model); diags.HasError() {
 				t.Fatal(diags)
 			}
 			check := func(diags diag.Diagnostics, want ...string) {
 				t.Helper()
 				if !diags.HasError() {
-					t.Fatal("expected unsupported destination error")
+					t.Fatal("expected unsupported format error")
 				}
 				for _, part := range append(want, tc.want) {
 					if !strings.Contains(diags[0].Detail(), part) {
@@ -173,7 +142,7 @@ func TestOfflineRecordingRuleUnsupportedFormatDiagnostics(t *testing.T) {
 			r.Create(t.Context(), frameworkresource.CreateRequest{Plan: plan}, create)
 			check(create.Diagnostics, tc.wantCleanup)
 			if !create.State.Raw.Equal(before) {
-				t.Error("create stored an unsupported destination")
+				t.Error("create stored an unsupported format")
 			}
 			state := nullResourceState(t, s)
 			model.ID = types.StringValue("r")
@@ -226,7 +195,7 @@ func TestOfflineRecordingRuleForceDestroyBatchesAndDisablesFirst(t *testing.T) {
 	r.client = c
 	s := resourceSchema(t, r)
 	state := nullResourceState(t, s)
-	model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), Prefix: types.StringValue("live"), Archive: &recordingArchiveModel{RetentionDays: types.Int64Value(7)}, Transcribe: types.BoolValue(false), Enabled: types.BoolValue(true), ForceDestroy: types.BoolValue(true), CreatedAt: types.StringValue(createdAt), UpdatedAt: types.StringValue(createdAt)}
+	model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), Prefix: types.StringValue("live"), RetentionDays: types.Int64Value(7), Transcribe: types.BoolValue(false), Enabled: types.BoolValue(true), ForceDestroy: types.BoolValue(true), CreatedAt: types.StringValue(createdAt), UpdatedAt: types.StringValue(createdAt)}
 	if diags := state.Set(context.Background(), &model); diags.HasError() {
 		t.Fatalf("state: %v", diags)
 	}
@@ -277,7 +246,7 @@ func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
 			r.client = c
 			s := resourceSchema(t, r)
 			state := nullResourceState(t, s)
-			model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), Prefix: types.StringValue("live"), Archive: &recordingArchiveModel{RetentionDays: types.Int64Value(7)}, Enabled: types.BoolValue(true), ForceDestroy: types.BoolValue(tc.force), CreatedAt: types.StringValue(createdAt), UpdatedAt: types.StringValue(createdAt)}
+			model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), Prefix: types.StringValue("live"), RetentionDays: types.Int64Value(7), Enabled: types.BoolValue(true), ForceDestroy: types.BoolValue(tc.force), CreatedAt: types.StringValue(createdAt), UpdatedAt: types.StringValue(createdAt)}
 			if diags := state.Set(context.Background(), &model); diags.HasError() {
 				t.Fatalf("state: %v", diags)
 			}
@@ -301,63 +270,44 @@ func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
 	}
 }
 
-// A newly created bucket leaves bucket_id unknown while the recording rule is
-// planned. The omitted retention must not be copied from the managed archive
-// state into the HLS update.
-func TestOfflineRecordingRuleManagedToNewBucket(t *testing.T) {
-	const ruleAddr = "kixel_recording_rule.test"
-	const bucketAddr = "kixel_bucket.second"
+func TestOfflineRecordingRuleLifecycle(t *testing.T) {
+	const addr = "kixel_recording_rule.test"
 	mock, server := newMockV1(t)
-	config := func(withBucket bool) string {
-		bucketConfig := ""
-		if withBucket {
-			bucketConfig = `
-resource "kixel_bucket" "second" {
-  project_id = "p"
-  endpoint = "https://s3.example.com"
-  bucket = "recordings-second"
-  region = "us"
-  access_key_id = "key"
-  secret_access_key = "secret"
-}
-`
-		}
-		ruleConfig := "archive = {}"
-		if withBucket {
-			ruleConfig = "hls = { bucket_id = kixel_bucket.second.id }"
-		}
-		return fmt.Sprintf(`
-provider "kixel" {
-  token = "kixel_test"
+	config := func(args string) string {
+		return fmt.Sprintf(`provider "kixel" {
   endpoint = %q
+  token = "kixel_test"
 }
-%s
 resource "kixel_recording_rule" "test" {
   project_id = "p"
+  prefix = "live"
   %s
-}
-`, server.URL+"/v1", bucketConfig, ruleConfig)
+}`, server.URL+"/v1", args)
 	}
+	const explicit = "retention_days = 30"
 	update := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
-		plancheck.ExpectResourceAction(ruleAddr, plancheck.ResourceActionUpdate),
-		plancheck.ExpectUnknownValue(ruleAddr, tfjsonpath.New("hls").AtMapKey("bucket_id")),
-		plancheck.ExpectKnownValue(ruleAddr, tfjsonpath.New("hls").AtMapKey("retention_days"), knownvalue.Null()),
+		plancheck.ExpectResourceAction(addr, plancheck.ResourceActionUpdate),
+		plancheck.ExpectUnknownValue(addr, tfjsonpath.New("updated_at")),
 	}}
 	unitParallelTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories, PreventPostDestroyRefresh: true,
+		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
-			{Config: config(false), Check: resource.TestCheckResourceAttr(ruleAddr, "archive.retention_days", "7")},
-			{Config: config(true), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
-				resource.TestCheckNoResourceAttr(ruleAddr, "archive.retention_days"),
-				resource.TestCheckNoResourceAttr(ruleAddr, "hls.retention_days"),
-				resource.TestCheckResourceAttrPair(ruleAddr, "hls.bucket_id", bucketAddr, "id"),
-			)},
-			{Config: config(true), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+			{Config: config(""), Check: resource.TestCheckResourceAttr(addr, "retention_days", "7")},
+			{Config: config(explicit), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(addr, "retention_days", "30")},
+			{ResourceName: addr, ImportState: true, ImportStateId: "p/r", ImportStateVerify: true},
+			{Config: config(explicit), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+			{Config: config(""), ConfigPlanChecks: update, Check: resource.TestCheckResourceAttr(addr, "retention_days", "7")},
+			{Config: config("force_destroy = true"), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction(addr, plancheck.ResourceActionUpdate),
+				plancheck.ExpectKnownValue(addr, tfjsonpath.New("updated_at"), knownvalue.StringExact(patchedAt)),
+			}}, Check: resource.TestCheckResourceAttr(addr, "updated_at", patchedAt)},
 		},
 	})
-	mock.checkBodies("POST /v1/projects/p/buckets", `{"endpoint":"https://s3.example.com","bucket":"recordings-second","region":"us","prefix":"","readable":false,"accessKeyId":"key","secretAccessKey":"secret"}`)
-	mock.checkBodies("POST /v1/projects/p/recording/rules", `{"enabled":true,"format":"archive","prefix":"","retentionDays":7,"transcribe":false}`)
-	mock.checkBodies("PATCH /v1/projects/p/recording/rules/r", `{"bucketId":"b","format":"hls","retentionDays":null}`)
+	mock.checkBodies("POST /v1/projects/p/recording/rules", `{"enabled":true,"format":"archive","prefix":"live","retentionDays":7,"transcribe":false}`)
+	mock.checkBodies("PATCH /v1/projects/p/recording/rules/r", `{"retentionDays":30}`, `{"retentionDays":7}`, `{"enabled":false}`)
+	if !slices.Contains(mock.routes(), "DELETE /v1/projects/p/recording/rules/r") || len(mock.rules) != 0 {
+		t.Fatal("recording rule was not destroyed")
+	}
 }
 
 func TestOfflineRecordingRuleReplacement(t *testing.T) {
@@ -371,7 +321,7 @@ func TestOfflineRecordingRuleReplacement(t *testing.T) {
 resource "kixel_recording_rule" "test" {
   project_id = %q
   prefix = %q
-  archive = {}
+  retention_days = 7
   force_destroy = %s
 }`, server.URL+"/v1", project, prefix, force)
 	}
@@ -385,8 +335,9 @@ resource "kixel_recording_rule" "test" {
 		{Config: config("p", "new", "true"), PlanOnly: true, ExpectError: refused},
 		{Config: config("other", "live", "true"), PlanOnly: true, ExpectError: refused},
 		{Config: config("p", "new", `timestamp() != ""`), PlanOnly: true, ExpectError: refused},
-		{Config: strings.Replace(config("p", "live", "true"), "archive = {}", `archive = timestamp() != "" ? {} : null`, 1),
+		{Config: strings.Replace(config("p", "live", "true"), "retention_days = 7", `retention_days = timestamp() != "" ? 30 : 7`, 1),
 			PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPreRefresh: []plancheck.PlanCheck{
+				plancheck.ExpectUnknownValue(addr, tfjsonpath.New("retention_days")),
 				plancheck.ExpectUnknownValue(addr, tfjsonpath.New("updated_at")),
 			}}},
 		{Config: config("p", "live", "true"), ConfigPlanChecks: toggle},
