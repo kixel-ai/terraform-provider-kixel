@@ -35,6 +35,9 @@ func scopedImportID(resourceName, scope string) resource.ImportStateIdFunc {
 }
 
 func TestAccProjectToken(t *testing.T) {
+	if os.Getenv(resource.EnvTfAcc) == "" || os.Getenv("KIXEL_ACC_ORG_TOKENS") != "1" {
+		t.Skip("set TF_ACC=1 and KIXEL_ACC_ORG_TOKENS=1 to test project and organization tokens and metadata")
+	}
 	project := testProjectName()
 	config := fmt.Sprintf(`
 resource "kixel_project" "test" {

@@ -89,7 +89,7 @@ The offline tests validate the fake API against [api/openapi.json](api/openapi.j
 
 Acceptance tests create and destroy real projects named `tfacc-*`. Before running `just acc` or `just sweep`, set `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and set `KIXEL_TOKEN` to a dedicated staging Organization token with `write:projects`. The API also requires `write:orgs/<org_id>/tokens` to mint a project token in `TestAccProjectToken`.
 
-Use `KIXEL_ACC_ORG_TOKENS=1 just acc -run '^TestAcc(OrgToken|OrgDataSource)$'` to verify organization token rotation and metadata for the provider token's organization. Use an Organization token with `write:orgs/<org_id>/tokens` and access to the organization. The test tokens expire within the 15-minute test budget even if the run is interrupted.
+Use `KIXEL_ACC_ORG_TOKENS=1 just acc -run '^TestAcc(ProjectToken|OrgToken|OrgDataSource)$'` to verify project and organization token rotation and organization metadata. Use an Owner-role Organization token with `write:orgs/<org_id>/tokens` and `write:projects`, plus access to the organization. The test tokens expire within the 15-minute test budget even if the run is interrupted.
 
 `TestAccOrgBillingSettings` changes the token's own organization, so it is opt-in. Run it with `KIXEL_ACC_ORG_BILLING=1 just acc -run '^TestAccOrgBillingSettings$'` and a token that also has `write:orgs/<org_id>/billing`. It restores the previous billing contact when it finishes.
 
