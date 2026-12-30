@@ -62,19 +62,6 @@ docs:
 	cd tools && go generate ./...
 	go run ./internal/llmsgen
 
-# Ask a model to write HCL from the generated docs alone, then apply it offline on both CLIs.
-# Makes paid model calls. KIXEL_EVAL_HCL_CMD overrides the command that reads a prompt on stdin.
-eval-hcl: (_offline "_eval-hcl")
-
-[parallel]
-_eval-hcl: _eval-hcl-terraform _eval-hcl-tofu
-
-_eval-hcl-terraform:
-	KIXEL_EVAL_HCL=1 go test -count=1 -v -run '^TestEvalHCL$' ./internal/provider
-
-_eval-hcl-tofu:
-	KIXEL_EVAL_HCL=1 TF_ACC_PROVIDER_HOST=registry.opentofu.org TF_ACC_TERRAFORM_PATH=$(command -v tofu) go test -count=1 -v -run '^TestEvalHCL$' ./internal/provider
-
 # Validate the quickstart and all resource/data-source snippets against the built provider.
 validate-examples:
 	./tools/validate-examples.sh

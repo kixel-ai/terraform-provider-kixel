@@ -155,8 +155,9 @@ func (m *mockV1) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.t.Error(err)
 		return
 	}
-	if route := r.Method + " " + in.Route.Path; implementedRoutes[route] == "" {
-		m.t.Errorf("the provider calls %s, which implementedRoutes omits", route)
+	route := r.Method + " " + in.Route.Path
+	if client.OperationRoutes[route] == "" || nonGoalRoutes[route] != "" {
+		m.t.Errorf("provider call to %s is outside the generated provider routes", route)
 	}
 	call := mockCall{r.Method + " " + r.URL.RequestURI(), string(data), r.Header.Get("Idempotency-Key")}
 	reply := m.respond(in.Route.Operation.OperationID, in.PathParams["id"], call)

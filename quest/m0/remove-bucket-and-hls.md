@@ -43,11 +43,9 @@ Decided 2026-12-30 (`quest-plan`, maintainer):
   union. (Rejected: keeping the single-field `archive = { retention_days = 7 }`
   wrapper block for hypothetical future formats.)
 - ✅ Land this removal in `m0` gating
-  [publish-v0-1-0.md](/quest/m0/publish-v0-1-0.md) right after
-  [prune-eval-hcl-and-route-map.md](/quest/m0/prune-eval-hcl-and-route-map.md)
-  so `v0.1.0` never ships a retiring resource, `Tests` on `main` stops failing
-  on missing `KIXEL_ACC_BUCKET_*` variables, and this PR does not churn
-  `eval_hcl_test.go` or a hand-maintained route map before they are deleted.
+  [publish-v0-1-0.md](/quest/m0/publish-v0-1-0.md) so `v0.1.0`
+  never ships a retiring resource and `Tests` on `main` stops failing on
+  missing `KIXEL_ACC_BUCKET_*` variables.
 
 Refined 2026-12-30 (`quest-import`, triage & forward-compat picks):
 
@@ -99,11 +97,10 @@ Implementation:
     `"/projects/p/webhooks"`).
   - Classify the 5 `/v1/projects/{pid}/buckets*` routes under `nonGoalRoutes`
     in `internal/provider/openapi_coverage_test.go` (alongside existing
-    `GET /v1/projects/{pid}/buckets`; `prune-eval-hcl-and-route-map.md` already
-    derives implemented routes from `tools/wire`; note `moq-dev/moq.pro#8031`
-    is retiring BYOB buckets before `/v1` freezes so `openapi-drift.yml` flags
+    `GET /v1/projects/{pid}/buckets`). Since `moq-dev/moq.pro#8031`
+    is retiring BYOB buckets before `/v1` freezes, `openapi-drift.yml` flags
     them for final deletion on the first `just sync-spec` after upstream drops
-    them).
+    them.
   - Update `internal/provider/mock_test.go`: remove bucket state/handlers and
     `saveCredentials` (`lines 49, 57, 80, 85, 117-119, 216, 380-404, 440-446`),
     and in `TestContractValidators` (`lines 715-755`) remove `"bucket"`, its
@@ -201,10 +198,6 @@ non-`archive` API responses are rejected; no references to `BucketID`,
 `https://api.kixel.wtf/v1` (validating `TestAccBucket` removal and staging's
 `#7984` fix across all 6 live project suites; `TestAccOrgBillingSettings`
 intentionally skips without `KIXEL_ACC_ORG_BILLING=1`).
-
-## Required
-
-- [Prune eval-hcl harness and derive OpenAPI route coverage from tools/wire](/quest/m0/prune-eval-hcl-and-route-map.md) - removes `eval_hcl_test.go` and the manual `implementedRoutes` map first so this quest does not churn deleted code
 
 ## Closes
 

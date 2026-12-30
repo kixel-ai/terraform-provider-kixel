@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -8,63 +9,9 @@ import (
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
-	"github.com/hashicorp/terraform-plugin-framework/datasource"
-	"github.com/hashicorp/terraform-plugin-framework/resource"
+
+	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
-
-// Every /v1 operation belongs in exactly one of these maps, so an operation
-// that arrives with a spec sync fails TestOpenAPICoverage until it is classified.
-
-// implementedRoutes maps operations the provider calls to the resource or data
-// source that calls them. mockV1 rejects calls to operations missing here.
-var implementedRoutes = map[string]string{
-	"POST /v1/projects":         "kixel_project",
-	"GET /v1/projects/{pid}":    "kixel_project, data.kixel_project",
-	"PATCH /v1/projects/{pid}":  "kixel_project",
-	"DELETE /v1/projects/{pid}": "kixel_project",
-
-	"GET /v1/projects/{pid}/public-access": "kixel_public_access",
-	"PUT /v1/projects/{pid}/public-access": "kixel_public_access",
-	"GET /v1/projects/{pid}/limits":        "kixel_session_limits",
-	"PATCH /v1/projects/{pid}/limits":      "kixel_session_limits",
-
-	"GET /v1/projects/{pid}/auth/endpoint":         "kixel_auth_endpoint",
-	"PUT /v1/projects/{pid}/auth/endpoint":         "kixel_auth_endpoint",
-	"DELETE /v1/projects/{pid}/auth/endpoint":      "kixel_auth_endpoint",
-	"POST /v1/projects/{pid}/auth/endpoint/rotate": "kixel_auth_endpoint",
-
-	"POST /v1/projects/{pid}/keys":              "kixel_signing_key",
-	"POST /v1/projects/{pid}/keys/import":       "kixel_signing_key",
-	"GET /v1/projects/{pid}/keys/{id}":          "kixel_signing_key",
-	"PATCH /v1/projects/{pid}/keys/{id}":        "kixel_signing_key",
-	"DELETE /v1/projects/{pid}/keys/{id}":       "kixel_signing_key",
-	"POST /v1/projects/{pid}/keys/{id}/private": "kixel_signing_key",
-
-	"POST /v1/projects/{pid}/buckets":                 "kixel_bucket",
-	"GET /v1/projects/{pid}/buckets/{id}":             "kixel_bucket",
-	"PATCH /v1/projects/{pid}/buckets/{id}":           "kixel_bucket",
-	"DELETE /v1/projects/{pid}/buckets/{id}":          "kixel_bucket",
-	"PUT /v1/projects/{pid}/buckets/{id}/credentials": "kixel_bucket",
-
-	"POST /v1/projects/{pid}/recording/rules":        "kixel_recording_rule",
-	"GET /v1/projects/{pid}/recording/rules/{id}":    "kixel_recording_rule",
-	"PATCH /v1/projects/{pid}/recording/rules/{id}":  "kixel_recording_rule",
-	"DELETE /v1/projects/{pid}/recording/rules/{id}": "kixel_recording_rule",
-	"DELETE /v1/projects/{pid}/recordings":           "kixel_recording_rule", // force_destroy
-
-	"POST /v1/projects/{pid}/webhooks":             "kixel_webhook",
-	"GET /v1/projects/{pid}/webhooks/{id}":         "kixel_webhook",
-	"PATCH /v1/projects/{pid}/webhooks/{id}":       "kixel_webhook",
-	"DELETE /v1/projects/{pid}/webhooks/{id}":      "kixel_webhook",
-	"POST /v1/projects/{pid}/webhooks/{id}/rotate": "kixel_webhook",
-
-	"POST /v1/projects/{pid}/stream-keys":        "kixel_stream_key",
-	"GET /v1/projects/{pid}/stream-keys/{id}":    "kixel_stream_key",
-	"DELETE /v1/projects/{pid}/stream-keys/{id}": "kixel_stream_key",
-
-	"GET /v1/orgs/{oid}/billing/settings":   "kixel_org_billing_settings",
-	"PATCH /v1/orgs/{oid}/billing/settings": "kixel_org_billing_settings",
-}
 
 const tokensQuest = "/quest/m1/api-token-resources.md"
 
@@ -118,7 +65,7 @@ var nonGoalRoutes = map[string]string{
 	"GET /v1/orgs":                           listing,
 	"GET /v1/orgs/{oid}/members":             listing,
 	"GET /v1/orgs/{oid}/tokens":              listing,
-	"GET /v1/projects":                       listing, // the acceptance sweeper calls it
+	"GET /v1/projects":                       listing,
 	"GET /v1/projects/{pid}/buckets":         listing,
 	"GET /v1/projects/{pid}/keys":            listing,
 	"GET /v1/projects/{pid}/recording/rules": listing,
@@ -189,6 +136,8 @@ var nonGoalRoutes = map[string]string{
 	"POST /v1/projects/{pid}/stream-keys/{id}/reveal": "audited secret reveal: plans and refreshes stay read-only",
 }
 
+// Every /v1 operation belongs to exactly one category. Generated client
+// routes count as implemented except for the two acceptance helpers.
 func TestOpenAPICoverage(t *testing.T) {
 	// The maps classify the committed production snapshot, not the staging spec.
 	if os.Getenv("KIXEL_SKIP_OPENAPI_COVERAGE") == "1" {
@@ -204,37 +153,18 @@ func TestOpenAPICoverage(t *testing.T) {
 			spec = append(spec, method+" "+path)
 		}
 	}
-	for _, problem := range coverageProblems(spec, implementedRoutes, plannedRoutes, deferredRoutes, nonGoalRoutes) {
+	implemented := maps.Clone(client.OperationRoutes)
+	for _, route := range []string{
+		"GET /v1/projects",                // acceptance sweeper
+		"GET /v1/security/tokens/current", // TestAccOrgBillingSettings
+	} {
+		if implemented[route] == "" || nonGoalRoutes[route] == "" {
+			t.Errorf("%s: acceptance helper must appear in both client.OperationRoutes and nonGoalRoutes", route)
+		}
+		delete(implemented, route)
+	}
+	for _, problem := range coverageProblems(spec, implemented, plannedRoutes, deferredRoutes, nonGoalRoutes) {
 		t.Error(problem)
-	}
-
-	used := map[string]bool{}
-	for _, names := range implementedRoutes {
-		for name := range strings.SplitSeq(names, ", ") {
-			used[name] = true
-		}
-	}
-	p := New("test")()
-	registered := map[string]bool{}
-	for _, newResource := range p.Resources(t.Context()) {
-		var meta resource.MetadataResponse
-		newResource().Metadata(t.Context(), resource.MetadataRequest{ProviderTypeName: "kixel"}, &meta)
-		registered[meta.TypeName] = true
-	}
-	for _, newDataSource := range p.DataSources(t.Context()) {
-		var meta datasource.MetadataResponse
-		newDataSource().Metadata(t.Context(), datasource.MetadataRequest{ProviderTypeName: "kixel"}, &meta)
-		registered["data."+meta.TypeName] = true
-	}
-	for name := range used {
-		if !registered[name] {
-			t.Errorf("implementedRoutes names %s, which the provider does not register", name)
-		}
-	}
-	for name := range registered {
-		if !used[name] {
-			t.Errorf("implementedRoutes has no route for %s", name)
-		}
 	}
 
 	for route, quest := range plannedRoutes {
@@ -253,7 +183,7 @@ func coverageProblems(spec []string, maps ...map[string]string) []string {
 		for route, reason := range m {
 			seen[route]++
 			if strings.TrimSpace(reason) == "" {
-				problems = append(problems, route+": missing resource, quest, or reason")
+				problems = append(problems, route+": missing operation ID, quest, or reason")
 			}
 		}
 	}
@@ -267,7 +197,7 @@ func coverageProblems(spec []string, maps ...map[string]string) []string {
 	}
 	for _, route := range spec {
 		if seen[route] == 0 {
-			problems = append(problems, route+": unclassified; add it to one map in openapi_coverage_test.go")
+			problems = append(problems, route+": unclassified; add it to tools/wire or classify it in openapi_coverage_test.go")
 		}
 	}
 	slices.Sort(problems)
@@ -280,9 +210,9 @@ func TestCoverageProblems(t *testing.T) {
 		map[string]string{"GET /b": "r", "GET /gone": " "})
 	want := []string{
 		"GET /b: classified more than once",
-		"GET /gone: missing resource, quest, or reason",
+		"GET /gone: missing operation ID, quest, or reason",
 		"GET /gone: no longer in api/openapi.json",
-		"GET /new: unclassified; add it to one map in openapi_coverage_test.go",
+		"GET /new: unclassified; add it to tools/wire or classify it in openapi_coverage_test.go",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("problems = %q, want %q", got, want)
