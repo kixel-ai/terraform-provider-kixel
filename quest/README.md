@@ -12,11 +12,12 @@ agent docs, and green live staging acceptance on both CLIs.
 
 - `m0`: Ship the mechanically verified `v0.1.0` registry release on the frozen
   `/v1` contract—adding fuzz/property/lifecycle fault-simulation proofs and
-  applied-example tests, live `TestAccBucket`/HLS/auth-rotation acceptance +
-  gated `release.yml` + dual-env `openapi-drift.yml`, schema-generated
-  `llms.txt` + OpenAPI static-route coverage + cold-start HCL evals, pre-freeze
-  signing-key alignment (`custody`, `scope`, `jwk`, `enabled`), and the signed
-  `v0.1.0` registry publish.
+  applied-example tests, live auth-rotation acceptance + gated `release.yml` +
+  dual-env `openapi-drift.yml`, schema-generated `llms.txt` + OpenAPI
+  static-route coverage + cold-start HCL evals, pre-`v0.1.0` removal of
+  `kixel_bucket` and HLS recording rule support, pre-freeze signing-key
+  alignment (`custody`, `scope`, `jwk`, `enabled`), and the signed `v0.1.0`
+  registry publish.
 - `m1`: Expand immediately toward `VISION.md`'s full zero-dashboard topology
   (decoupled from `v0.1.0` publish)—add `kixel_stream_key`,
   `kixel_org_billing_settings`, least-privilege API token resources
