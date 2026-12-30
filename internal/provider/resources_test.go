@@ -326,10 +326,11 @@ resource "kixel_project" "test" {
 }
 
 resource "kixel_recording_rule" "test" {
-  project_id = kixel_project.test.id
-  prefix     = "live"
-  enabled    = %t
-  archive    = { retention_days = %d }
+  project_id     = kixel_project.test.id
+  prefix         = "live"
+  enabled        = %t
+  retention_days = %d
+  force_destroy  = true
 }
 `, project, enabled, retention)
 	}
@@ -340,21 +341,22 @@ resource "kixel_recording_rule" "test" {
 			{
 				Config: config(true, 7),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("kixel_recording_rule.test", "archive.retention_days", "7"),
-					resource.TestCheckNoResourceAttr("kixel_recording_rule.test", "hls.bucket_id"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "retention_days", "7"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "force_destroy", "true"),
 				),
 			},
 			{
-				ResourceName:      "kixel_recording_rule.test",
-				ImportState:       true,
-				ImportStateIdFunc: importID("kixel_recording_rule.test"),
-				ImportStateVerify: true,
+				ResourceName:            "kixel_recording_rule.test",
+				ImportState:             true,
+				ImportStateIdFunc:       importID("kixel_recording_rule.test"),
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"force_destroy"},
 			},
 			{
 				Config: config(false, 1),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "enabled", "false"),
-					resource.TestCheckResourceAttr("kixel_recording_rule.test", "archive.retention_days", "1"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "retention_days", "1"),
 				),
 			},
 		},

@@ -3,13 +3,13 @@
 page_title: "kixel_project Resource - kixel"
 subcategory: ""
 description: |-
-  A project namespace for broadcasts with its own keys, buckets, recording rules, and webhooks.
+  A project namespace for broadcasts with its own keys, recording rules, and webhooks.
   Deleting a project requires the owner role (use an Organization token rather than a write-role Account token) and fails if the project is banned.
 ---
 
 # kixel_project (Resource)
 
-A project namespace for broadcasts with its own keys, buckets, recording rules, and webhooks.
+A project namespace for broadcasts with its own keys, recording rules, and webhooks.
 
 Deleting a project requires the `owner` role (use an Organization token rather than a write-role Account token) and fails if the project is banned.
 

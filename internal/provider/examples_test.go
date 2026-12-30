@@ -82,13 +82,7 @@ func TestExamples(t *testing.T) {
 				}
 			}
 
-			variables := config.Variables{}
-			if tc.name == "snippets" {
-				for _, name := range []string{"recording_access_key_id", "recording_secret_access_key", "hls_access_key_id", "hls_secret_access_key"} {
-					variables[name] = config.StringVariable("test-" + name)
-				}
-			}
-			step := resource.TestStep{ProtoV6ProviderFactories: factories, ConfigDirectory: config.StaticDirectory(dir), ConfigVariables: variables}
+			step := resource.TestStep{ProtoV6ProviderFactories: factories, ConfigDirectory: config.StaticDirectory(dir)}
 			apply, replan := step, step
 			apply.Check = func(state *terraform.State) error {
 				if tc.name != "snippets" {

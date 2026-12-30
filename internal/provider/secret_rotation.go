@@ -104,7 +104,7 @@ func modifySecretRotationPlan(ctx context.Context, req resource.ModifyPlanReques
 type useStateUnlessRotating string
 
 func (useStateUnlessRotating) Description(context.Context) string {
-	return "Keep the prior value unless the secret or credentials may rotate."
+	return "Keep the prior value unless the secret may rotate."
 }
 
 func (m useStateUnlessRotating) MarkdownDescription(ctx context.Context) string {

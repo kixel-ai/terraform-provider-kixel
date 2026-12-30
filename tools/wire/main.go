@@ -31,7 +31,6 @@ var operations = []string{
 	"getSessionLimits", "setSessionLimits",
 	"getAuthEndpoint", "setAuthEndpoint", "deleteAuthEndpoint", "rotateAuthEndpoint",
 	"createKey", "importKey", "getKey", "updateKey", "deleteKey", "revealPrivateKey",
-	"createBucket", "getBucket", "updateBucket", "deleteBucket", "setBucketCredentials",
 	"createRecordingRule", "getRecordingRule", "updateRecordingRule", "deleteRecordingRule", "deleteRuleRecordings",
 	"createWebhook", "getWebhook", "updateWebhook", "deleteWebhook", "rotateWebhook",
 	"createStreamKey", "getStreamKey", "deleteStreamKey",
