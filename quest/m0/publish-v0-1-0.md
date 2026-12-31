@@ -48,6 +48,16 @@ Decided 2026-12-27 (`quest-plan`, maintainer), refined 2026-12-29
   `v0.1.0` through an ungated release workflow or serializing ready `m1` resources
   behind the first release.)
 
+Decided 2026-12-31 (maintainer, /quest-run):
+
+- ✅ Register the existing release key (RSA 4096, key ID `016D883941A41741`)
+  before tagging. The Terraform Registry lists it for `kixel-ai`, and it is
+  submitted to OpenTofu in
+  [opentofu/registry#7681](https://github.com/opentofu/registry/issues/7681).
+  Its user ID still names `moq-dev/terraform-provider-moq`, which does not
+  affect verification. The maintainer still pushes the tag. (Rejected:
+  replacing the key only to change its label.)
+
 Implementation (runs once `v0.1.0` is tagged and published):
 
 - **Registry install & staging dogfood check:**
@@ -81,4 +91,4 @@ the public registries with `version = "~> 0.1.0"`.
 
 ## Waiting
 
-- Maintainer (action): once [restore-prod-openapi-tracking.md](/quest/m0/restore-prod-openapi-tracking.md) has landed on `main` and the `Tests` workflow on `main` is green (`gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success` across `build`, `Acceptance: terraform`, and `Acceptance: tofu`), confirm the `release` GitHub environment holds an **RSA** `GPG_PRIVATE_KEY` (not ECC/ed25519, which the Terraform Registry rejects) and `PASSPHRASE`, register the RSA public key on both the Terraform Registry and OpenTofu Registry *before* tagging, then push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
+- Maintainer (action): once [restore-prod-openapi-tracking.md](/quest/m0/restore-prod-openapi-tracking.md) has landed on `main` and the `Tests` workflow on `main` is green (`gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success` across `build`, `Acceptance: terraform`, and `Acceptance: tofu`), confirm the OpenTofu key submission [opentofu/registry#7681](https://github.com/opentofu/registry/issues/7681) was accepted, then push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
