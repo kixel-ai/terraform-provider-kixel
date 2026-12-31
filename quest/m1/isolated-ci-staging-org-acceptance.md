@@ -61,8 +61,7 @@ Implementation:
     (`-run '^TestAcc(OrgBillingSettings|ProjectToken|OrgToken|OrgDataSource)$'`),
     so it exercises `TestAccOrgBillingSettings` immediately and automatically
     picks up `TestAccProjectToken`, `TestAccOrgToken`, and
-    `TestAccOrgDataSource` once
-    this PR lands.
+    `TestAccOrgDataSource`, which ship in PR #87.
   - Add an `always()` cleanup step (or `sweep-org` job using
     `environment: acceptance-org` and `KIXEL_WTF_ORG_TOKEN`) running
     `go test -v ./internal/provider/ -sweep=wtf -sweep-run=kixel_project` so

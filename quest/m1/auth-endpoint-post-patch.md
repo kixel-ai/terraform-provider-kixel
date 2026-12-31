@@ -78,7 +78,3 @@ acceptance (`Tests` on `main` across Terraform and OpenTofu) passes.
 ## Required
 
 - [Align kixel_signing_key with pre-freeze /v1 custody, scope, jwk, and enabled contracts](/quest/m0/align-signing-keys-pre-freeze.md) - switches `api/openapi.json` to staging (`doc.kixel.wtf/api.json`), bringing `createAuthEndpoint` and `updateAuthEndpoint` into the committed snapshot
-
-## Related
-
-- [Align kixel_signing_key with pre-freeze /v1 custody, scope, jwk, and enabled contracts](/quest/m0/align-signing-keys-pre-freeze.md) - switches `api/openapi.json` to staging (`doc.kixel.wtf/api.json`), bringing `createAuthEndpoint` and `updateAuthEndpoint` into the committed snapshot
