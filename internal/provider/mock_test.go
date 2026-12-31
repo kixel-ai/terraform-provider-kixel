@@ -280,9 +280,15 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 				id = "k3"
 			}
 		}
-		publicJSON := []byte(fmt.Sprintf(`{"kty":"EC","alg":"%s","kid":"%s"}`, input.Algorithm, id))
+		kty := "EC"
+		if input.Algorithm == "HS256" {
+			kty = "oct"
+		}
+		publicJSON := []byte(fmt.Sprintf(`{"kty":"%s","alg":"%s","kid":"%s"}`, kty, input.Algorithm, id))
 		if input.Scope != nil {
-			public, _ := json.Marshal(map[string]any{"kty": "EC", "alg": input.Algorithm, "kid": id, "scope": input.Scope})
+			input.Scope.Publish = normalizeSigningScope(input.Scope.Publish)
+			input.Scope.Subscribe = normalizeSigningScope(input.Scope.Subscribe)
+			public, _ := json.Marshal(map[string]any{"kty": kty, "alg": input.Algorithm, "kid": id, "scope": input.Scope})
 			publicJSON = public
 		}
 		key := client.SigningKey{ID: id, Label: *input.Label, Algorithm: input.Algorithm, CanSign: input.Custody == "api", Enabled: true, CreatedAt: createdAt, PublicKey: publicJSON}
