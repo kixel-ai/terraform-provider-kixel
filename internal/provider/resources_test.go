@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -15,16 +16,136 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
 func importID(resourceName string) resource.ImportStateIdFunc {
+	return scopedImportID(resourceName, "project_id")
+}
+
+func scopedImportID(resourceName, scope string) resource.ImportStateIdFunc {
 	return func(s *terraform.State) (string, error) {
 		rs, ok := s.RootModule().Resources[resourceName]
 		if !ok {
 			return "", fmt.Errorf("%s not in state", resourceName)
 		}
-		return rs.Primary.Attributes["project_id"] + "/" + rs.Primary.ID, nil
+		return rs.Primary.Attributes[scope] + "/" + rs.Primary.ID, nil
 	}
+}
+
+func TestAccProjectToken(t *testing.T) {
+	if os.Getenv(resource.EnvTfAcc) == "" || os.Getenv("KIXEL_ACC_ORG_TOKENS") != "1" {
+		t.Skip("set TF_ACC=1 and KIXEL_ACC_ORG_TOKENS=1 to test project and organization tokens and metadata")
+	}
+	project := testProjectName()
+	config := fmt.Sprintf(`
+resource "kixel_project" "test" {
+  name = %q
+}
+resource "kixel_project_token" "test" {
+  project_id = kixel_project.test.id
+  read       = ["keys"]
+  write      = ["webhooks"]
+`, project)
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { preCheck(t) },
+		ProtoV6ProviderFactories: factories,
+		Steps:                    tokenSteps("kixel_project_token.test", "project_id", config, project),
+	})
+}
+
+func accTokenOrg(t *testing.T) string {
+	t.Helper()
+	if os.Getenv(resource.EnvTfAcc) == "" || os.Getenv("KIXEL_ACC_ORG_TOKENS") != "1" {
+		t.Skip("set TF_ACC=1 and KIXEL_ACC_ORG_TOKENS=1 to test organization tokens and metadata")
+	}
+	preCheck(t)
+	endpoint := os.Getenv("KIXEL_ENDPOINT")
+	if endpoint == "" {
+		endpoint = client.DefaultEndpoint
+	}
+	c, err := client.New(endpoint, os.Getenv("KIXEL_TOKEN"), "terraform-provider-kixel/test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var token client.ApiToken
+	if err := c.GetCurrentToken(t.Context(), &token); err != nil {
+		t.Fatal(err)
+	}
+	return token.Org
+}
+
+func TestAccOrgToken(t *testing.T) {
+	org := accTokenOrg(t)
+	config := fmt.Sprintf(`
+resource "kixel_org_token" "test" {
+  org_id = %q
+  read   = ["orgs/%s/tokens"]
+`, org, org)
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps:                    tokenSteps("kixel_org_token.test", "org_id", config, testProjectName()),
+	})
+}
+
+func tokenSteps(addr, scope, config, name string) []resource.TestStep {
+	// Bound the life of tokens left by an interrupted run to the acceptance
+	// suite's 15-minute budget (just acc and the Tests workflow).
+	expiry := time.Now().UTC().Add(15 * time.Minute).Format(time.RFC3339)
+	configure := func(name string) string {
+		return config + fmt.Sprintf(`
+  name       = %q
+  expires_at = %q
+  lifecycle { create_before_destroy = true }
+}
+`, name, expiry)
+	}
+	var priorID, priorSecret string
+	check := resource.ComposeAggregateTestCheckFunc(
+		resource.TestCheckResourceAttrSet(addr, "org"),
+		resource.TestCheckResourceAttrSet(addr, "created_at"),
+		resource.TestCheckResourceAttr(addr, "expires_at", expiry),
+		resource.TestCheckResourceAttrWith(addr, "id", func(id string) error {
+			if id == "" || id == priorID {
+				return fmt.Errorf("expected a fresh token ID")
+			}
+			priorID = id
+			return nil
+		}),
+		resource.TestCheckResourceAttrWith(addr, "token", func(secret string) error {
+			if !strings.HasPrefix(secret, "kixel_") || secret == priorSecret {
+				return fmt.Errorf("expected a fresh bearer secret")
+			}
+			priorSecret = secret
+			return nil
+		}),
+	)
+	return []resource.TestStep{
+		{Config: configure(name), Check: check},
+		{ResourceName: addr, ImportState: true, ImportStateIdFunc: scopedImportID(addr, scope), ImportStateVerify: true, ImportStateVerifyIgnore: []string{"token"}},
+		{Config: configure(name + "-rotated"), Check: check, ConfigPlanChecks: resource.ConfigPlanChecks{
+			PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, plancheck.ResourceActionCreateBeforeDestroy)},
+		}},
+	}
+}
+
+func TestAccOrgDataSource(t *testing.T) {
+	org := accTokenOrg(t)
+	const addr = "data.kixel_org.test"
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{{
+			Config: fmt.Sprintf(`data "kixel_org" "test" { id = %q }`, org),
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(addr, "id", org),
+				resource.TestCheckResourceAttrSet(addr, "slug"),
+				resource.TestCheckResourceAttrSet(addr, "kind"),
+				resource.TestCheckResourceAttrSet(addr, "role"),
+				resource.TestCheckResourceAttrSet(addr, "created_at"),
+			),
+		}},
+	})
 }
 
 func TestAccProject(t *testing.T) {
@@ -189,6 +310,7 @@ resource "kixel_project" "test" {
 resource "kixel_signing_key" "hmac" {
   project_id = kixel_project.test.id
   algorithm  = "HS256"
+  custody   = "api"
   label      = "acceptance"
   enabled    = %t
 }
@@ -196,6 +318,8 @@ resource "kixel_signing_key" "hmac" {
 resource "kixel_signing_key" "pair" {
   project_id = kixel_project.test.id
   algorithm  = "ES256"
+  custody   = "client"
+  scope     = { publish = ["live"] }
 }
 
 resource "kixel_signing_key" "imported" {
@@ -213,7 +337,7 @@ resource "kixel_signing_key" "imported" {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_signing_key.hmac", "key_type", "symmetric"),
 					resource.TestCheckResourceAttr("kixel_signing_key.hmac", "enabled", "true"),
-					resource.TestCheckResourceAttrSet("kixel_signing_key.hmac", "private_key"),
+					resource.TestCheckNoResourceAttr("kixel_signing_key.hmac", "private_key"),
 					resource.TestCheckResourceAttr("kixel_signing_key.pair", "key_type", "asymmetric"),
 					resource.TestCheckResourceAttrSet("kixel_signing_key.pair", "private_key"),
 					resource.TestCheckResourceAttr("kixel_signing_key.imported", "algorithm", "ES256"),
@@ -221,7 +345,7 @@ resource "kixel_signing_key" "imported" {
 				),
 			},
 			{
-				// A symmetric key's secret reads back on import.
+				// Imported keys keep private material withheld on refresh.
 				ResourceName:      "kixel_signing_key.hmac",
 				ImportState:       true,
 				ImportStateIdFunc: importID("kixel_signing_key.hmac"),
@@ -233,7 +357,7 @@ resource "kixel_signing_key" "imported" {
 				ImportState:             true,
 				ImportStateIdFunc:       importID("kixel_signing_key.pair"),
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"private_key"},
+				ImportStateVerifyIgnore: []string{"private_key", "custody", "scope"},
 			},
 			{
 				ResourceName:            "kixel_signing_key.imported",
@@ -319,7 +443,7 @@ resource "kixel_stream_key" "test" {
 
 func TestAccRecordingRule(t *testing.T) {
 	project := testProjectName()
-	config := func(enabled bool, retention int) string {
+	config := func(enabled bool, retention int, name, description string) string {
 		return fmt.Sprintf(`
 resource "kixel_project" "test" {
   name = %q
@@ -328,21 +452,25 @@ resource "kixel_project" "test" {
 resource "kixel_recording_rule" "test" {
   project_id     = kixel_project.test.id
   prefix         = "live"
+  name           = %q
+  description    = %q
   enabled        = %t
   retention_days = %d
   force_destroy  = true
 }
-`, project, enabled, retention)
+`, project, name, description, enabled, retention)
 	}
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { preCheck(t) },
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
 			{
-				Config: config(true, 7),
+				Config: config(true, 7, "Live recordings", "Initial recording rule"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "retention_days", "7"),
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "force_destroy", "true"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "name", "Live recordings"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "description", "Initial recording rule"),
 				),
 			},
 			{
@@ -353,10 +481,12 @@ resource "kixel_recording_rule" "test" {
 				ImportStateVerifyIgnore: []string{"force_destroy"},
 			},
 			{
-				Config: config(false, 1),
+				Config: config(false, 1, "Updated recordings", "Updated recording rule"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "enabled", "false"),
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "retention_days", "1"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "name", "Updated recordings"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "description", "Updated recording rule"),
 				),
 			},
 		},

@@ -57,16 +57,20 @@ const (
 	simStream
 	simRule
 	simHook
+	simProjectToken
+	simOrgToken
 	simKinds
 )
 
 var simTypes = [simKinds]string{
 	"kixel_project", "kixel_public_access", "kixel_session_limits", "kixel_org_billing_settings",
 	"kixel_auth_endpoint", "kixel_signing_key", "kixel_stream_key", "kixel_recording_rule", "kixel_webhook",
+	"kixel_project_token", "kixel_org_token",
 }
 
-func (k simKind) addr() string  { return simTypes[k] + ".sim" }
-func (k simKind) rotates() bool { return k == simAuth || k == simHook }
+func (k simKind) addr() string    { return simTypes[k] + ".sim" }
+func (k simKind) rotates() bool   { return k == simAuth || k == simHook }
+func (k simKind) orgScoped() bool { return k == simBilling || k == simOrgToken }
 
 // simWorld is the desired configuration and what state should know about it.
 // Copies are independent because slices are replaced, never modified.
@@ -89,10 +93,37 @@ type simWorld struct {
 	streams                         int    // number created, which determines the ID
 	streamPath, streamLabel, expiry string // no expiry is null
 	streamSecret                    bool
+	apiTokens                       [simKinds]simAPIToken
 
-	rulePrefix                     string
-	retention                      int64 // 0 is the default
-	transcribe, ruleEnabled, force bool
+	rulePrefix, ruleName, ruleDescription string
+	retention                             int64 // 0 is the default
+	transcribe, ruleEnabled, force        bool
+}
+
+type simAPIToken struct {
+	issued int
+	secret bool
+	write  bool
+}
+
+func (w simWorld) tokenID(kind simKind) string {
+	scope := "project"
+	if kind == simOrgToken {
+		scope = "org"
+	}
+	return fmt.Sprintf("%s-%d", scope, w.apiTokens[kind].issued)
+}
+
+func (w simWorld) permissions(kind simKind) client.ApiTokenPermissions {
+	read, write := "keys", "webhooks"
+	if kind == simOrgToken {
+		read, write = "projects", "orgs/"+simOrg+"/tokens"
+	}
+	grants := client.ApiTokenPermissions{Read: []string{read}, Write: []string{}}
+	if w.apiTokens[kind].write {
+		grants.Write = []string{write}
+	}
+	return grants
 }
 
 type simEndpoint struct {
@@ -171,7 +202,7 @@ func (w simWorld) render(endpoint string) string {
 			fmt.Fprintf(&b, "import {\n  to = %s\n  id = %q\n}\n", kind.addr(), w.importID(kind))
 		}
 		fmt.Fprintf(&b, "resource %q \"sim\" {\n", simTypes[kind])
-		if kind == simBilling {
+		if kind.orgScoped() {
 			quoted("org_id", simOrg)
 		} else if kind != simProject {
 			set("project_id", reference(simProject, simID))
@@ -194,6 +225,12 @@ func (w simWorld) render(endpoint string) string {
 			if w.contact != "" {
 				quoted("billing_contact", w.contact)
 			}
+		case simProjectToken, simOrgToken:
+			quoted("name", "automation")
+			grants := w.permissions(kind)
+			list("read", grants.Read)
+			list("write", grants.Write)
+			b.WriteString("  lifecycle { create_before_destroy = true }\n")
 		case simStream:
 			quoted("path", w.streamPath)
 			quoted("label", w.streamLabel)
@@ -208,6 +245,7 @@ func (w simWorld) render(endpoint string) string {
 		case simKey:
 			if w.algorithm != "" {
 				quoted("algorithm", w.algorithm)
+				quoted("custody", "api")
 			} else {
 				quoted("public_key", simJWK(w.material, w.encoding))
 			}
@@ -215,6 +253,8 @@ func (w simWorld) render(endpoint string) string {
 			set("enabled", w.keyEnabled)
 		case simRule:
 			quoted("prefix", w.rulePrefix)
+			quoted("name", w.ruleName)
+			quoted("description", w.ruleDescription)
 			if w.retention != 0 {
 				set("retention_days", w.retention)
 			}
@@ -244,6 +284,10 @@ func (w simWorld) importID(kind simKind) string {
 	switch kind {
 	case simBilling:
 		return simOrg
+	case simProjectToken:
+		return simID + "/" + w.tokenID(kind)
+	case simOrgToken:
+		return simOrg + "/" + w.tokenID(kind)
 	case simStream:
 		return simID + "/" + w.streamID()
 	case simKey:
@@ -259,11 +303,15 @@ func (w simWorld) importID(kind simKind) string {
 
 // itemPath and createRoute name the API operations faults are injected into.
 func (w simWorld) itemPath(kind simKind) string {
+	if kind == simOrgToken {
+		return "/v1/orgs/" + simOrg + "/tokens/" + w.tokenID(kind)
+	}
 	if kind == simBilling {
 		return "/v1/orgs/" + simOrg + "/billing/settings"
 	}
 	return simPath + map[simKind]string{
-		simPublic: "/public-access", simLimits: "/limits", simAuth: "/auth/endpoint", simKey: "/keys/" + w.keyID(), simStream: "/stream-keys/" + w.streamID(),
+		simProjectToken: "/tokens/" + w.tokenID(kind),
+		simPublic:       "/public-access", simLimits: "/limits", simAuth: "/auth/endpoint", simKey: "/keys/" + w.keyID(), simStream: "/stream-keys/" + w.streamID(),
 		simRule: "/recording/rules/r", simHook: "/webhooks/h1",
 	}[kind]
 }
@@ -272,8 +320,10 @@ func (w simWorld) createRoute(kind simKind) string {
 	switch kind {
 	case simProject:
 		return "POST /v1/projects"
-	case simPublic, simAuth:
+	case simPublic:
 		return "PUT " + w.itemPath(kind)
+	case simAuth:
+		return "POST " + w.itemPath(kind)
 	case simLimits, simBilling:
 		return "PATCH " + w.itemPath(kind)
 	case simKey:
@@ -286,7 +336,7 @@ func (w simWorld) createRoute(kind simKind) string {
 }
 
 func (w simWorld) updateRoute(kind simKind) string {
-	if kind == simPublic || kind == simAuth {
+	if kind == simPublic {
 		return "PUT " + w.itemPath(kind)
 	}
 	return "PATCH " + w.itemPath(kind)
@@ -334,11 +384,13 @@ func TestLifecycleSimulation(t *testing.T) {
 		func(s *simulator) { s.failRotation(simHook) },
 		func(s *simulator) { s.missSecret(simAuth) },
 		func(s *simulator) { s.missSecret(simHook) },
-		func(s *simulator) { s.missSecret(simKey) },
+
 		func(s *simulator) { s.missSecret(simStream) },
+		func(s *simulator) { s.missSecret(simProjectToken) },
+		func(s *simulator) { s.missSecret(simOrgToken) },
 		func(s *simulator) { s.readopt(half, "") },
 		func(s *simulator) { s.readopt(rest, "") },
-		func(s *simulator) { s.readopt([]simKind{simKey}, "HS256") },
+		func(s *simulator) { s.readopt([]simKind{simKey}, "ES256") },
 		(*simulator).respell,
 		(*simulator).refuseForceDestroy,
 		(*simulator).refuseZeroOverlap,
@@ -364,7 +416,7 @@ func TestLifecycleSimulation(t *testing.T) {
 			for kind := range simKinds {
 				s.world.on[kind] = true
 			}
-			s.created(simAuth, simHook, simKey, simStream)
+			s.created(simAuth, simHook, simKey, simStream, simProjectToken, simOrgToken)
 			s.converge("create", s.world, nil, nil)
 			for n := i; n < len(scenarios); n += sequences {
 				s.randomStep()
@@ -429,8 +481,11 @@ func (s *simulator) created(kinds ...simKind) {
 		case simStream:
 			s.world.streams++
 			s.world.streamSecret = true
+		case simProjectToken, simOrgToken:
+			s.world.apiTokens[kind].issued++
+			s.world.apiTokens[kind].secret = true
 		case simKey:
-			s.world.privateKey = s.world.algorithm != ""
+			s.world.privateKey = false
 		}
 	}
 }
@@ -471,7 +526,7 @@ func (s *simulator) randomStep() {
 		case n < 5:
 			op = "drift"
 			drifts = append(drifts, s.drift(kind))
-			if actions[kind] = plancheck.ResourceActionUpdate; kind == simStream {
+			if actions[kind] = plancheck.ResourceActionUpdate; kind == simStream || kind == simProjectToken || kind == simOrgToken {
 				actions[kind] = plancheck.ResourceActionReplace
 				s.created(kind)
 			}
@@ -557,6 +612,10 @@ func (s *simulator) update(kind simKind) plancheck.ResourceActionType {
 		}
 	case simBilling:
 		w.contact = pickOther(s, simContacts, w.contact)
+	case simProjectToken, simOrgToken:
+		w.apiTokens[kind].write = !w.apiTokens[kind].write
+		s.created(kind)
+		return plancheck.ResourceActionReplace
 	case simStream:
 		switch s.rng.IntN(3) {
 		case 0:
@@ -609,14 +668,18 @@ func (s *simulator) update(kind simKind) plancheck.ResourceActionType {
 		s.created(simKey)
 		return plancheck.ResourceActionReplace
 	case simRule:
-		switch s.rng.IntN(5) {
+		switch s.rng.IntN(7) {
+		case 0:
+			w.ruleName = pickOther(s, simNames, w.ruleName)
 		case 1:
-			w.retention = pickOther(s, []int64{0, 1, 30}, w.retention)
+			w.ruleDescription = pickOther(s, simNames, w.ruleDescription)
 		case 2:
-			w.transcribe = !w.transcribe
+			w.retention = pickOther(s, []int64{0, 1, 30}, w.retention)
 		case 3:
-			w.force = !w.force
+			w.transcribe = !w.transcribe
 		case 4:
+			w.force = !w.force
+		case 5:
 			w.rulePrefix = pickOther(s, []string{"", "live", "live/a"}, w.rulePrefix)
 			return plancheck.ResourceActionReplace
 		default:
@@ -648,6 +711,10 @@ func (s *simulator) drift(kind simKind) func() {
 			}
 		case simBilling:
 			m.billing.BillingContact = new("drift@example.com")
+		case simProjectToken, simOrgToken:
+			token := m.tokens[w.tokenID(kind)]
+			token.Name = "drift"
+			m.tokens[token.ID] = token
 		case simStream:
 			key := m.streamKeys[w.streamID()]
 			if first {
@@ -673,18 +740,18 @@ func (s *simulator) drift(kind simKind) func() {
 			if first {
 				key.Label = "drift"
 			} else {
-				key.RevokedAt = nil
-				if w.keyEnabled {
-					key.RevokedAt = new(patchedAt)
-				}
+				key.Enabled = !w.keyEnabled
 			}
 			m.keys[key.ID] = key
 		case simRule:
 			rule := m.rules["r"]
 			if first {
 				rule.Enabled = !w.ruleEnabled
+				rule.Name = "Drift"
 			} else if s.rng.IntN(2) == 0 {
 				rule.Transcribe = !w.transcribe
+			} else if s.rng.IntN(2) == 0 {
+				rule.Description = "Drift"
 			} else {
 				rule.RetentionDays = new(int64(90))
 			}
@@ -708,6 +775,12 @@ func (s *simulator) lose(kind simKind) {
 		clear(s.mock.keys)
 	case simStream:
 		clear(s.mock.streamKeys)
+	case simProjectToken, simOrgToken:
+		for id, token := range s.mock.tokens {
+			if (token.Project != nil) == (kind == simProjectToken) {
+				delete(s.mock.tokens, id)
+			}
+		}
 	case simRule:
 		clear(s.mock.rules)
 	case simHook:
@@ -787,9 +860,11 @@ func (s *simulator) missSecret(kind simKind) {
 	reply, want := jsonReply(201, existingHook()), "omitted the one-time webhook secret"
 	switch kind {
 	case simAuth:
-		reply, want = jsonReply(200, client.AuthEndpoint{Origin: new(simURLs[0]), TimeoutMs: new(int64(1000))}), "omitted the one-time auth endpoint secret"
+		reply, want = jsonReply(201, client.AuthEndpoint{Origin: new(simURLs[0]), TimeoutMs: new(int64(1000))}), "omitted the one-time auth endpoint secret"
 	case simStream:
 		reply, want = jsonReply(201, client.RevealedStreamKey{ID: "lost", Path: s.world.streamPath, CreatedAt: createdAt}), "omitted the stream key's secret or passphrase"
+	case simProjectToken, simOrgToken:
+		reply, want = jsonReply(201, client.CreatedApiToken{ID: "lost", Org: simOrg, CreatedAt: createdAt}), "omitted the one-time token secret"
 	case simKey:
 		if s.world.algorithm == "" {
 			s.world.algorithm = "ES256"
@@ -850,9 +925,11 @@ func (s *simulator) readopt(kinds []simKind, algorithm string) {
 			e := adopted.endpoint(kind)
 			e.secret = e.version != 0
 		case simKey:
-			adopted.privateKey = adopted.algorithm == "HS256"
+			adopted.privateKey = adopted.algorithm != ""
 		case simStream:
 			adopted.streamSecret = false
+		case simProjectToken, simOrgToken:
+			adopted.apiTokens[kind].secret = false
 		}
 	}
 	var calls int
@@ -920,8 +997,7 @@ func (s *simulator) refusePlan(name string, next simWorld, want string) {
 func (s *simulator) wipe() {
 	actions := s.settle()
 	for kind := range actions {
-		// Billing belongs to the organization, which stays.
-		if kind != simBilling {
+		if !kind.orgScoped() {
 			actions[kind] = plancheck.ResourceActionCreate
 		}
 	}
@@ -933,12 +1009,12 @@ func (s *simulator) wipe() {
 	if delete(actions, simLimits); w.on[simLimits] && w.token+w.remote != 0 {
 		actions[simLimits] = plancheck.ResourceActionUpdate
 	}
-	s.created(simAuth, simHook, simKey, simStream)
+	s.created(simAuth, simHook, simKey, simStream, simProjectToken)
 	s.converge("lose the whole project", s.world, actions, func() {
 		s.mock.mu.Lock()
 		defer s.mock.mu.Unlock()
 		for kind := range simKinds {
-			if kind != simBilling {
+			if !kind.orgScoped() {
 				s.lose(kind)
 			}
 		}
@@ -948,7 +1024,7 @@ func (s *simulator) wipe() {
 func (s *simulator) recreate() {
 	s.ensure("prepare destroy", true)
 	s.step("destroy", resource.TestStep{Config: s.world.render(s.endpoint), Destroy: true})
-	s.created(simAuth, simHook, simKey, simStream)
+	s.created(simAuth, simHook, simKey, simStream, simProjectToken, simOrgToken)
 	actions := map[simKind]plancheck.ResourceActionType{}
 	for kind := range simKinds {
 		if s.world.on[kind] {
@@ -1016,6 +1092,17 @@ func (s *simulator) checkServer(w simWorld) error {
 		contact = &w.contact
 	}
 	expect("billing contact", m.billing.BillingContact, contact)
+	expect("number of API tokens", len(m.tokens), count(w.on[simProjectToken])+count(w.on[simOrgToken]))
+	for _, kind := range []simKind{simProjectToken, simOrgToken} {
+		if w.on[kind] {
+			token := m.tokens[w.tokenID(kind)]
+			var project *string
+			if kind == simProjectToken {
+				project = new(simID)
+			}
+			expect(kind.addr(), []any{token.Name, token.Org, token.Project, token.Permissions}, []any{"automation", simOrg, project, w.permissions(kind)})
+		}
+	}
 
 	expect("number of stream keys", len(m.streamKeys), count(w.on[simStream]))
 	if key := m.streamKeys[w.streamID()]; w.on[simStream] {
@@ -1037,7 +1124,7 @@ func (s *simulator) checkServer(w simWorld) error {
 
 	expect("number of keys", len(m.keys), count(w.on[simKey]))
 	if key := m.keys[w.keyID()]; w.on[simKey] {
-		expect("key", []any{key.Label, key.RevokedAt == nil}, []any{w.label, w.keyEnabled})
+		expect("key", []any{key.Label, key.Enabled}, []any{w.label, w.keyEnabled})
 		if w.algorithm != "" {
 			expect("key algorithm", key.Algorithm, w.algorithm)
 		} else {
@@ -1055,8 +1142,8 @@ func (s *simulator) checkServer(w simWorld) error {
 		if w.retention != 0 {
 			retention = &w.retention
 		}
-		expect("rule", []any{rule.Prefix, rule.Format, rule.RetentionDays, rule.Transcribe, rule.Enabled},
-			[]any{w.rulePrefix, "archive", retention, w.transcribe, w.ruleEnabled})
+		expect("rule", []any{rule.Prefix, rule.Name, rule.Description, rule.Format, rule.RetentionDays, rule.Transcribe, rule.Enabled},
+			[]any{w.rulePrefix, w.ruleName, w.ruleDescription, "archive", retention, w.transcribe, w.ruleEnabled})
 	}
 
 	if hook := m.hook; w.on[simHook] {
@@ -1115,11 +1202,8 @@ func (s *simulator) checkState(w simWorld, state *terraform.State) error {
 			}
 			expect(kind, "previous_secret_expires_at", *expires)
 		case simKey:
-			private := ""
-			if w.privateKey {
-				private = simIssued + "generated"
-			}
-			expect(kind, "private_key", private)
+			// API custody deliberately withholds private key material on refresh.
+			expect(kind, "private_key", "")
 		case simStream:
 			secret, passphrase := "", ""
 			if w.streamSecret {
@@ -1127,6 +1211,13 @@ func (s *simulator) checkState(w simWorld, state *terraform.State) error {
 			}
 			expect(kind, "secret", secret)
 			expect(kind, "passphrase", passphrase)
+		case simProjectToken, simOrgToken:
+			secret := ""
+			if w.apiTokens[kind].secret {
+				secret = "kixel_" + simIssued + w.tokenID(kind)
+			}
+			expect(kind, "id", w.tokenID(kind))
+			expect(kind, "token", secret)
 		}
 	}
 	return errors.Join(errs...)

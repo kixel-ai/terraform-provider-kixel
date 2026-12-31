@@ -26,10 +26,12 @@ func TestRender(t *testing.T) {
 		replaces []string
 	}{
 		"project":              {"<id>", []string{"id"}},
+		"project_token":        {"<project_id>/<id>", []string{"expires_at", "name", "project_id", "read", "write"}},
+		"org_token":            {"<org_id>/<id>", []string{"expires_at", "name", "org_id", "read", "write"}},
 		"public_access":        {"<project_id>", []string{"project_id"}},
 		"session_limits":       {"<project_id>", []string{"project_id"}},
 		"auth_endpoint":        {"<project_id>", []string{"project_id"}},
-		"signing_key":          {"<project_id>/<id>", []string{"algorithm", "project_id", "public_key"}},
+		"signing_key":          {"<project_id>/<id>", []string{"algorithm", "custody", "project_id", "public_key", "scope"}},
 		"stream_key":           {"<project_id>/<id>", []string{"expires_at", "label", "path", "project_id"}},
 		"recording_rule":       {"<project_id>/<id>", []string{"prefix", "project_id"}},
 		"webhook":              {"<project_id>/<id>", []string{"project_id"}},
@@ -62,6 +64,8 @@ func TestRender(t *testing.T) {
 		"| `retention_days` | number | optional, computed |",
 		"| `events` | set(string) | required |",
 		"### data.kixel_project",
+		"### data.kixel_org",
+		"| `token` | string | computed, sensitive |",
 	} {
 		if !strings.Contains(out, line) {
 			t.Errorf("missing %q", line)

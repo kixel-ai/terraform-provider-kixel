@@ -35,6 +35,11 @@ type AuthEndpointInput struct {
 	URL       string `json:"url"`
 }
 
+type AuthEndpointPatch struct {
+	TimeoutMs Patch[int64]  `json:"timeoutMs,omitzero"`
+	URL       Patch[string] `json:"url,omitzero"`
+}
+
 type BillingSettings struct {
 	BillingContact   *string `json:"billingContact"`
 	BillingRecipient *string `json:"billingRecipient"`
@@ -44,6 +49,26 @@ type BillingSettingsPatch struct {
 	BillingContact Patch[string] `json:"billingContact,omitzero"`
 }
 
+type CreatedApiToken struct {
+	Audience    *string                    `json:"audience"`
+	CreatedAt   string                     `json:"createdAt"`
+	CreatedBy   *string                    `json:"createdBy"`
+	ExpiresAt   *string                    `json:"expiresAt"`
+	ID          string                     `json:"id"`
+	Kind        string                     `json:"kind"`
+	LastUsedAt  *string                    `json:"lastUsedAt"`
+	Name        string                     `json:"name"`
+	Org         string                     `json:"org"`
+	Permissions CreatedApiTokenPermissions `json:"permissions"`
+	Project     *string                    `json:"project"`
+	Secret      string                     `json:"secret"`
+}
+
+type CreatedApiTokenPermissions struct {
+	Read  []string `json:"read,omitzero"`
+	Write []string `json:"write,omitzero"`
+}
+
 type DeletingRecordings struct {
 	More    *bool  `json:"more,omitzero"`
 	Pending int64  `json:"pending"`
@@ -51,13 +76,15 @@ type DeletingRecordings struct {
 }
 
 type ImportInput struct {
-	Label     *string `json:"label,omitzero"`
-	PublicKey string  `json:"publicKey"`
+	Jwk   string  `json:"jwk"`
+	Label *string `json:"label,omitzero"`
 }
 
 type KeyInput struct {
-	Algorithm string  `json:"algorithm"`
-	Label     *string `json:"label,omitzero"`
+	Algorithm string    `json:"algorithm"`
+	Custody   string    `json:"custody"`
+	Label     *string   `json:"label,omitzero"`
+	Scope     *KeyScope `json:"scope,omitzero"`
 }
 
 type KeyPatch struct {
@@ -65,8 +92,30 @@ type KeyPatch struct {
 	Label   Patch[string] `json:"label,omitzero"`
 }
 
-type PrivateKey struct {
-	PrivateKey string `json:"privateKey"`
+type KeyScope struct {
+	Publish   []string `json:"publish,omitzero"`
+	Subscribe []string `json:"subscribe,omitzero"`
+}
+
+type Org struct {
+	CreatedAt    string  `json:"createdAt"`
+	FounderEmail *string `json:"founderEmail"`
+	ID           string  `json:"id"`
+	Kind         string  `json:"kind"`
+	Name         string  `json:"name"`
+	Role         string  `json:"role"`
+	Slug         string  `json:"slug"`
+}
+
+type OrgTokenInput struct {
+	ExpiresAt   *string                  `json:"expiresAt,omitzero"`
+	Name        string                   `json:"name"`
+	Permissions OrgTokenInputPermissions `json:"permissions"`
+}
+
+type OrgTokenInputPermissions struct {
+	Read  []string `json:"read,omitzero"`
+	Write []string `json:"write,omitzero"`
 }
 
 type Project struct {
@@ -87,14 +136,25 @@ type ProjectPatch struct {
 	Name Patch[string] `json:"name,omitzero"`
 }
 
+type ProjectTokenInput struct {
+	ExpiresAt   *string                      `json:"expiresAt,omitzero"`
+	Name        string                       `json:"name"`
+	Permissions ProjectTokenInputPermissions `json:"permissions"`
+}
+
+type ProjectTokenInputPermissions struct {
+	Read  []string `json:"read,omitzero"`
+	Write []string `json:"write,omitzero"`
+}
+
 type PublicAccess struct {
-	Publish   []string `json:"publish,omitzero"`
-	Subscribe []string `json:"subscribe,omitzero"`
+	Publish   []string `json:"publish"`
+	Subscribe []string `json:"subscribe"`
 }
 
 type PublicAccessResponse struct {
-	Publish   []string `json:"publish,omitzero"`
-	Subscribe []string `json:"subscribe,omitzero"`
+	Publish   []string `json:"publish"`
+	Subscribe []string `json:"subscribe"`
 }
 
 type RecordingRefusal struct {
@@ -174,12 +234,13 @@ type SigningKey struct {
 	Algorithm  string          `json:"algorithm"`
 	CanSign    bool            `json:"canSign"`
 	CreatedAt  string          `json:"createdAt"`
+	DisabledAt *string         `json:"disabledAt"`
+	Enabled    bool            `json:"enabled"`
 	ID         string          `json:"id"`
 	Label      string          `json:"label"`
 	Managed    bool            `json:"managed"`
 	PrivateKey *string         `json:"privateKey"`
 	PublicKey  json.RawMessage `json:"publicKey"`
-	RevokedAt  *string         `json:"revokedAt"`
 }
 
 type StreamKey struct {

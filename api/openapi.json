@@ -354,6 +354,28 @@
         ],
         "type": "object"
       },
+      "AuthEndpointPatch": {
+        "additionalProperties": false,
+        "description": "A JSON merge patch: any subset of the fields; `null` clears an optional one.",
+        "properties": {
+          "timeoutMs": {
+            "description": "How long an edge waits for its answer, 100 to 10000 milliseconds.",
+            "format": "int32",
+            "maximum": 10000,
+            "minimum": 100,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "An https URL on a public host name, with no credentials.",
+            "maxLength": 2000,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Authorization": {
         "additionalProperties": false,
         "description": "Consent to an authorization request, as `/v1/oauth/authorize` carried it.",
@@ -1259,17 +1281,17 @@
         "additionalProperties": false,
         "description": "A public key or HS256 shared key to import.",
         "properties": {
-          "label": {
-            "description": "A display label, up to 100 characters.",
+          "jwk": {
+            "description": "The public or HS256 JWK, with its `alg`, and optionally its `kid` and `scope`:\nJSON, or base64url JSON as the moq CLI writes a key file. Only HS256 accepts\na secret (`k`). A `scope.root` is empty or starts with the project's ID.",
             "type": "string"
           },
-          "publicKey": {
-            "description": "The public or HS256 JWK, with its `alg`, and optionally its `kid` and `scope`:\nJSON, or base64url JSON as the moq CLI writes a key file. Only HS256 accepts\na secret (`k`).",
+          "label": {
+            "description": "A display label, up to 100 characters.",
             "type": "string"
           }
         },
         "required": [
-          "publicKey"
+          "jwk"
         ],
         "type": "object"
       },
@@ -1496,6 +1518,14 @@
         ],
         "type": "object"
       },
+      "KeyCustody": {
+        "description": "Who holds a created signing key's private half.",
+        "enum": [
+          "api",
+          "client"
+        ],
+        "type": "string"
+      },
       "KeyInput": {
         "additionalProperties": false,
         "description": "A signing key to create.",
@@ -1503,13 +1533,28 @@
           "algorithm": {
             "$ref": "#/components/schemas/Algorithm"
           },
+          "custody": {
+            "$ref": "#/components/schemas/KeyCustody"
+          },
           "label": {
             "description": "A display label, up to 100 characters.",
             "type": "string"
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KeyScope",
+                "description": "What its tokens may grant; the whole project when absent."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
-          "algorithm"
+          "algorithm",
+          "custody"
         ],
         "type": "object"
       },
@@ -1524,6 +1569,27 @@
           "label": {
             "description": "A display label, up to 100 characters.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "KeyScope": {
+        "additionalProperties": false,
+        "description": "The broadcast path prefixes a signing key may grant, relative to the\nproject. An absent direction grants nothing; at least one prefix is required.",
+        "properties": {
+          "publish": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "subscribe": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
           }
         },
         "type": "object"
@@ -1984,7 +2050,13 @@
           {
             "properties": {
               "path": {
-                "$ref": "#/components/schemas/MintPaths"
+                "description": "At least one broadcast path prefix.",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "type": "array"
               },
               "rate": {
                 "description": "Maximum bits per second across all paths in this direction.",
@@ -2803,6 +2875,33 @@
             "type": "array"
           }
         },
+        "required": [
+          "publish",
+          "subscribe"
+        ],
+        "type": "object"
+      },
+      "PublicAccessPatch": {
+        "additionalProperties": false,
+        "description": "A JSON merge patch: any subset of the fields; `null` clears an optional one.",
+        "properties": {
+          "publish": {
+            "description": "Broadcast path prefixes anyone may publish, relative to the project.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "subscribe": {
+            "description": "Broadcast path prefixes anyone may subscribe to, relative to the project.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "PublicAccessResponse": {
@@ -2825,6 +2924,10 @@
             "type": "array"
           }
         },
+        "required": [
+          "publish",
+          "subscribe"
+        ],
         "type": "object"
       },
       "Reason": {
@@ -2986,30 +3089,35 @@
         "type": "object"
       },
       "RecordingPage": {
-        "description": "A page of recordings, or with `since` the changes after it.",
+        "description": "A page of recordings, or of the changes after `since`.",
         "properties": {
+          "hasMore": {
+            "description": "Whether `nextCursor` holds another page.",
+            "type": "boolean"
+          },
           "items": {
-            "description": "A page; with `since`, the recordings that changed after it.",
+            "description": "A page; with `since`, the recordings that changed after it, oldest change\nfirst.",
             "items": {
               "$ref": "#/components/schemas/Recording"
             },
             "type": "array"
           },
           "nextCursor": {
+            "description": "Pass as `cursor`, without `since`, for the next page; `null` on the last.",
             "type": [
               "string",
               "null"
             ]
           },
           "removed": {
-            "description": "With `since`: IDs of recordings that left the listing after it.\nOtherwise empty.",
+            "description": "With `since`: IDs of recordings that left the listing after it, counted\nin `limit` beside `items`. Otherwise empty.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "sinceCursor": {
-            "description": "Pass as `since` to get the changes after this response. `null` on a page\ncontinued with `cursor`: the first page's covers the pages after it.",
+            "description": "Pass as `since` to get the changes after this response. `null` on a page\ncontinued with `cursor`: save the first page's, which covers the pages\nafter it, once you have read them all.",
             "type": [
               "string",
               "null"
@@ -3018,6 +3126,7 @@
         },
         "required": [
           "items",
+          "hasMore",
           "removed"
         ],
         "type": "object"
@@ -3457,7 +3566,7 @@
         "description": "A rotation's overlap.",
         "properties": {
           "overlapSeconds": {
-            "description": "How long the previous secret keeps signing beside the new one, 0 to\n604800 seconds. Endpoints default to a day. Preview keys allow only\nimmediate rotation (zero or omitted).",
+            "description": "How long the previous secret keeps signing beside the new one, 0 to\n604800 seconds; a day when absent.",
             "format": "int32",
             "maximum": 604800,
             "minimum": 0,
@@ -3487,6 +3596,95 @@
         },
         "required": [
           "secret"
+        ],
+        "type": "object"
+      },
+      "Savings": {
+        "description": "Savings over a span.",
+        "properties": {
+          "from": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "granularity": {
+            "$ref": "#/components/schemas/GranularityResponse"
+          },
+          "items": {
+            "description": "By bucket, project, and meter.",
+            "items": {
+              "$ref": "#/components/schemas/SavingsRow"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Where the next page starts, or `null` on the last.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "granularity",
+          "from",
+          "to",
+          "items"
+        ],
+        "type": "object"
+      },
+      "SavingsRow": {
+        "description": "One project's actual and always-on live compute over one bucket.",
+        "properties": {
+          "costMicros": {
+            "description": "Actual list-price cost in micro-USD.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "eligibleCostMicros": {
+            "description": "Always-on list-price cost in micro-USD, frozen at ingest.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "eligibleQuantity": {
+            "description": "Always-on units as decimal text. \"0\" when only trailing\nwork was billed in this bucket.",
+            "type": "string"
+          },
+          "meter": {
+            "description": "The live compute meter. Known values: \"transcode\", \"transcribe\". Additional values may appear.",
+            "type": "string",
+            "x-extensible-enum": [
+              "transcode",
+              "transcribe"
+            ]
+          },
+          "project": {
+            "description": "The project's ID, or `null` once it was deleted or left the org.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quantity": {
+            "description": "Actual billed units, as decimal text.",
+            "type": "string"
+          },
+          "start": {
+            "description": "The bucket's start.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "meter",
+          "quantity",
+          "costMicros",
+          "eligibleQuantity",
+          "eligibleCostMicros"
         ],
         "type": "object"
       },
@@ -3622,12 +3820,24 @@
             "type": "string"
           },
           "canSign": {
-            "description": "Whether `mintToken` signs with it while it is live: the API holds its\nprivate half and it isn't the managed Dashboard previews key. Imported\nasymmetric keys verify only.",
+            "description": "Whether `mintToken` signs with it while it is enabled: the API holds its\nprivate half and it isn't the managed Dashboard previews key. Imported\nasymmetric keys and those created with `client` custody verify only.",
             "type": "boolean"
           },
           "createdAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "disabledAt": {
+            "description": "When it was disabled; `null` while it is enabled.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "description": "Whether tokens it signed verify. `updateKey` turns it off and on.",
+            "type": "boolean"
           },
           "id": {
             "description": "Its key ID, the `kid` of every token it signs.",
@@ -3641,7 +3851,7 @@
             "type": "boolean"
           },
           "privateKey": {
-            "description": "Its private JWK, serialized: answered only by the create (or a retry of\nit with the same `Idempotency-Key`). Save it before discarding the\nresponse.",
+            "description": "Its private JWK, serialized: answered only by a create with `client`\ncustody (or a retry of it with the same `Idempotency-Key`). Save it\nbefore discarding the response.",
             "type": [
               "string",
               "null"
@@ -3649,14 +3859,6 @@
           },
           "publicKey": {
             "description": "Its public JWK. A symmetric (`oct`) key omits the secret `k`, which\n`revealPrivateKey` answers to a writer."
-          },
-          "revokedAt": {
-            "description": "When it stopped verifying; `null` while it is live.",
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "required": [
@@ -3665,6 +3867,7 @@
           "label",
           "publicKey",
           "createdAt",
+          "enabled",
           "canSign",
           "managed"
         ],
@@ -4576,21 +4779,6 @@
             "description": "The charge at list price, in micro-USD, before the free allowance and\ncredit.",
             "format": "int64",
             "type": "integer"
-          },
-          "eligibleCostMicros": {
-            "description": "Estimated always-on list cost in micro-USD, frozen at ingest.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "eligibleQuantity": {
-            "description": "Estimated always-on live compute units, as decimal text. Absent without a baseline.",
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "meter": {
             "description": "What a usage row measures. Known values: \"delivery\", \"recording_delivery\", \"recording\", \"storage\", \"transcode\", \"transcribe\", \"transcribe_recording\", \"transcribe_addon\". Additional values may appear.",
@@ -5873,56 +6061,6 @@
         "x-role": "owner"
       }
     },
-    "/v1/orgs/{oid}/billing/log/token": {
-      "get": {
-        "operationId": "mintOrgLogToken",
-        "parameters": [
-          {
-            "description": "The org's ID.",
-            "in": "path",
-            "name": "oid",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LogToken"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "A failure, its status and `code` saying what went wrong."
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "session": []
-          }
-        ],
-        "summary": "Mint a log token, lasting up to an hour (`expiresAt`) and no longer than the\nAPI token minting it, for an org's billing revision, which moves whenever\nthe org's card, gate, or exemption changes, so an owner rereads its billing\nthen rather than polling. This month's running totals are not covered. Keyed\nby org, so an org with no project has one too. A `GET`, since it only reads.",
-        "tags": [
-          "billing"
-        ],
-        "x-role": "owner"
-      }
-    },
     "/v1/orgs/{oid}/billing/portal": {
       "post": {
         "operationId": "createBillingPortal",
@@ -6350,6 +6488,57 @@
         "tags": [
           "orgs"
         ],
+        "x-role": "read"
+      }
+    },
+    "/v1/orgs/{oid}/log/token": {
+      "get": {
+        "operationId": "mintOrgLogToken",
+        "parameters": [
+          {
+            "description": "The org's ID.",
+            "in": "path",
+            "name": "oid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogToken"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "A failure, its status and `code` saying what went wrong."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Mint a log token, lasting up to an hour (`expiresAt`) and no longer than the\nAPI token minting it, for an org's own platform data, listing in `subscribe`\nonly what the caller may read over REST. `state/billing/{oid}`, for an owner\nwith read on `orgs/{oid}/billing`, moves whenever the org's card, gate, or\nexemption changes, so an owner rereads its billing then rather than polling;\nthis month's running totals are not covered. `audit/org/read.members/{oid}`\ntakes read on `orgs/{oid}/members` and `orgs/{oid}/invites`, and\n`audit/org/owner/{oid}` an owner with read on `orgs/{oid}/tokens`. Keyed by\norg, so an org with no project has them too. Minting returns 403 if the\ncaller reads none of them. A `GET`, since it only reads.",
+        "tags": [
+          "orgs"
+        ],
+        "x-grant": "none",
         "x-role": "read"
       }
     },
@@ -6790,6 +6979,129 @@
         "x-role": "owner"
       }
     },
+    "/v1/orgs/{oid}/savings": {
+      "get": {
+        "operationId": "getOrgSavings",
+        "parameters": [
+          {
+            "description": "The org's ID.",
+            "in": "path",
+            "name": "oid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The bucket width; `day` when absent.",
+            "in": "query",
+            "name": "granularity",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Granularity"
+            }
+          },
+          {
+            "description": "The first bucket's start (RFC 3339). Defaults to a day, a month, or a year\nbefore `to` for hours, days, or months. Hour buckets are kept 35 days.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The end, exclusive (RFC 3339); now when absent.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "meter",
+            "required": false,
+            "schema": {
+              "description": "The live compute meter.",
+              "enum": [
+                "transcode",
+                "transcribe"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the project with this ID still in the org.",
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many rows to return, 1 to 10000; 1000 when absent.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `nextCursor`, read with the same filters.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Savings"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "A failure, its status and `code` saying what went wrong."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "An org's always-on live compute estimates across its projects.",
+        "tags": [
+          "usage"
+        ],
+        "x-grant": "usage",
+        "x-role": "read"
+      }
+    },
     "/v1/orgs/{oid}/tokens": {
       "get": {
         "operationId": "listOrgTokens",
@@ -7204,7 +7516,7 @@
             "session": []
           }
         ],
-        "summary": "An org's usage across its projects.",
+        "summary": "An org's billed usage across its projects.",
         "tags": [
           "usage"
         ],
@@ -7250,7 +7562,7 @@
         "operationId": "listProjects",
         "parameters": [
           {
-            "description": "Only this org's projects. This is an org ID from `GET /v1/orgs`, not a slug.",
+            "description": "Only this org's projects: an org ID from `GET /v1/orgs`, not a slug. An org\nthe caller cannot see is a 404.",
             "in": "query",
             "name": "org",
             "required": false,
@@ -7561,13 +7873,12 @@
             }
           },
           {
-            "description": "The broadcast path as a client dials it, starting with the project's ID.",
+            "description": "The broadcast's path, relative to the project. Empty or absent checks the\nproject's root.",
             "in": "query",
-            "name": "path",
-            "required": true,
+            "name": "broadcast",
+            "required": false,
             "schema": {
               "maxLength": 1000,
-              "minLength": 1,
               "type": "string"
             }
           },
@@ -7624,7 +7935,7 @@
             "session": []
           }
         ],
-        "summary": "Answer what the CDN would decide for one media token (passed in\n`X-Kixel-Token`), or none, dialing a broadcast path to publish or subscribe,\nfrom the project's current keys, public rules, and gates. Admits no one,\nand never stores or answers the token. Session limits, blocked networks,\nand the auth endpoint's answer are not judged.",
+        "summary": "Answer what the CDN would decide for one media token (passed in\n`X-Kixel-Token`), or none, dialing a broadcast to publish or subscribe,\nfrom the project's current keys, public rules, and gates. Admits no one,\nand never stores or answers the token. Session limits, blocked networks,\nand the auth endpoint's answer are not judged.",
         "tags": [
           "keys"
         ],
@@ -7732,6 +8043,155 @@
         "x-demo": true,
         "x-role": "read"
       },
+      "patch": {
+        "operationId": "updateAuthEndpoint",
+        "parameters": [
+          {
+            "description": "The project's ID.",
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthEndpointPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthEndpoint"
+                }
+              }
+            },
+            "headers": {
+              "X-Kixel-Event": {
+                "description": "The opaque `evt_...` id of the last change on the audit feed, also carried by its webhook deliveries, or `none` when it changed nothing. Absent when this response cannot vouch for it, as on a replayed Idempotency-Key.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "A failure, its status and `code` saying what went wrong."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Change a project's auth endpoint, keeping what the body leaves out and\nthe signing secret; a `null` `timeoutMs` returns to the edge's default.\nAnswers 404 with none set.",
+        "tags": [
+          "keys"
+        ],
+        "x-audited": true,
+        "x-role": "write"
+      },
+      "post": {
+        "operationId": "createAuthEndpoint",
+        "parameters": [
+          {
+            "description": "The project's ID.",
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the first answer to a retry carrying the same key and body, for a day.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthEndpointInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthEndpoint"
+                }
+              }
+            },
+            "headers": {
+              "X-Kixel-Event": {
+                "description": "The opaque `evt_...` id of the last change on the audit feed, also carried by its webhook deliveries, or `none` when it changed nothing. Absent when this response cannot vouch for it, as on a replayed Idempotency-Key.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "A failure, its status and `code` saying what went wrong."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Create a project's auth endpoint, answering its signing secret once. A\nproject has one: with it set, this answers 409 `already_exists` and\nchanges nothing. Send an `Idempotency-Key` to get the same answer back on\na retry, until the endpoint is deleted.",
+        "tags": [
+          "keys"
+        ],
+        "x-audited": true,
+        "x-role": "write"
+      },
       "put": {
         "operationId": "setAuthEndpoint",
         "parameters": [
@@ -7807,7 +8267,7 @@
             "session": []
           }
         ],
-        "summary": "Save a project's auth endpoint. Creating one answers its signing secret\nonce; changing its URL or timeout keeps the secret. Send an\n`Idempotency-Key` to get the same answer back on a retry, until the\nendpoint is deleted.",
+        "summary": "Save a project's auth endpoint whole, creating it or replacing its URL and\ntimeout; leaving `timeoutMs` out clears it. Creating one answers its\nsigning secret once; replacing keeps the secret. `createAuthEndpoint` only\ncreates, and `updateAuthEndpoint` only changes what it is sent. Send an\n`Idempotency-Key` to get the same answer back on a retry, until the\nendpoint is deleted.",
         "tags": [
           "keys"
         ],
@@ -8122,7 +8582,7 @@
         "x-role": "read"
       },
       "post": {
-        "description": "Send an `Idempotency-Key` to get the same bucket back on a retry.\nChanging only `secretAccessKey` replays the original response without\ntesting or saving the new secret. Use `setBucketCredentials` to rotate it.",
+        "description": "Send an `Idempotency-Key` to get the same bucket back on a retry.\nUse `setBucketCredentials` to rotate its credentials.",
         "operationId": "createBucket",
         "parameters": [
           {
@@ -8624,7 +9084,7 @@
             "session": []
           }
         ],
-        "summary": "Create a signing key, answering its private half only this once: save it\nbefore discarding the response. Send an `Idempotency-Key` to get the same key\nback on a retry.",
+        "summary": "Create a signing key. `custody` says who keeps its private half: `api` to\nsign with `mintToken`, or `client` to sign on your own server, which answers\n`privateKey` only this once. Send an `Idempotency-Key` to get the same key\nback on a retry.",
         "tags": [
           "keys"
         ],
@@ -8973,7 +9433,7 @@
             "session": []
           }
         ],
-        "summary": "A symmetric signing key's private half, to sign media tokens outside the\nAPI. An asymmetric key's private half is shown once, on its create, as v1\ndid. Asymmetric keys answer 409. Each reveal is recorded in the audit log.",
+        "summary": "A symmetric signing key's private half, to sign media tokens outside the\nAPI. Asymmetric keys answer 409: only a create with `client` custody\nanswers theirs. Each reveal is recorded in the audit log.",
         "tags": [
           "keys"
         ],
@@ -9019,16 +9479,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RotateInput"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -9066,7 +9516,7 @@
             "session": []
           }
         ],
-        "summary": "Replace the Dashboard previews key `{id}` with a new one in the same state.\nThe old key is disabled at once, so tokens it signed stop verifying once\nedges reload and open previews reconnect with the new key; it then becomes\nan ordinary disabled key, deletable like any other. Other keys answer 409:\nrotate those by creating a new key and disabling the old one.\nSend `{}` or `{\"overlapSeconds\":0}`. Preview keys cannot overlap.\nRetry with the same `Idempotency-Key` to recover the replacement.",
+        "summary": "Replace the Dashboard previews key `{id}` with a new one in the same state.\nThe old key is disabled at once, so tokens it signed stop verifying once\nedges reload and open previews reconnect with the new key; it then becomes\nan ordinary disabled key, deletable like any other. Other keys answer 409:\nrotate those by creating a new key and disabling the old one.\nTakes no body. Retry with the same `Idempotency-Key` to recover the replacement.",
         "tags": [
           "keys"
         ],
@@ -9552,6 +10002,73 @@
         "x-demo": true,
         "x-role": "read"
       },
+      "patch": {
+        "operationId": "updatePublicAccess",
+        "parameters": [
+          {
+            "description": "The project's ID.",
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicAccessPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicAccessResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Kixel-Event": {
+                "description": "The opaque `evt_...` id of the last change on the audit feed, also carried by its webhook deliveries, or `none` when it changed nothing. Absent when this response cannot vouch for it, as on a replayed Idempotency-Key.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "A failure, its status and `code` saying what went wrong."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Change a project's public access rules, keeping the list the body leaves\nout. Edges apply them on their next reload.",
+        "tags": [
+          "keys"
+        ],
+        "x-audited": true,
+        "x-role": "write"
+      },
       "put": {
         "operationId": "setPublicAccess",
         "parameters": [
@@ -9612,7 +10129,7 @@
             "session": []
           }
         ],
-        "summary": "Replace a project's public access rules. Edges apply them on their next\nreload.",
+        "summary": "Replace a project's public access rules, both lists at once. Edges apply\nthem on their next reload.",
         "tags": [
           "keys"
         ],
@@ -10099,7 +10616,7 @@
             }
           },
           {
-            "description": "An earlier response's `sinceCursor`: answer the recordings that changed\nafter it, and the IDs that left the listing, instead of a page.",
+            "description": "An earlier response's `sinceCursor`: answer the recordings that changed\nafter it, and the IDs that left the listing. Continue a `nextCursor`\nwith just `cursor`.",
             "in": "query",
             "name": "since",
             "required": false,
@@ -10137,7 +10654,7 @@
             "session": []
           }
         ],
-        "summary": "A project's recordings, newest first (by `startedAt`, then by ID, both\ndescending), or with `since` the changes after an earlier response.\nIf the changes expired or exceed `limit`, 410 `cursor_expired` means\nto replace the listing by starting again without `since` or `cursor`.",
+        "summary": "A project's recordings, newest first (by `startedAt`, then by ID, both\ndescending), or with `since` the changes after an earlier response.\nPage either with `nextCursor`. A `since` over seven days old returns 410\n`cursor_expired`: replace the listing by starting again without `since`\nor `cursor`.",
         "tags": [
           "recordings"
         ],
@@ -10595,6 +11112,121 @@
           "recordings"
         ],
         "x-demo": true,
+        "x-role": "read"
+      }
+    },
+    "/v1/projects/{pid}/savings": {
+      "get": {
+        "operationId": "getProjectSavings",
+        "parameters": [
+          {
+            "description": "The project's ID.",
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The bucket width; `day` when absent.",
+            "in": "query",
+            "name": "granularity",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Granularity"
+            }
+          },
+          {
+            "description": "The first bucket's start (RFC 3339). Defaults to a day, a month, or a year\nbefore `to` for hours, days, or months. Hour buckets are kept 35 days.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The end, exclusive (RFC 3339); now when absent.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "meter",
+            "required": false,
+            "schema": {
+              "description": "The live compute meter.",
+              "enum": [
+                "transcode",
+                "transcribe"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many rows to return, 1 to 10000; 1000 when absent.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `nextCursor`, read with the same filters.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Savings"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "A failure, its status and `code` saying what went wrong."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "A project's always-on live compute estimates while its org owned it.",
+        "tags": [
+          "usage"
+        ],
+        "x-demo": true,
+        "x-grant": "usage",
         "x-role": "read"
       }
     },
@@ -11775,7 +12407,7 @@
             "session": []
           }
         ],
-        "summary": "A project's usage while its org owned it.",
+        "summary": "A project's billed usage while its org owned it.",
         "tags": [
           "usage"
         ],
@@ -12409,6 +13041,98 @@
         "x-role": "read"
       }
     },
+    "/v1/projects/{pid}/webhooks/{id}/deliveries/{deliveryId}/redeliver": {
+      "post": {
+        "operationId": "redeliverWebhook",
+        "parameters": [
+          {
+            "description": "The project's ID.",
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The webhook's ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The delivery's ID.",
+            "in": "path",
+            "name": "deliveryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the first answer to a retry carrying the same key and body, for a day.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Delivery"
+                }
+              }
+            },
+            "headers": {
+              "X-Kixel-Event": {
+                "description": "The opaque `evt_...` id of the last change on the audit feed, also carried by its webhook deliveries, or `none` when it changed nothing. Absent when this response cannot vouch for it, as on a replayed Idempotency-Key.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "A failure, its status and `code` saying what went wrong."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Queue a failed delivery to a project webhook again, with a fresh retry\nschedule. It keeps its ID and event, so the `webhook-id` your endpoint\ndeduplicates on stays the same, and each attempt signs a new\n`webhook-timestamp`. 409 unless the delivery has failed and the webhook is\nenabled and still subscribes to its event. Send an `Idempotency-Key` to get\nthe same answer back on a retry.",
+        "tags": [
+          "webhooks"
+        ],
+        "x-audited": true,
+        "x-role": "write"
+      }
+    },
     "/v1/projects/{pid}/webhooks/{id}/rotate": {
       "post": {
         "operationId": "rotateWebhook",
@@ -12941,7 +13665,7 @@
   },
   "servers": [
     {
-      "url": "https://api.kixel.ai"
+      "url": "https://api.kixel.wtf"
     }
   ],
   "tags": [

@@ -10,14 +10,18 @@ import (
 
 // OperationRoutes maps each generated method's HTTP verb and path to its OpenAPI operation ID.
 var OperationRoutes = map[string]string{
+	"DELETE /v1/orgs/{oid}/tokens/{id}":              "revokeOrgToken",
 	"DELETE /v1/projects/{pid}":                      "deleteProject",
 	"DELETE /v1/projects/{pid}/auth/endpoint":        "deleteAuthEndpoint",
 	"DELETE /v1/projects/{pid}/keys/{id}":            "deleteKey",
 	"DELETE /v1/projects/{pid}/recording/rules/{id}": "deleteRecordingRule",
 	"DELETE /v1/projects/{pid}/recordings":           "deleteRuleRecordings",
 	"DELETE /v1/projects/{pid}/stream-keys/{id}":     "deleteStreamKey",
+	"DELETE /v1/projects/{pid}/tokens/{id}":          "revokeProjectToken",
 	"DELETE /v1/projects/{pid}/webhooks/{id}":        "deleteWebhook",
+	"GET /v1/orgs/{oid}":                             "getOrg",
 	"GET /v1/orgs/{oid}/billing/settings":            "getOrgBillingSettings",
+	"GET /v1/orgs/{oid}/tokens/{id}":                 "getOrgToken",
 	"GET /v1/projects":                               "listProjects",
 	"GET /v1/projects/{pid}":                         "getProject",
 	"GET /v1/projects/{pid}/auth/endpoint":           "getAuthEndpoint",
@@ -26,24 +30,27 @@ var OperationRoutes = map[string]string{
 	"GET /v1/projects/{pid}/public-access":           "getPublicAccess",
 	"GET /v1/projects/{pid}/recording/rules/{id}":    "getRecordingRule",
 	"GET /v1/projects/{pid}/stream-keys/{id}":        "getStreamKey",
+	"GET /v1/projects/{pid}/tokens/{id}":             "getProjectToken",
 	"GET /v1/projects/{pid}/webhooks/{id}":           "getWebhook",
 	"GET /v1/security/tokens/current":                "getCurrentToken",
 	"PATCH /v1/orgs/{oid}/billing/settings":          "updateOrgBillingSettings",
 	"PATCH /v1/projects/{pid}":                       "updateProject",
+	"PATCH /v1/projects/{pid}/auth/endpoint":         "updateAuthEndpoint",
 	"PATCH /v1/projects/{pid}/keys/{id}":             "updateKey",
 	"PATCH /v1/projects/{pid}/limits":                "setSessionLimits",
 	"PATCH /v1/projects/{pid}/recording/rules/{id}":  "updateRecordingRule",
 	"PATCH /v1/projects/{pid}/webhooks/{id}":         "updateWebhook",
+	"POST /v1/orgs/{oid}/tokens":                     "createOrgToken",
 	"POST /v1/projects":                              "createProject",
+	"POST /v1/projects/{pid}/auth/endpoint":          "createAuthEndpoint",
 	"POST /v1/projects/{pid}/auth/endpoint/rotate":   "rotateAuthEndpoint",
 	"POST /v1/projects/{pid}/keys":                   "createKey",
 	"POST /v1/projects/{pid}/keys/import":            "importKey",
-	"POST /v1/projects/{pid}/keys/{id}/private":      "revealPrivateKey",
 	"POST /v1/projects/{pid}/recording/rules":        "createRecordingRule",
 	"POST /v1/projects/{pid}/stream-keys":            "createStreamKey",
+	"POST /v1/projects/{pid}/tokens":                 "createProjectToken",
 	"POST /v1/projects/{pid}/webhooks":               "createWebhook",
 	"POST /v1/projects/{pid}/webhooks/{id}/rotate":   "rotateWebhook",
-	"PUT /v1/projects/{pid}/auth/endpoint":           "setAuthEndpoint",
 	"PUT /v1/projects/{pid}/public-access":           "setPublicAccess",
 }
 
@@ -54,6 +61,43 @@ func (c *Client) GetCurrentToken(ctx context.Context, out *ApiToken) error {
 		Path:   "/security/tokens/current",
 		Safe:   true,
 	}, out)
+}
+
+// GetOrg calls GET /v1/orgs/{oid}.
+func (c *Client) GetOrg(ctx context.Context, oid string, out *Org) error {
+	return call(ctx, c, request{
+		Method: http.MethodGet,
+		Path:   "/orgs/" + url.PathEscape(oid),
+		Safe:   true,
+	}, out)
+}
+
+// GetOrgToken calls GET /v1/orgs/{oid}/tokens/{id}.
+func (c *Client) GetOrgToken(ctx context.Context, oid string, id string, out *ApiToken) error {
+	return call(ctx, c, request{
+		Method: http.MethodGet,
+		Path:   "/orgs/" + url.PathEscape(oid) + "/tokens/" + url.PathEscape(id),
+		Safe:   true,
+	}, out)
+}
+
+// CreateOrgToken calls POST /v1/orgs/{oid}/tokens.
+func (c *Client) CreateOrgToken(ctx context.Context, oid string, body OrgTokenInput, out *CreatedApiToken) error {
+	return call(ctx, c, request{
+		Method:         http.MethodPost,
+		Path:           "/orgs/" + url.PathEscape(oid) + "/tokens",
+		Body:           body,
+		IdempotencyKey: newIdempotencyKey(),
+	}, out)
+}
+
+// RevokeOrgToken calls DELETE /v1/orgs/{oid}/tokens/{id}.
+func (c *Client) RevokeOrgToken(ctx context.Context, oid string, id string) error {
+	return c.do(ctx, request{
+		Method: http.MethodDelete,
+		Path:   "/orgs/" + url.PathEscape(oid) + "/tokens/" + url.PathEscape(id),
+		Safe:   true,
+	})
 }
 
 // GetOrgBillingSettings calls GET /v1/orgs/{oid}/billing/settings.
@@ -179,13 +223,23 @@ func (c *Client) GetAuthEndpoint(ctx context.Context, pid string, out *AuthEndpo
 	}, out)
 }
 
-// SetAuthEndpoint calls PUT /v1/projects/{pid}/auth/endpoint.
-func (c *Client) SetAuthEndpoint(ctx context.Context, pid string, body AuthEndpointInput, out *AuthEndpoint) error {
+// CreateAuthEndpoint calls POST /v1/projects/{pid}/auth/endpoint.
+func (c *Client) CreateAuthEndpoint(ctx context.Context, pid string, body AuthEndpointInput, out *AuthEndpoint) error {
 	return call(ctx, c, request{
-		Method:         http.MethodPut,
+		Method:         http.MethodPost,
 		Path:           "/projects/" + url.PathEscape(pid) + "/auth/endpoint",
 		Body:           body,
 		IdempotencyKey: newIdempotencyKey(),
+	}, out)
+}
+
+// UpdateAuthEndpoint calls PATCH /v1/projects/{pid}/auth/endpoint.
+func (c *Client) UpdateAuthEndpoint(ctx context.Context, pid string, body AuthEndpointPatch, out *AuthEndpoint) error {
+	return call(ctx, c, request{
+		Method: http.MethodPatch,
+		Path:   "/projects/" + url.PathEscape(pid) + "/auth/endpoint",
+		Body:   body,
+		Safe:   true,
 	}, out)
 }
 
@@ -254,15 +308,6 @@ func (c *Client) DeleteKey(ctx context.Context, pid string, id string) error {
 		Path:   "/projects/" + url.PathEscape(pid) + "/keys/" + url.PathEscape(id),
 		Safe:   true,
 	})
-}
-
-// RevealPrivateKey calls POST /v1/projects/{pid}/keys/{id}/private.
-func (c *Client) RevealPrivateKey(ctx context.Context, pid string, id string, out *PrivateKey) error {
-	return call(ctx, c, request{
-		Method: http.MethodPost,
-		Path:   "/projects/" + url.PathEscape(pid) + "/keys/" + url.PathEscape(id) + "/private",
-		Safe:   true,
-	}, out)
 }
 
 // CreateRecordingRule calls POST /v1/projects/{pid}/recording/rules.
@@ -387,6 +432,34 @@ func (c *Client) DeleteStreamKey(ctx context.Context, pid string, id string) err
 	return c.do(ctx, request{
 		Method: http.MethodDelete,
 		Path:   "/projects/" + url.PathEscape(pid) + "/stream-keys/" + url.PathEscape(id),
+		Safe:   true,
+	})
+}
+
+// GetProjectToken calls GET /v1/projects/{pid}/tokens/{id}.
+func (c *Client) GetProjectToken(ctx context.Context, pid string, id string, out *ApiToken) error {
+	return call(ctx, c, request{
+		Method: http.MethodGet,
+		Path:   "/projects/" + url.PathEscape(pid) + "/tokens/" + url.PathEscape(id),
+		Safe:   true,
+	}, out)
+}
+
+// CreateProjectToken calls POST /v1/projects/{pid}/tokens.
+func (c *Client) CreateProjectToken(ctx context.Context, pid string, body ProjectTokenInput, out *CreatedApiToken) error {
+	return call(ctx, c, request{
+		Method:         http.MethodPost,
+		Path:           "/projects/" + url.PathEscape(pid) + "/tokens",
+		Body:           body,
+		IdempotencyKey: newIdempotencyKey(),
+	}, out)
+}
+
+// RevokeProjectToken calls DELETE /v1/projects/{pid}/tokens/{id}.
+func (c *Client) RevokeProjectToken(ctx context.Context, pid string, id string) error {
+	return c.do(ctx, request{
+		Method: http.MethodDelete,
+		Path:   "/projects/" + url.PathEscape(pid) + "/tokens/" + url.PathEscape(id),
 		Safe:   true,
 	})
 }

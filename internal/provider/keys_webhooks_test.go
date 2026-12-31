@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -26,7 +27,7 @@ func TestKeysWebhooksWireContracts(t *testing.T) {
 	}
 
 	var key client.SigningKey
-	if err := c.CreateKey(t.Context(), "p1", client.KeyInput{Algorithm: "ES256", Label: new("key")}, &key); err != nil {
+	if err := c.CreateKey(t.Context(), "p1", client.KeyInput{Algorithm: "ES256", Custody: "client", Label: new("key")}, &key); err != nil {
 		t.Fatal(err)
 	}
 	if key.Label != "key" || string(key.PublicKey) != `{"kty":"EC","alg":"ES256","kid":"k1"}` || key.PrivateKey == nil || *key.PrivateKey == "" {
@@ -39,7 +40,7 @@ func TestKeysWebhooksWireContracts(t *testing.T) {
 	if hook.Origin != "https://hooks.example.com:443" || hook.Secret != nil {
 		t.Fatalf("decoded webhook: %+v", hook)
 	}
-	mock.checkBodies("POST /v1/projects/p1/keys", `{"algorithm":"ES256","label":"key"}`)
+	mock.checkBodies("POST /v1/projects/p1/keys", `{"algorithm":"ES256","custody":"client","label":"key"}`)
 	mock.checkBodies("PATCH /v1/projects/p1/webhooks/h1", `{"url":"https://hooks.example.com:443/path"}`)
 }
 
@@ -89,6 +90,7 @@ func TestKeysWebhooksProviderCRUD(t *testing.T) {
 resource "kixel_signing_key" "key" {
   project_id = "p1"
   algorithm = "ES256"
+  custody = "client"
   label = "one"
 }
 resource "kixel_signing_key" "imported" {
@@ -113,6 +115,7 @@ resource "kixel_webhook" "hook" {
 resource "kixel_signing_key" "key" {
   project_id = "p1"
   algorithm = "ES256"
+  custody = "client"
   label = "two"
 }
 resource "kixel_signing_key" "imported" {
@@ -131,12 +134,12 @@ resource "kixel_webhook" "hook" {
 			},
 		},
 	})
-	mock.checkBodies("POST /v1/projects/p1/keys", `{"algorithm":"ES256","label":"one"}`)
+	mock.checkBodies("POST /v1/projects/p1/keys", `{"algorithm":"ES256","custody":"client","label":"one"}`)
 	mock.checkBodies("PATCH /v1/projects/p1/webhooks/h1", `{"url":"https://hooks.example.com/changed","events":["recording.failed"]}`)
 }
 
 func existingKey() client.SigningKey {
-	return client.SigningKey{ID: "k1", Algorithm: "ES256", PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1","crv":"P-256","x":"x","y":"y"}`), CreatedAt: createdAt}
+	return client.SigningKey{ID: "k1", Algorithm: "ES256", CanSign: false, Enabled: true, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1","crv":"P-256","x":"x","y":"y"}`), CreatedAt: createdAt}
 }
 
 func existingHook() client.Webhook {
@@ -253,7 +256,8 @@ resource "kixel_signing_key" "test" {
 }`, server.URL+"/v1", mode)
 	}
 	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, PreventPostDestroyRefresh: true, Steps: []resource.TestStep{
-		{Config: config(`algorithm = "ES256"`)},
+		{Config: config(`algorithm = "ES256"
+  custody = "client"`)},
 		{Config: config(fmt.Sprintf("public_key = %q", jwk)), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: resource.ConfigPlanChecks{
 			PostApplyPreRefresh: []plancheck.PlanCheck{plancheck.ExpectResourceAction("kixel_signing_key.test", plancheck.ResourceActionReplace)},
 		}},
@@ -282,6 +286,7 @@ func TestSigningKeyMissingPrivateKey(t *testing.T) {
 resource "kixel_signing_key" "test" {
   project_id = "p1"
   algorithm = "ES256"
+  custody = "client"
 }`, server.URL+"/v1")
 			unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 				{Config: config, ExpectError: regexp.MustCompile(tc.want)},
@@ -326,7 +331,7 @@ func TestSigningKeyAdoptionGuards(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state, plan := nullResourceState(t, s), nullResourcePlan(t, s)
-			m := signingKeyModel{PublicKey: tc.prior, PublicJWK: tc.returned, KeyType: types.StringValue(tc.keyType)}
+			m := signingKeyModel{PublicKey: tc.prior, PublicJWK: tc.returned, KeyType: types.StringValue(tc.keyType), Scope: types.ObjectNull(map[string]attr.Type{"publish": types.SetType{ElemType: types.StringType}, "subscribe": types.SetType{ElemType: types.StringType}})}
 			if d := state.Set(t.Context(), &m); d.HasError() {
 				t.Fatal(d)
 			}
@@ -347,5 +352,13 @@ func TestSigningKeyAdoptionGuards(t *testing.T) {
 				t.Fatalf("update diagnostics = %v", update.Diagnostics)
 			}
 		})
+	}
+}
+
+func TestNormalizeSigningScope(t *testing.T) {
+	for _, tc := range []struct{ in, want []string }{{[]string{"live", "live/cam"}, []string{"live"}}, {[]string{"", "live"}, []string{""}}, {[]string{"**", "live/**"}, []string{""}}, {[]string{"live/**", "live/cam"}, []string{"live"}}, {[]string{"live/cam", "live"}, []string{"live"}}, {[]string{"live", "**"}, []string{""}}} {
+		if got := normalizeSigningScope(tc.in); !slices.Equal(got, tc.want) {
+			t.Errorf("normalizeSigningScope(%v) = %v, want %v", tc.in, got, tc.want)
+		}
 	}
 }

@@ -1,6 +1,6 @@
 # Kixel Terraform and OpenTofu provider
 
-> Manage [Kixel](https://kixel.ai) CDN projects, public access, session limits, auth endpoints, signing keys, stream keys, recording rules, webhooks, and organization billing settings through the `/v1` management API.
+> Manage [Kixel](https://kixel.ai) CDN projects, API tokens, public access, session limits, auth endpoints, signing keys, stream keys, recording rules, webhooks, and organization billing settings through the `/v1` management API.
 
 Generated from the provider schema by `just docs`. Do not edit.
 
@@ -30,14 +30,20 @@ provider "kixel" {}
 
 Export an API token (`kixel_...`) as `KIXEL_TOKEN`, or set the `token` attribute:
 
-- **Organization token** (**Organization → API tokens** in [Kixel](https://kixel.ai/project)): recommended for Terraform and CI. Its `Owner` role is required to destroy `kixel_project`; `write:projects` permits creating and managing projects and their sub-resources, and `write:orgs/<org_id>/billing` permits managing `kixel_org_billing_settings`. It outlives individual members.
-- **Project token** (**Settings → API tokens** inside a project): scoped to one existing project. Cannot create or delete `kixel_project` resources or manage `kixel_org_billing_settings`. Using `force_destroy = true` on `kixel_recording_rule` requires both `write:recording` and `write:recordings` (otherwise the rule is disabled before recording deletion fails with `403`).
+- **Organization token** (**Organization → API tokens** in [Kixel](https://kixel.ai/project)): recommended for Terraform and CI. It outlives individual members and has the `Owner` role needed to delete projects. Grant `write:projects` for project management. Creating project tokens also requires `write:orgs/<org_id>/tokens`. Creating organization tokens requires that token grant and the permissions you delegate. Managing `kixel_org_billing_settings` requires `write:orgs/<org_id>/billing`.
+- **Project token** (**Settings → API tokens** inside a project): scoped to one existing project. Cannot create or delete `kixel_project`, `kixel_project_token`, or `kixel_org_token` resources, or manage `kixel_org_billing_settings`. Using `force_destroy = true` on `kixel_recording_rule` requires both `write:recording` and `write:recordings` (otherwise the rule is disabled before recording deletion fails with `403`).
 
 [Personal Account tokens](https://kixel.ai/settings/tokens) tie CI to one member's access. They cannot delete projects unless the member has the `owner` role. See [API tokens](https://doc.kixel.ai/tokens#api-tokens) for permissions.
 
 The provider defaults to `https://api.kixel.ai/v1`. For staging, set `KIXEL_ENDPOINT` (or `endpoint`) to `https://api.kixel.wtf/v1` and use a staging token.
 
 ## Secret Rotation
+
+### API tokens
+
+Every argument change replaces a `kixel_project_token` or `kixel_org_token`. Use `lifecycle { create_before_destroy = true }` so dependent resources can switch to the new `token` before Terraform revokes the old one. For callers outside Terraform, add a second resource, switch callers, then remove the first resource in a later apply. Revocation takes effect immediately.
+
+The API returns the secret only on creation. Terraform marks `token` sensitive but stores it in state, so restrict access to the state and its backups. Imported tokens keep `token = null` until replacement. After revocation or expiration, refresh removes the token from state. Set a future `expires_at` before recreating an expired token. A new token cannot outlive the token used to create it.
 
 ### Webhooks and auth endpoints
 
@@ -49,11 +55,11 @@ For immediate cutover after a leak, set `secret_rotation_overlap_seconds = 0` an
 
 The API retains one previous secret. Deploy the current secret before changing `secret_rotation_version` again, or the older overlap can end sooner than expected. Replacing an endpoint loses webhook delivery history and can interrupt authentication.
 
-Before creating `kixel_auth_endpoint`, the provider checks for a live endpoint and stops if one exists. Import it with `terraform import kixel_auth_endpoint.<name> <project_id>`. The check and write are separate requests, so avoid concurrent changes. Never use `create_before_destroy` on this per-project singleton because replacement can delete the live endpoint.
+Creation atomically fails when the project already has an auth endpoint. Import it with `terraform import kixel_auth_endpoint.<name> <project_id>` before managing it. This prevents a same-project `create_before_destroy` replacement from deleting the live endpoint.
 
 ### Signing keys
 
-Changing `algorithm` or `public_key` on `kixel_signing_key` replaces the key and immediately invalidates tokens it signed. To rotate without downtime, keep two `kixel_signing_key` resources overlapping. Add the new key, move token signers to it, wait for existing tokens to expire, then remove the old key in a second apply. Never use a single-resource `create_before_destroy` rotation.
+Changing `algorithm`, `custody`, `scope`, or `public_key` on `kixel_signing_key` replaces the key and immediately invalidates tokens it signed. To rotate without downtime, keep two `kixel_signing_key` resources overlapping. Add the new key, move token signers to it, wait for existing tokens to expire, then remove the old key in a second apply. Never use a single-resource `create_before_destroy` rotation.
 
 ### Stream keys
 
@@ -114,7 +120,7 @@ Import: `terraform import kixel_session_limits.<name> <project_id>`
 
 The HTTPS endpoint that authorizes tokenless sessions for a project.
 
-Creation checks for an existing endpoint before writing. Import an existing endpoint with `terraform import kixel_auth_endpoint.<name> <project_id>`. Avoid concurrent writes during creation. Never use `create_before_destroy` on this per-project singleton.
+Creation fails when the project already has an endpoint. Import an existing endpoint with `terraform import kixel_auth_endpoint.<name> <project_id>`.
 
 Change `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures. For immediate cutover after a leak, set `secret_rotation_overlap_seconds = 0` in the same apply. Setting zero on creation or without changing the version fails planning.
 
@@ -137,7 +143,7 @@ Import: `terraform import kixel_auth_endpoint.<name> <project_id>`
 
 A key that signs the media tokens publishers and viewers present to the relay.
 
-Generate a key with `algorithm`, or register your own asymmetric key with `public_key` and sign tokens yourself. Changing `algorithm` or replacing a configured `public_key` replaces the key and invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
+Generate a key with `algorithm`, `custody`, and optional `scope`, or register your own asymmetric key with `public_key` and sign tokens yourself. Changing `algorithm`, `custody`, `scope`, or replacing a configured `public_key` replaces the key and invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
 
 Docs: [docs/resources/signing_key.md](docs/resources/signing_key.md)
 
@@ -147,13 +153,18 @@ Import: `terraform import kixel_signing_key.<name> <project_id>/<id>`
 | --- | --- | --- | --- |
 | `project_id` | string | required, replaces | The project's immutable ID. Changing this replaces the resource. |
 | `algorithm` | string | optional, computed, replaces | Algorithm for a generated key: `ES256`, `ES384`, or `HS256`. Exactly one of `algorithm` and `public_key` is required. Changing this replaces the key. |
+| `custody` | string | optional, replaces | Private-key custody for generated keys. `api` keeps the private key on Kixel and `client` returns it once for local signing. Changing this replaces the key. |
 | `enabled` | bool | optional, computed | Whether the relay accepts tokens signed by this key. Defaults to `true`. Disabling a signing key permanently deletes all stream keys created by its media tokens, even if re-enabled later. |
 | `label` | string | optional, computed | Human-readable label (trimmed, at most 100 characters). Defaults to `""`. |
 | `public_key` | string | optional, replaces | Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Switching from a generated key replaces it. After import, only a JWK matching the existing asymmetric key can be adopted in place. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while semantically equivalent JSON or base64url formatting avoids replacement. |
+| `scope` | object | optional, replaces | Optional project-relative publish and subscribe prefixes for generated keys. Changing this replaces the key. |
+| `scope.publish` | set(string) | optional, computed | Prefixes the key may publish to. An empty string covers the whole project. An omitted direction grants nothing. |
+| `scope.subscribe` | set(string) | optional, computed | Prefixes the key may subscribe to. An empty string covers the whole project. An omitted direction grants nothing. |
+| `can_sign` | bool | computed | Whether the key can sign tokens. |
 | `created_at` | string | computed | Creation time, RFC 3339. |
 | `id` | string | computed | Key ID, the `kid` in tokens it signs. |
 | `key_type` | string | computed | `symmetric` or `asymmetric`. |
-| `private_key` | string | computed, sensitive | The generated private key as a serialized JWK. Null when registering `public_key` or after importing an asymmetric key; symmetric keys remain readable after import. |
+| `private_key` | string | computed, sensitive | The generated private key as a serialized JWK. Populated once on creation when `custody = "client"`. Null for `custody = "api"`, `public_key` imports, and after `terraform import`. |
 | `public_jwk` | string | computed | The public JWK returned by the API. The server may add a `kid` and canonicalize fields. |
 
 ### kixel_stream_key
@@ -192,8 +203,10 @@ Import: `terraform import kixel_recording_rule.<name> <project_id>/<id>`
 | Attribute | Type | Use | Description |
 | --- | --- | --- | --- |
 | `project_id` | string | required, replaces | The project's immutable ID. Changing this replaces the resource. |
+| `description` | string | optional, computed | Optional description for the recording rule. Defaults to `""`. |
 | `enabled` | bool | optional, computed | Whether the rule records new broadcasts. Defaults to `true`. |
 | `force_destroy` | bool | optional, computed | On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Changing this flag in the same apply as a `prefix` or `project_id` replacement is refused at plan time. Apply the flag alone first. Destroy and other forms of replacement still use the value from prior state. With a Project token, requires both `write:recording` and `write:recordings`. |
+| `name` | string | optional, computed | Optional name for the recording rule. Defaults to `""`. |
 | `prefix` | string | optional, computed, replaces | Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `""`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`. |
 | `retention_days` | number | optional, computed | Days to keep recordings in managed archive storage. Accepts `1`, `7`, `30`, `90`, `180`, or `365`. Defaults to `7`. |
 | `transcribe` | bool | optional, computed | Batch-transcribe completed recordings. Defaults to `false`. |
@@ -237,6 +250,50 @@ Import: `terraform import kixel_org_billing_settings.<name> <org_id>`
 | `org_id` | string | required, replaces | The organization's immutable ID, such as the `org` attribute of a `kixel_project`. Changing this replaces the resource. |
 | `billing_contact` | string | optional | Email address that receives invoices and receipts, in lowercase with an ASCII (punycode) domain. Omit it or set it to null to use the organization's first owner. |
 
+### kixel_project_token
+
+An API token for one project. To create it, use an Organization token with both `write:projects` and `write:orgs/<org_id>/tokens`. Supply at least one reachable grant in `read` or `write`. The API checks the grants when you apply.
+
+Every argument change replaces the token. Set `lifecycle { create_before_destroy = true }` to issue the replacement before revoking the old token. Switch callers before revocation. Protect Terraform state because it contains the bearer secret.
+
+Docs: [docs/resources/project_token.md](docs/resources/project_token.md)
+
+Import: `terraform import kixel_project_token.<name> <project_id>/<id>`
+
+| Attribute | Type | Use | Description |
+| --- | --- | --- | --- |
+| `name` | string | required, replaces | A non-empty name with no leading or trailing whitespace. |
+| `project_id` | string | required, replaces | The project's immutable ID. Changing this replaces the resource. |
+| `expires_at` | string | optional, replaces | RFC 3339 expiration time with at most microsecond precision. Omit for no expiry. A token must expire no later than its parent. Equivalent spellings of the same instant do not replace the token. |
+| `read` | set(string) | optional, computed, replaces | Subtrees the token may read. Use project-relative paths such as `keys` or `webhooks`. Defaults to `[]`. |
+| `write` | set(string) | optional, computed, replaces | Subtrees the token may read and write. Use project-relative paths such as `keys` or `webhooks`. Defaults to `[]`. |
+| `created_at` | string | computed | Creation time, RFC 3339. |
+| `id` | string | computed | Token ID used for import and revocation. |
+| `org` | string | computed | ID of the organization that owns the token. |
+| `token` | string | computed, sensitive | Bearer secret (`kixel_...`), returned only on creation. Remains `null` after import until replacement. |
+
+### kixel_org_token
+
+An organization-owned API token for automation. Use an Organization token with `write:orgs/<org_id>/tokens` and all the grants you delegate. Supply at least one reachable grant in `read` or `write`. The API checks the grants when you apply.
+
+Every argument change replaces the token. Set `lifecycle { create_before_destroy = true }` to issue the replacement before revoking the old token. Switch callers before revocation. Protect Terraform state because it contains the bearer secret.
+
+Docs: [docs/resources/org_token.md](docs/resources/org_token.md)
+
+Import: `terraform import kixel_org_token.<name> <org_id>/<id>`
+
+| Attribute | Type | Use | Description |
+| --- | --- | --- | --- |
+| `name` | string | required, replaces | A non-empty name with no leading or trailing whitespace. |
+| `org_id` | string | required, replaces | The organization's immutable ID. Changing this replaces the token. |
+| `expires_at` | string | optional, replaces | RFC 3339 expiration time with at most microsecond precision. Omit for no expiry. A token must expire no later than its parent. Equivalent spellings of the same instant do not replace the token. |
+| `read` | set(string) | optional, computed, replaces | Subtrees the token may read. Use paths relative to `/v1`, such as `projects` or `orgs/<org_id>/tokens`. Spell out the organization ID because the API rewrites `orgs/*`. Defaults to `[]`. |
+| `write` | set(string) | optional, computed, replaces | Subtrees the token may read and write. Use paths relative to `/v1`, such as `projects` or `orgs/<org_id>/tokens`. Spell out the organization ID because the API rewrites `orgs/*`. Defaults to `[]`. |
+| `created_at` | string | computed | Creation time, RFC 3339. |
+| `id` | string | computed | Token ID used for import and revocation. |
+| `org` | string | computed | ID of the organization that owns the token. |
+| `token` | string | computed, sensitive | Bearer secret (`kixel_...`), returned only on creation. Remains `null` after import until replacement. |
+
 ## Data sources
 
 ### data.kixel_project
@@ -252,3 +309,18 @@ Docs: [docs/data-sources/project.md](docs/data-sources/project.md)
 | `name` | string | computed | Display name. |
 | `org` | string | computed | The organization that owns the project. |
 | `role` | string | computed | The token owner's role on the project. |
+
+### data.kixel_org
+
+Reads organization metadata the provider token can reach.
+
+Docs: [docs/data-sources/org.md](docs/data-sources/org.md)
+
+| Attribute | Type | Use | Description |
+| --- | --- | --- | --- |
+| `id` | string | required | The organization's immutable ID. |
+| `created_at` | string | computed | When the organization was created, RFC 3339. |
+| `kind` | string | computed | The organization kind, such as `personal` or `team`. |
+| `name` | string | computed | The organization's display name. |
+| `role` | string | computed | The provider token's role in the organization. |
+| `slug` | string | computed | The organization's URL slug. |

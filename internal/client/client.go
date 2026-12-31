@@ -154,7 +154,7 @@ func HasCode(err error, code string) bool {
 	return errors.As(err, &e) && e.Code == code
 }
 
-// newIdempotencyKey returns a fresh key for one logical create, rotation, or upsert.
+// newIdempotencyKey returns a fresh key for one logical create or rotation.
 // do reuses it with identical bytes for every attempt of that operation.
 func newIdempotencyKey() string {
 	b := make([]byte, 16)
@@ -176,8 +176,7 @@ type request struct {
 	Out            any
 }
 
-// call decodes the response into out. A nil out discards it. Members the
-// response omits keep their prior value in out.
+// call decodes the response into out. A nil out discards it.
 func call[T any](ctx context.Context, c *Client, r request, out *T) error {
 	if out != nil {
 		r.Out = out
