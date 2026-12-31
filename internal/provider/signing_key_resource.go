@@ -376,11 +376,21 @@ func signingKeyScopeEqual(a, b types.Object) bool {
 	for _, name := range []string{"publish", "subscribe"} {
 		as, aok := a.Attributes()[name].(types.Set)
 		bs, bok := b.Attributes()[name].(types.Set)
-		if !aok || !bok || !as.Equal(bs) {
+		if !aok || !bok || !slices.Equal(normalizeSigningScope(scopeStrings(as)), normalizeSigningScope(scopeStrings(bs))) {
 			return false
 		}
 	}
 	return true
+}
+func scopeStrings(set types.Set) []string {
+	values := set.Elements()
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if stringValue, ok := value.(types.String); ok {
+			out = append(out, stringValue.ValueString())
+		}
+	}
+	return out
 }
 
 func normalizeSigningScope(values []string) []string {
