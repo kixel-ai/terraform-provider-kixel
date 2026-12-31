@@ -38,7 +38,6 @@ resource "kixel_signing_key" "external" {
 resource "kixel_signing_key" "byo" {
   project_id = kixel_project.example.id
   public_key = file("${path.module}/public.jwk")
-  label      = "byo"
 }
 ```
 
