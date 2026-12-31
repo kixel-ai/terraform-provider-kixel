@@ -138,5 +138,4 @@ against `https://api.kixel.wtf/v1` with a staging Owner-role token holding
 
 ## Related
 
-- [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - sibling `m1` improvement
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - decoupled release milestone

@@ -4,7 +4,7 @@ page_title: "kixel_auth_endpoint Resource - kixel"
 subcategory: ""
 description: |-
   The HTTPS endpoint that authorizes tokenless sessions for a project.
-  Creation checks for an existing endpoint before writing. Import an existing endpoint with terraform import kixel_auth_endpoint.<name> <project_id>. Avoid concurrent writes during creation. Never use create_before_destroy on this per-project singleton.
+  Creation fails when the project already has an endpoint. Import an existing endpoint with terraform import kixel_auth_endpoint.<name> <project_id>.
   Change secret_rotation_version to rotate in place with dual Standard Webhooks signatures. For immediate cutover after a leak, set secret_rotation_overlap_seconds = 0 in the same apply. Setting zero on creation or without changing the version fails planning.
 ---
 
@@ -12,7 +12,7 @@ description: |-
 
 The HTTPS endpoint that authorizes tokenless sessions for a project.
 
-Creation checks for an existing endpoint before writing. Import an existing endpoint with `terraform import kixel_auth_endpoint.<name> <project_id>`. Avoid concurrent writes during creation. Never use `create_before_destroy` on this per-project singleton.
+Creation fails when the project already has an endpoint. Import an existing endpoint with `terraform import kixel_auth_endpoint.<name> <project_id>`.
 
 Change `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures. For immediate cutover after a leak, set `secret_rotation_overlap_seconds = 0` in the same apply. Setting zero on creation or without changing the version fails planning.
 
@@ -24,7 +24,7 @@ resource "kixel_auth_endpoint" "example" {
   url        = "https://auth.example.com/kixel"
   timeout_ms = 1000
 
-  # Change the version to rotate this singleton in place. Never use create_before_destroy.
+  # Change the version to rotate this singleton in place.
   secret_rotation_version = "v1"
 }
 

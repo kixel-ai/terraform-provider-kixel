@@ -18,15 +18,13 @@ const tokensQuest = "/quest/m1/api-token-resources.md"
 // plannedRoutes maps operations to the active quest that will implement them.
 // Finishing a quest deletes its file, which forces its routes out of this map.
 var plannedRoutes = map[string]string{
-	"GET /v1/orgs/{oid}":                     tokensQuest, // data.kixel_org
-	"POST /v1/orgs/{oid}/tokens":             tokensQuest,
-	"GET /v1/orgs/{oid}/tokens/{id}":         tokensQuest,
-	"DELETE /v1/orgs/{oid}/tokens/{id}":      tokensQuest,
-	"POST /v1/projects/{pid}/tokens":         tokensQuest,
-	"GET /v1/projects/{pid}/tokens/{id}":     tokensQuest,
-	"DELETE /v1/projects/{pid}/tokens/{id}":  tokensQuest,
-	"POST /v1/projects/{pid}/auth/endpoint":  "/quest/m1/auth-endpoint-post-patch.md",
-	"PATCH /v1/projects/{pid}/auth/endpoint": "/quest/m1/auth-endpoint-post-patch.md",
+	"GET /v1/orgs/{oid}":                    tokensQuest, // data.kixel_org
+	"POST /v1/orgs/{oid}/tokens":            tokensQuest,
+	"GET /v1/orgs/{oid}/tokens/{id}":        tokensQuest,
+	"DELETE /v1/orgs/{oid}/tokens/{id}":     tokensQuest,
+	"POST /v1/projects/{pid}/tokens":        tokensQuest,
+	"GET /v1/projects/{pid}/tokens/{id}":    tokensQuest,
+	"DELETE /v1/projects/{pid}/tokens/{id}": tokensQuest,
 }
 
 const (
@@ -124,6 +122,7 @@ var nonGoalRoutes = map[string]string{
 	"GET /v1/projects/{pid}/usage":            runtimeUsage,
 	"GET /v1/projects/{pid}/savings":          runtimeUsage,
 	"PATCH /v1/projects/{pid}/public-access":  "provider uses the atomic PUT public-access contract",
+	"PUT /v1/projects/{pid}/auth/endpoint":    "superseded by atomic POST create and PATCH update",
 	"GET /v1/projects/{pid}/broadcasts":       runtimeUsage,
 	"GET /v1/projects/{pid}/traffic":          runtimeUsage,
 	"GET /v1/projects/{pid}/webhooks/summary": runtimeUsage,

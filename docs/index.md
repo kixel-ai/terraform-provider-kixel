@@ -79,7 +79,7 @@ Use `project_id`, `key_id`, and `private_key` to mint media tokens and broadcast
 
 ## Behavior
 
-- **Idempotency:** Creates for `kixel_project`, `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_stream_key`, `kixel_recording_rule`, and `kixel_webhook`, as well as auth endpoint updates and endpoint secret rotations, send an `Idempotency-Key` reused across retries within one request's retry loop (`kixel_public_access`, `kixel_session_limits`, and `kixel_org_billing_settings` use unkeyed `PUT`/`PATCH`). A new `terraform apply` generates a fresh key, so if a rotation commits after every response is lost, re-applying can rotate again and shorten the prior overlap window.
+- **Idempotency:** Creates for `kixel_project`, `kixel_auth_endpoint`, `kixel_signing_key`, `kixel_stream_key`, `kixel_recording_rule`, and `kixel_webhook`, as well as endpoint secret rotations, send an `Idempotency-Key` reused across retries within one request's retry loop. Auth endpoint updates use repeatable `PATCH`; `kixel_public_access`, `kixel_session_limits`, and `kixel_org_billing_settings` use unkeyed `PUT`/`PATCH`. A new `terraform apply` generates a fresh key, so if a rotation commits after every response is lost, re-applying can rotate again and shorten the prior overlap window.
 - **Retries:** Transient failures (`429`, `409 held`, `503 unavailable`, and timeouts or `5xx` responses on requests safe to repeat) retry up to 6 attempts with capped exponential backoff up to 30 seconds, honoring `Retry-After`. HTTP redirects and permanent errors fail immediately.
 - **Imports and withheld values:** The API returns only the origin of webhook and auth endpoint URLs. After `terraform import`, the next apply writes the configured URLs back to state. Endpoint signing secrets (`kixel_webhook`, `kixel_auth_endpoint`) and imported asymmetric signing key `private_key` values remain `null` until rotated or replaced; imported client-custody keys can be adopted with a matching `public_key` as verify-only keys. An imported `kixel_stream_key` keeps `secret` and `passphrase` `null` until replaced, because refreshes never call the audited reveal endpoint.
 
@@ -95,7 +95,7 @@ For immediate cutover after a leak, set `secret_rotation_overlap_seconds = 0` an
 
 The API retains one previous secret. Deploy the current secret before changing `secret_rotation_version` again, or the older overlap can end sooner than expected. Replacing an endpoint loses webhook delivery history and can interrupt authentication.
 
-Before creating `kixel_auth_endpoint`, the provider checks for a live endpoint and stops if one exists. Import it with `terraform import kixel_auth_endpoint.<name> <project_id>`. The check and write are separate requests, so avoid concurrent changes. Never use `create_before_destroy` on this per-project singleton because replacement can delete the live endpoint.
+Creation atomically fails when the project already has an auth endpoint. Import it with `terraform import kixel_auth_endpoint.<name> <project_id>` before managing it. This prevents a same-project `create_before_destroy` replacement from deleting the live endpoint.
 
 ### Signing keys
 

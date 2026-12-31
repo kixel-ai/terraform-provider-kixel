@@ -29,7 +29,7 @@ var operations = []string{
 	"listProjects", "createProject", "getProject", "updateProject", "deleteProject",
 	"getPublicAccess", "setPublicAccess",
 	"getSessionLimits", "setSessionLimits",
-	"getAuthEndpoint", "setAuthEndpoint", "deleteAuthEndpoint", "rotateAuthEndpoint",
+	"getAuthEndpoint", "createAuthEndpoint", "updateAuthEndpoint", "deleteAuthEndpoint", "rotateAuthEndpoint",
 	"createKey", "importKey", "getKey", "updateKey", "deleteKey",
 	"createRecordingRule", "getRecordingRule", "updateRecordingRule", "deleteRecordingRule", "deleteRuleRecordings",
 	"createWebhook", "getWebhook", "updateWebhook", "deleteWebhook", "rotateWebhook",
