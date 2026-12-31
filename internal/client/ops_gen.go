@@ -30,11 +30,13 @@ var OperationRoutes = map[string]string{
 	"GET /v1/security/tokens/current":                "getCurrentToken",
 	"PATCH /v1/orgs/{oid}/billing/settings":          "updateOrgBillingSettings",
 	"PATCH /v1/projects/{pid}":                       "updateProject",
+	"PATCH /v1/projects/{pid}/auth/endpoint":         "updateAuthEndpoint",
 	"PATCH /v1/projects/{pid}/keys/{id}":             "updateKey",
 	"PATCH /v1/projects/{pid}/limits":                "setSessionLimits",
 	"PATCH /v1/projects/{pid}/recording/rules/{id}":  "updateRecordingRule",
 	"PATCH /v1/projects/{pid}/webhooks/{id}":         "updateWebhook",
 	"POST /v1/projects":                              "createProject",
+	"POST /v1/projects/{pid}/auth/endpoint":          "createAuthEndpoint",
 	"POST /v1/projects/{pid}/auth/endpoint/rotate":   "rotateAuthEndpoint",
 	"POST /v1/projects/{pid}/keys":                   "createKey",
 	"POST /v1/projects/{pid}/keys/import":            "importKey",
@@ -42,7 +44,6 @@ var OperationRoutes = map[string]string{
 	"POST /v1/projects/{pid}/stream-keys":            "createStreamKey",
 	"POST /v1/projects/{pid}/webhooks":               "createWebhook",
 	"POST /v1/projects/{pid}/webhooks/{id}/rotate":   "rotateWebhook",
-	"PUT /v1/projects/{pid}/auth/endpoint":           "setAuthEndpoint",
 	"PUT /v1/projects/{pid}/public-access":           "setPublicAccess",
 }
 
@@ -178,13 +179,23 @@ func (c *Client) GetAuthEndpoint(ctx context.Context, pid string, out *AuthEndpo
 	}, out)
 }
 
-// SetAuthEndpoint calls PUT /v1/projects/{pid}/auth/endpoint.
-func (c *Client) SetAuthEndpoint(ctx context.Context, pid string, body AuthEndpointInput, out *AuthEndpoint) error {
+// CreateAuthEndpoint calls POST /v1/projects/{pid}/auth/endpoint.
+func (c *Client) CreateAuthEndpoint(ctx context.Context, pid string, body AuthEndpointInput, out *AuthEndpoint) error {
 	return call(ctx, c, request{
-		Method:         http.MethodPut,
+		Method:         http.MethodPost,
 		Path:           "/projects/" + url.PathEscape(pid) + "/auth/endpoint",
 		Body:           body,
 		IdempotencyKey: newIdempotencyKey(),
+	}, out)
+}
+
+// UpdateAuthEndpoint calls PATCH /v1/projects/{pid}/auth/endpoint.
+func (c *Client) UpdateAuthEndpoint(ctx context.Context, pid string, body AuthEndpointPatch, out *AuthEndpoint) error {
+	return call(ctx, c, request{
+		Method: http.MethodPatch,
+		Path:   "/projects/" + url.PathEscape(pid) + "/auth/endpoint",
+		Body:   body,
+		Safe:   true,
 	}, out)
 }
 

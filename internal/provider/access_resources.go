@@ -323,7 +323,7 @@ func (r *authEndpointResource) Metadata(_ context.Context, req resource.Metadata
 
 func (r *authEndpointResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "The HTTPS endpoint that authorizes tokenless sessions for a project.\n\nCreation checks for an existing endpoint before writing. Import an existing endpoint with `terraform import kixel_auth_endpoint.<name> <project_id>`. Avoid concurrent writes during creation. Never use `create_before_destroy` on this per-project singleton.\n\nChange `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures. For immediate cutover after a leak, set `secret_rotation_overlap_seconds = 0` in the same apply. Setting zero on creation or without changing the version fails planning.",
+		MarkdownDescription: "The HTTPS endpoint that authorizes tokenless sessions for a project.\n\nCreation fails when the project already has an endpoint. Import an existing endpoint with `terraform import kixel_auth_endpoint.<name> <project_id>`.\n\nChange `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures. For immediate cutover after a leak, set `secret_rotation_overlap_seconds = 0` in the same apply. Setting zero on creation or without changing the version fails planning.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": projectIDAttribute(),
 			"url": schema.StringAttribute{
@@ -359,24 +359,13 @@ func (r *authEndpointResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 	pid := plan.ProjectID.ValueString()
-	// Only an explicit null origin confirms absence. An omitted field must
-	// not authorize an upsert of a potentially live endpoint.
-	existing := client.AuthEndpoint{Origin: new(string)}
-	if err := r.client.GetAuthEndpoint(ctx, pid, &existing); err != nil {
-		resp.Diagnostics.AddError("Checking existing auth endpoint", err.Error())
-		return
-	}
-	if existing.Origin != nil {
-		if *existing.Origin == "" {
-			resp.Diagnostics.AddError("Checking existing auth endpoint", "The API returned no valid origin or explicit null. Refusing to overwrite a potentially live endpoint.")
+	var endpoint client.AuthEndpoint
+	err := r.client.CreateAuthEndpoint(ctx, pid, authEndpointBody(&plan), &endpoint)
+	if err != nil {
+		if client.HasCode(err, "already_exists") {
+			resp.Diagnostics.AddError("Auth endpoint already exists", fmt.Sprintf("The project already has an auth endpoint. To manage it, run terraform import kixel_auth_endpoint.<name> %s.", pid))
 			return
 		}
-		resp.Diagnostics.AddError("Auth endpoint already exists", fmt.Sprintf("The project already has an auth endpoint at %q. To manage it, run terraform import kixel_auth_endpoint.<name> %s.", *existing.Origin, plan.ProjectID.ValueString()))
-		return
-	}
-	var endpoint client.AuthEndpoint
-	err := r.client.SetAuthEndpoint(ctx, pid, authEndpointBody(&plan), &endpoint)
-	if err != nil {
 		resp.Diagnostics.AddError("Creating auth endpoint", err.Error())
 		return
 	}
@@ -423,26 +412,27 @@ func (r *authEndpointResource) Update(ctx context.Context, req resource.UpdateRe
 	plan.Origin = prior.Origin
 	if !plan.URL.Equal(prior.URL) || !plan.TimeoutMs.Equal(prior.TimeoutMs) {
 		var endpoint client.AuthEndpoint
-		err := r.client.SetAuthEndpoint(ctx, pid, authEndpointBody(&plan), &endpoint)
+		patch := client.AuthEndpointPatch{}
+		if !plan.URL.Equal(prior.URL) {
+			patch.URL = client.Set(plan.URL.ValueString())
+		}
+		if !plan.TimeoutMs.Equal(prior.TimeoutMs) {
+			patch.TimeoutMs = client.Set(plan.TimeoutMs.ValueInt64())
+		}
+		err := r.client.UpdateAuthEndpoint(ctx, pid, patch, &endpoint)
 		if err != nil {
+			if client.IsNotFound(err) {
+				resp.Diagnostics.AddError("Updating auth endpoint", "The auth endpoint no longer exists. Re-run terraform apply so Terraform refreshes and recreates it with a planned secret.")
+				return
+			}
 			resp.Diagnostics.AddError("Updating auth endpoint", err.Error())
 			return
 		}
 		authEndpointState(&plan, &endpoint)
-		// A PUT after an out-of-band deletion recreates the singleton.
-		// Keep its one-time secret even if the following rotation fails.
-		if endpoint.Secret != nil && *endpoint.Secret != "" {
-			prior.Secret = plan.Secret
-			prior.PreviousSecretExpiresAt = plan.PreviousSecretExpiresAt
-		}
 		partial := plan
 		partial.secretRotation = prior.secretRotation
 		resp.Diagnostics.Append(resp.State.Set(ctx, &partial)...)
 		if resp.Diagnostics.HasError() {
-			return
-		}
-		if endpoint.Secret != nil && *endpoint.Secret != "" && !rotationRequested(plan.SecretRotationVersion, prior.SecretRotationVersion) {
-			resp.Diagnostics.AddError("Auth endpoint was recreated", "The endpoint disappeared after planning. Terraform saved its new signing secret. Run apply again to update dependent resources and deploy the new secret to your receiver.")
 			return
 		}
 	}

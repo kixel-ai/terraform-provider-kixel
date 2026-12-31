@@ -35,6 +35,11 @@ type AuthEndpointInput struct {
 	URL       string `json:"url"`
 }
 
+type AuthEndpointPatch struct {
+	TimeoutMs Patch[int64]  `json:"timeoutMs,omitzero"`
+	URL       Patch[string] `json:"url,omitzero"`
+}
+
 type BillingSettings struct {
 	BillingContact   *string `json:"billingContact"`
 	BillingRecipient *string `json:"billingRecipient"`
