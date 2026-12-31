@@ -27,6 +27,21 @@ per `VISION.md`).
 
 ## Plan
 
+Decided 2026-12-31 (`quest-plan`, maintainer):
+
+- ✅ Track staging (`https://doc.kixel.wtf/api.json`) pre-`v0.1.0` so this quest
+  unblocks immediately instead of leaving `Tests` on `main` (alert
+  [#89](https://github.com/kixel-ai/terraform-provider-kixel/issues/89)) and
+  `OpenAPI Drift: staging` red while production (`doc.kixel.ai`) lags behind
+  staging's deployed `moq-dev/moq.pro#8003` cut. Switch `justfile` and
+  `.github/workflows/openapi-drift.yml` to track staging atomically in this PR,
+  and restore production tracking (`https://doc.kixel.ai/api.json`) in
+  [publish-v0-1-0.md](/quest/m0/publish-v0-1-0.md) once production deploys
+  `#8003` (and `#8035` if
+  [auth-endpoint-post-patch.md](/quest/m1/auth-endpoint-post-patch.md) has
+  landed). (Rejected: staying blocked on production `doc.kixel.ai` while `main`
+  acceptance tests fail against staging `api.kixel.wtf`.)
+
 Decided 2026-12-29 (`quest-plan`, delegated maintainer follow-up):
 
 - ✅ Land this migration in `m0` gating `publish-v0-1-0.md` rather than
@@ -56,15 +71,39 @@ Decided 2026-12-29 (`quest-plan`, delegated maintainer follow-up):
 
 Implementation:
 
-- **Sync OpenAPI snapshot & wire types (`api/openapi.json`, `justfile`, `internal/client/*_gen.go`):**
-  - Remove the temporary local `jq` patch injecting `ApiError.billingUrl` from
-    `just sync-spec` (`justfile`) (staging `https://doc.kixel.wtf/api.json`
-    already publishes `ApiError.billingUrl` natively, and the same upstream
-    deploy brings it to `https://doc.kixel.ai/api.json`).
-  - Run `just sync-spec` once `signing-key-contract-hardening.md` (PR #8003) is
-    published in `https://doc.kixel.ai/api.json` so generated wire types/ops
-    include `KeyInput.custody`, `KeyInput.scope`, `ImportInput.jwk`,
-    `SigningKey.enabled`, and native `ApiError.billingUrl`.
+- **Switch pre-`v0.1.0` OpenAPI tracking to staging & regenerate wire types (`justfile`, `.github/workflows/openapi-drift.yml`, `api/openapi.json`, `tools/wire/main.go`, `internal/client/*_gen.go`, `internal/provider/openapi_coverage_test.go`):**
+  - Update `justfile` `sync-spec` (`justfile:56`) to default `KIXEL_OPENAPI_URL`
+    to `https://doc.kixel.wtf/api.json` while pre-`v0.1.0` (noting in a comment
+    that `publish-v0-1-0.md` restores `https://doc.kixel.ai/api.json` at
+    `v0.1.0` release; PR #83 already removed the obsolete `ApiError.billingUrl`
+    `jq` patch).
+  - Update `.github/workflows/openapi-drift.yml` while pre-`v0.1.0` to check
+    the single `staging` (`https://doc.kixel.wtf/api.json`) leg with clean
+    `api/openapi.json` / `internal/client/*_gen.go` diff checks and full
+    `TestOpenAPICoverage` (removing the temporarily incompatible `prod` leg and
+    `KIXEL_SKIP_OPENAPI_COVERAGE=1` override until `publish-v0-1-0.md` restores
+    the dual `prod` + `staging` matrix once production deploys `#8003`).
+  - Run `just sync-spec` against `https://doc.kixel.wtf/api.json` so generated
+    wire types/ops include `KeyInput.custody`, `KeyInput.scope`,
+    `ImportInput.jwk`, and `SigningKey.enabled`.
+  - Remove `"revealPrivateKey"` from `operations` and prune the now-empty
+    `readOnlyPosts` slice and its branch in `tools/wire/main.go:33,42,272-280`
+    so the client drops `POST /v1/projects/{pid}/keys/{id}/private` cleanly.
+  - Update `internal/provider/openapi_coverage_test.go`:
+    - Classify `POST /v1/projects/{pid}/keys/{id}/private` in `nonGoalRoutes`
+      (audited secret reveal: `custody = "api"` keeps private key material out
+      of Terraform state, matching `POST /v1/projects/{pid}/stream-keys/{id}/reveal`).
+    - Classify staging's `POST /v1/projects/{pid}/auth/endpoint` and
+      `PATCH /v1/projects/{pid}/auth/endpoint` in `plannedRoutes` pointing to
+      `/quest/m1/auth-endpoint-post-patch.md`.
+    - Replace retired `GET /v1/orgs/{oid}/billing/log/token` with staging's
+      `GET /v1/orgs/{oid}/log/token` (`runtimeUsage`), and classify staging's
+      new non-goal routes: `GET /v1/orgs/{oid}/savings` (`runtimeUsage`),
+      `GET /v1/projects/{pid}/savings` (`runtimeUsage`), and
+      `POST /v1/projects/{pid}/webhooks/{id}/deliveries/{deliveryId}/redeliver`
+      (`diagnosticCall`).
+    - Update the stale `pipelinesSpike` constant (`openapi_coverage_test.go:33`)
+      to reference `/v1/projects/{pid}/transforms` (`moq-dev/moq.pro#8046`).
 - **Update `kixel_signing_key` schema & CRUD (`internal/provider/signing_key_resource.go`):**
   - Update the resource-level `MarkdownDescription` (`signing_key_resource.go:52`)
     so the replacement warning names `algorithm`, `custody`, `scope`, and
@@ -168,17 +207,19 @@ Implementation:
     `custody = "client"` with `scope`, and `public_key`.
 
 Verification: `just ci` passes offline (both Terraform and OpenTofu offline
-tests), `justfile` no longer patches `api/openapi.json` with `jq`, generated
-`docs/` and validated `examples/` have zero drift, all outbound
-requests/responses conform to the single-stage frozen contract (sending
-`custody` and `jwk`, reading `enabled`, and never sending `publicKey` or
-reading `revokedAt`), and live staging acceptance (`Tests` on `main` across
-Terraform and OpenTofu) passes `TestAccSigningKey`.
+tests, including `TestOpenAPICoverage` against staging `api/openapi.json`),
+generated `docs/`, `llms.txt`, and validated `examples/` have zero drift, all
+outbound requests/responses conform to the single-stage frozen contract
+(sending `custody` and `jwk`, reading `enabled`, and never sending `publicKey`,
+reading `revokedAt`, or calling `revealPrivateKey`), and live staging
+acceptance (`Tests` on `main` across Terraform and OpenTofu) passes
+`TestAccSigningKey`, resolving alert `#89`.
 
-## Waiting
+## Closes
 
-- moq-dev/moq.pro: single-stage signing-key contract hardening (`quest/m2/signing-key-contract-hardening.md`, [moq-dev/moq.pro#8003](https://github.com/moq-dev/moq.pro/pull/8003)) and native `ApiError.billingUrl` must be merged, deployed to `api.kixel.wtf` and `api.kixel.ai`, and published in `https://doc.kixel.ai/api.json`. Cleared once `curl -sf https://doc.kixel.ai/api.json | jq -e '(.components.schemas.KeyInput.required | index("custody") != null) and (.components.schemas.KeyInput.properties | has("scope")) and (.components.schemas.ImportInput.properties | has("jwk") and (has("publicKey") | not)) and (.components.schemas.SigningKey.properties | has("enabled") and (has("revokedAt") | not)) and (.components.schemas.ApiError.properties | has("billingUrl"))'` exits 0.
+- [#89](https://github.com/kixel-ai/terraform-provider-kixel/issues/89) - `[alert] Tests failed on main` (`TestAccSigningKey` fails against staging's deployed `moq-dev/moq.pro#8003` signing-key contract)
 
 ## Related
 
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - gated on this quest so `v0.1.0` ships on the frozen signing-key contract
+- [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - unblocks once staging `api/openapi.json` lands here
