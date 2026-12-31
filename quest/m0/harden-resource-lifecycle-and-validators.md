@@ -2,12 +2,11 @@
 
 ## Goal
 
-Fix verified resource lifecycle, plan-time, and validation bugs across
+Fix verified resource lifecycle and validation bugs across
 `kixel_auth_endpoint`, `kixel_recording_rule`, and shared validators/import
-parsers so partial creation failures never wedge singletons, replacements never
-pin stale computed timestamps, `force_destroy` draining cannot spin forever, and
-invalid path segments or drift traps fail closed at `validate` and `import`
-time.
+parsers so partial creation failures never wedge singletons, `force_destroy`
+draining cannot spin forever, and invalid path segments or drift traps fail
+closed at `validate` and `import` time.
 
 Non-goals: changing HCL attribute names or wire contracts, or modifying
 `kixel_signing_key` scope/custody logic (tracked in
@@ -36,11 +35,7 @@ Implementation:
     call `DeleteAuthEndpoint(ctx, pid)` before returning the error. Treat `404`
     as already cleaned up; on any other delete error, report the cleanup failure
     with manual removal guidance.
-- **`kixel_recording_rule` plan modifier, drain bound, and `prefix` validator (`internal/provider/recording_rule_resource.go`):**
-  - In `ModifyPlan`, copy `state.UpdatedAt` onto `resp.Plan` only when
-    `prefix` and `project_id` are also known and equal to `state`, so
-    `prefix`/`project_id` replacements plan `updated_at` as unknown
-    (`(known after apply)`).
+- **`kixel_recording_rule` drain bound and `prefix` validator (`internal/provider/recording_rule_resource.go`):**
   - In `Delete` (`force_destroy = true`), check `ctx.Err()` before each
     `DeleteRuleRecordings` call and enforce a finite upper bound on drain
     batches (for example, `1000` batches), returning an actionable error naming
@@ -65,9 +60,8 @@ Implementation:
     `rfc3339RequiresReplace` and `useStateUnlessURLChanged`.
 - **Tests and fuzz proofs:**
   - Add unit tests for `kixel_auth_endpoint` missing-secret cleanup (`204`,
-    `404`, and `403` cleanup failure), `kixel_recording_rule` replacement
-    planning `updated_at` as unknown, `force_destroy` batch-ceiling refusal,
-    and `prefix` whitespace/multiline validation.
+    `404`, and `403` cleanup failure), `kixel_recording_rule` `force_destroy`
+    batch-ceiling refusal, and `prefix` whitespace/multiline validation.
   - Extend `TestContractValidators` and import tests to verify `"."` and `".."`
     rejection across resources and data sources, plus add fuzz/property tests
     for `canonicalEmailValidator` and `importParts`.
@@ -77,5 +71,5 @@ and `just fuzz 15s` passes cleanly.
 
 ## Related
 
-- [Strengthen lifecycle simulator, mock fidelity, and generator proofs](/quest/m1/strengthen-sim-and-codegen-proofs.md) - upgrades `mockV1` post-commit fault injection and advancing timestamps so `TestLifecycleSimulation` mechanically catches these bug classes
+- [Strengthen lifecycle simulator, mock fidelity, and generator proofs](/quest/m1/strengthen-sim-and-codegen-proofs.md) - upgrades `mockV1` post-commit fault injection so `TestLifecycleSimulation` mechanically catches missing-secret cleanup bugs
 - [Harden signing key scope, custody, and JWK handling](/quest/m0/harden-signing-key-scope-and-custody.md) - sibling `m0` provider hardening quest

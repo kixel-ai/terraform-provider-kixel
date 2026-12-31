@@ -5,8 +5,8 @@
 Close verified mechanical-proof blind spots in `mockV1`,
 `TestLifecycleSimulation`, `tools/wire`, and `internal/llmsgen` so the test
 suite independently exercises client-custody signing keys, post-commit
-secret-loss cleanup, distinct replacement timestamps, OpenAPI 3.1 `oneOf`
-nullability, and all attribute replacement plan modifiers.
+secret-loss cleanup, OpenAPI 3.1 `oneOf` nullability, and all attribute
+replacement plan modifiers.
 
 Non-goals: changing provider runtime behavior or HCL schemas (tracked in the
 `m0` hardening quests), or adding live acceptance tests.
@@ -34,9 +34,6 @@ Implementation:
     before returning a secret-less `201`, mechanically proving that every
     secret-issuing resource deletes/revokes on cleanup and leaves `mockV1`
     empty.
-  - Advance mock timestamps monotonically across creates and updates instead of
-    returning constant `createdAt`/`patchedAt` so stale computed timestamps on
-    replacement fail loudly.
   - Replace `mockV1.createKey`'s call to `normalizeSigningScope` with an
     independent JWK `put`/`get` + `/**` encoder, canonicalize `mockOrigin`
     (lowercase host, default `:443`, IDNA), trim whitespace on `importKey`
@@ -75,7 +72,7 @@ Verification: `just ci` passes on both Terraform and OpenTofu, `go test -race ./
 passes in both root and `tools/`, and `TestLifecycleSimulation` passes across
 `KIXEL_SIM_SEED=1`, `2`, and `3`.
 
-## Related
+## Required
 
-- [Harden resource lifecycles, plan modifiers, and input validators](/quest/m0/harden-resource-lifecycle-and-validators.md) - fixes the `kixel_auth_endpoint` cleanup and `kixel_recording_rule` replacement timestamp bugs exercised by the upgraded simulator
-- [Harden signing key scope, custody, and JWK handling](/quest/m0/harden-signing-key-scope-and-custody.md) - fixes the `kixel_signing_key` scope/custody behavior exercised by `simKey` expansion
+- [Harden resource lifecycles, plan modifiers, and input validators](/quest/m0/harden-resource-lifecycle-and-validators.md) - adds `kixel_auth_endpoint` missing-secret cleanup required for post-commit `missSecret(simAuth)` to pass
+- [Harden signing key scope, custody, and JWK handling](/quest/m0/harden-signing-key-scope-and-custody.md) - adds semantic `scope` equivalence and `public_key` whitespace trimming required for `simKey` scope respelling and `custody = "client"` simulation to pass

@@ -35,13 +35,16 @@ Implementation:
     retrying immediately. Keep invalid headers returning `(0, false)`.
 - **Error-envelope and redirect redaction/truncation (`internal/client/client.go`):**
   - In `c.do`'s JSON error-envelope branch (`json.Unmarshal(data, apiErr) == nil && apiErr.Code != ""`),
-    apply `scrubToken` and `truncateDiagnostic` (and strip/sanitize control
-    characters) to both `apiErr.Code` and `apiErr.Message` so an untrusted
-    proxy or server echoing the bearer token in `code` or sending a multi-MiB
-    JSON `message` cannot leak credentials or blow up Terraform diagnostics.
+    sanitize control characters by replacing them (e.g. with `\uFFFD`, never
+    deleting them) *before* calling `scrubToken`, then apply `truncateDiagnostic`
+    to both `apiErr.Code` and `apiErr.Message` so an untrusted proxy or server
+    echoing the bearer token in `code` (including split by a control character
+    such as `kixel_se\u0000cret`) or sending a multi-MiB JSON `message` cannot
+    leak credentials or blow up Terraform diagnostics.
   - In `redirectError`, distinguish missing `Location` (`"(missing Location)"`)
-    from unparseable non-empty `Location` (`"(invalid Location)"`), and run
-    `truncateDiagnostic` (after `scrubToken`) on the sanitized location.
+    from unparseable non-empty `Location` (`"(invalid Location)"`), sanitize
+    control characters by replacement before `scrubToken`, and apply
+    `truncateDiagnostic` to the sanitized location.
 - **Exhaustive property and fuzz proofs (`internal/client/client_test.go`, `internal/client/client_fuzz_test.go`):**
   - Add a matrix property test over all combinations of
     `(method, status, code, safe)` asserting the full retry contract.
@@ -49,8 +52,9 @@ Implementation:
     `Retry-After` headers (1 attempt, immediate refusal), JSON error envelopes
     echoing the token in `code` or exceeding diagnostic truncation bounds, and
     malformed/oversized redirect `Location` headers.
-  - Extend `FuzzClientGuards` to assert token scrubbing and length/UTF-8
-    bounds across JSON error envelopes (including `code`) and `redirectError`.
+  - Extend `FuzzClientGuards` to assert token scrubbing (including a seed with
+    a control-character-split token) and length/UTF-8 bounds across JSON error
+    envelopes (including `code`) and `redirectError`.
 
 Verification: `just ci` passes on both Terraform and OpenTofu with zero drift,
 and `just fuzz 15s` passes cleanly.
