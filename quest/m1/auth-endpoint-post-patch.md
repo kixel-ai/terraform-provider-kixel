@@ -15,7 +15,7 @@ Decided 2026-12-31 (`quest-plan`, maintainer):
 - ✅ Unblock this quest on staging (`doc.kixel.wtf/api.json`, where
   [moq-dev/moq.pro#8035](https://github.com/moq-dev/moq.pro/pull/8035) is
   already deployed) right after
-  [align-signing-keys-pre-freeze.md](/quest/m0/align-signing-keys-pre-freeze.md)
+  align-signing-keys-pre-freeze.md
   switches pre-`v0.1.0` contract tracking to staging, while
   [restore-prod-openapi-tracking.md](/quest/m0/restore-prod-openapi-tracking.md)
   gates [publish-v0-1-0.md](/quest/m0/publish-v0-1-0.md) on production
@@ -74,10 +74,6 @@ Implementation:
 Verification: `just ci` passes with zero `docs/`, `llms.txt`, or `examples/`
 drift, offline tests verify `POST`/`PATCH` wire behavior, and staging
 acceptance (`Tests` on `main` across Terraform and OpenTofu) passes.
-
-## Required
-
-- [Align kixel_signing_key with pre-freeze /v1 custody, scope, jwk, and enabled contracts](/quest/m0/align-signing-keys-pre-freeze.md) - switches `api/openapi.json` to staging (`doc.kixel.wtf/api.json`), bringing `createAuthEndpoint` and `updateAuthEndpoint` into the committed snapshot
 
 ## Related
 
