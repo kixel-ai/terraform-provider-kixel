@@ -35,6 +35,8 @@ Implementation:
     (`https://doc.kixel.wtf/api.json`) matrix, asserting clean git status on
     `api/openapi.json` and `internal/client/*_gen.go` for `prod` and setting
     `KIXEL_SKIP_OPENAPI_COVERAGE=1` on `staging`.
+  - Update the `OpenAPI Drift` sentence under `## Development` in `README.md`
+    so it matches the restored dual production + staging workflow.
 - **Sync and verify against production (`api/openapi.json`, `internal/client/*_gen.go`, `internal/provider/openapi_coverage_test.go`):**
   - Run `just sync-spec` against `https://doc.kixel.ai/api.json`.
   - Reconcile any remaining staging-only non-goal routes in
@@ -57,3 +59,4 @@ and `Tests` on `main` passes both `Acceptance: terraform` and
 ## Related
 
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - gated on this quest so `v0.1.0` tags a production-verified snapshot
+- [Auto-enter Nix dev shell in remaining justfile recipes and sync README drift note](/quest/m0/auto-nix-justfile-and-readme-sync.md) - aligns the `OpenAPI Drift` note in `README.md` with the temporary staging-only drift workflow until this quest restores production tracking
