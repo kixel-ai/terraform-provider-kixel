@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/objectvalidator"
@@ -383,12 +384,17 @@ func signingKeyScopeEqual(a, b types.Object) bool {
 }
 
 func normalizeSigningScope(values []string) []string {
-	var out []string
+	normalized := make([]string, 0, len(values))
 	for _, value := range values {
 		value = strings.TrimSuffix(value, "/**")
 		if value == "**" {
 			value = ""
 		}
+		normalized = append(normalized, value)
+	}
+	slices.Sort(normalized)
+	var out []string
+	for _, value := range normalized {
 		covered := false
 		for _, prior := range out {
 			if prior == "" || value == prior || strings.HasPrefix(value, prior+"/") {
