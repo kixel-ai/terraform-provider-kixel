@@ -308,21 +308,39 @@ func (m *mockV1) handle(op string, params map[string]string, body string) mockRe
 		return jsonReply(200, m.limits)
 	case "getAuthEndpoint":
 		return jsonReply(200, m.auth)
-	case "setAuthEndpoint":
+	case "createAuthEndpoint":
 		var input struct {
 			URL       string
 			TimeoutMs *int64
 		}
 		decode(&input)
-		created := m.auth.Origin == nil
+		if m.auth.Origin != nil {
+			return failure(409, "already_exists", "project already has an auth endpoint")
+		}
 		m.auth.Origin = new(mockOrigin(input.URL))
 		m.auth.TimeoutMs = input.TimeoutMs
+		m.authCreates++
+		secret := fmt.Sprintf("%sauth-%d", m.issued, m.authCreates)
+		m.secrets["auth_endpoint"] = secret
 		out := m.auth
-		if created {
-			m.authCreates++
-			out.Secret = new(fmt.Sprintf("%sauth-%d", m.issued, m.authCreates))
-			m.secrets["auth_endpoint"] = *out.Secret
+		out.Secret = new(secret)
+		return jsonReply(201, out)
+	case "updateAuthEndpoint":
+		if m.auth.Origin == nil {
+			return missing
 		}
+		var patch struct {
+			URL       *string
+			TimeoutMs *int64
+		}
+		decode(&patch)
+		if patch.URL != nil {
+			m.auth.Origin = new(mockOrigin(*patch.URL))
+		}
+		if patch.TimeoutMs != nil {
+			m.auth.TimeoutMs = patch.TimeoutMs
+		}
+		out := m.auth
 		return jsonReply(200, out)
 	case "deleteAuthEndpoint":
 		m.auth = client.AuthEndpoint{}

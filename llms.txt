@@ -55,7 +55,7 @@ For immediate cutover after a leak, set `secret_rotation_overlap_seconds = 0` an
 
 The API retains one previous secret. Deploy the current secret before changing `secret_rotation_version` again, or the older overlap can end sooner than expected. Replacing an endpoint loses webhook delivery history and can interrupt authentication.
 
-Before creating `kixel_auth_endpoint`, the provider checks for a live endpoint and stops if one exists. Import it with `terraform import kixel_auth_endpoint.<name> <project_id>`. The check and write are separate requests, so avoid concurrent changes. Never use `create_before_destroy` on this per-project singleton because replacement can delete the live endpoint.
+Creation atomically fails when the project already has an auth endpoint. Import it with `terraform import kixel_auth_endpoint.<name> <project_id>` before managing it. This prevents a same-project `create_before_destroy` replacement from deleting the live endpoint.
 
 ### Signing keys
 
@@ -120,7 +120,7 @@ Import: `terraform import kixel_session_limits.<name> <project_id>`
 
 The HTTPS endpoint that authorizes tokenless sessions for a project.
 
-Creation checks for an existing endpoint before writing. Import an existing endpoint with `terraform import kixel_auth_endpoint.<name> <project_id>`. Avoid concurrent writes during creation. Never use `create_before_destroy` on this per-project singleton.
+Creation fails when the project already has an endpoint. Import an existing endpoint with `terraform import kixel_auth_endpoint.<name> <project_id>`.
 
 Change `secret_rotation_version` to rotate in place with dual Standard Webhooks signatures. For immediate cutover after a leak, set `secret_rotation_overlap_seconds = 0` in the same apply. Setting zero on creation or without changing the version fails planning.
 

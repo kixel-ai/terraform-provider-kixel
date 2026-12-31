@@ -320,8 +320,10 @@ func (w simWorld) createRoute(kind simKind) string {
 	switch kind {
 	case simProject:
 		return "POST /v1/projects"
-	case simPublic, simAuth:
+	case simPublic:
 		return "PUT " + w.itemPath(kind)
+	case simAuth:
+		return "POST " + w.itemPath(kind)
 	case simLimits, simBilling:
 		return "PATCH " + w.itemPath(kind)
 	case simKey:
@@ -334,7 +336,7 @@ func (w simWorld) createRoute(kind simKind) string {
 }
 
 func (w simWorld) updateRoute(kind simKind) string {
-	if kind == simPublic || kind == simAuth {
+	if kind == simPublic {
 		return "PUT " + w.itemPath(kind)
 	}
 	return "PATCH " + w.itemPath(kind)
@@ -858,7 +860,7 @@ func (s *simulator) missSecret(kind simKind) {
 	reply, want := jsonReply(201, existingHook()), "omitted the one-time webhook secret"
 	switch kind {
 	case simAuth:
-		reply, want = jsonReply(200, client.AuthEndpoint{Origin: new(simURLs[0]), TimeoutMs: new(int64(1000))}), "omitted the one-time auth endpoint secret"
+		reply, want = jsonReply(201, client.AuthEndpoint{Origin: new(simURLs[0]), TimeoutMs: new(int64(1000))}), "omitted the one-time auth endpoint secret"
 	case simStream:
 		reply, want = jsonReply(201, client.RevealedStreamKey{ID: "lost", Path: s.world.streamPath, CreatedAt: createdAt}), "omitted the stream key's secret or passphrase"
 	case simProjectToken, simOrgToken:

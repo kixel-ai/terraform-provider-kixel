@@ -57,4 +57,3 @@ and `Tests` on `main` passes both `Acceptance: terraform` and
 ## Related
 
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - gated on this quest so `v0.1.0` tags a production-verified snapshot
-- [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - already compatible once `#8035` deploys to production

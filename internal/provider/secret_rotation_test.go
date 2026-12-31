@@ -78,7 +78,7 @@ func TestSecretRotation(t *testing.T) {
 		kind, path, create, update string
 	}{
 		{"kixel_webhook", "/webhooks/h1", "POST /webhooks", "PATCH /webhooks/h1"},
-		{"kixel_auth_endpoint", "/auth/endpoint", "PUT /auth/endpoint", "PUT /auth/endpoint"},
+		{"kixel_auth_endpoint", "/auth/endpoint", "POST /auth/endpoint", "PATCH /auth/endpoint"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			mock, server := newMockV1(t)
@@ -223,20 +223,10 @@ resource %q "test" {
 	}
 }
 
-func TestAuthEndpointCreatePreflight(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		status     int
-		body, want string
-	}{
-		{"existing", http.StatusOK, `{"origin":"https://live.example.com"}`, `https://live.example.com.*terraform\s+import\s+kixel_auth_endpoint\.<name>\s+p1`},
-		{"missing origin", http.StatusOK, `{}`, "Refusing to overwrite"},
-		{"read failed", http.StatusForbidden, `{"code":"forbidden","message":"read denied"}`, "read denied"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			mock, server := newMockV1(t)
-			mock.inject("GET /v1/projects/p1/auth/endpoint", mockReply{status: tc.status, body: tc.body})
-			config := fmt.Sprintf(`provider "kixel" {
+func TestAuthEndpointCreateConflict(t *testing.T) {
+	mock, server := newMockV1(t)
+	mock.inject("POST /v1/projects/p1/auth/endpoint", failure(http.StatusConflict, "already_exists", "project already has an auth endpoint"))
+	config := fmt.Sprintf(`provider "kixel" {
   endpoint = %q
   token = "kixel_test"
 }
@@ -244,10 +234,71 @@ resource "kixel_auth_endpoint" "test" {
   project_id = "p1"
   url = "https://new.example.com"
 }`, server.URL+"/v1")
-			unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
-				{Config: config, ExpectError: regexp.MustCompile("(?s)" + tc.want)},
-			}})
-		})
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: config, ExpectError: regexp.MustCompile(`(?s)Auth endpoint already exists.*terraform\s+import\s+kixel_auth_endpoint\.<name>\s+p1`)},
+	}})
+	if got := mock.routes(); !slices.Equal(got, []string{"POST /v1/projects/p1/auth/endpoint"}) {
+		t.Fatalf("unexpected requests: %v", got)
+	}
+}
+
+func TestAuthEndpointPostReplay(t *testing.T) {
+	mock, server := newMockV1(t)
+	const post = "POST /v1/projects/p1/auth/endpoint"
+	mock.inject(post, mockReply{truncate: true}, mockReply{})
+	config := fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_auth_endpoint" "test" {
+  project_id = "p1"
+  url = "https://auth.example.com"
+}`, server.URL+"/v1")
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{{Config: config}}})
+	var keys []string
+	for _, c := range mock.requests() {
+		if c.route == post {
+			keys = append(keys, c.key)
+		}
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("POST keys = %v, want one replayed non-empty key", keys)
+	}
+}
+
+func TestAuthEndpointPatchReplay(t *testing.T) {
+	mock, server := newMockV1(t)
+	const patch = "PATCH /v1/projects/p1/auth/endpoint"
+	config := func(timeout string) string {
+		return fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_auth_endpoint" "test" {
+  project_id = "p1"
+  url = "https://auth.example.com"
+  timeout_ms = %s
+}`, server.URL+"/v1", timeout)
+	}
+	mock.inject(patch, mockReply{truncate: true}, mockReply{})
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: config("5000")},
+		{Config: config("1000")},
+	}})
+	var writes []string
+	for _, route := range mock.routes() {
+		if route == "POST /v1/projects/p1/auth/endpoint" || route == patch {
+			writes = append(writes, route)
+		}
+	}
+	if !slices.Equal(writes, []string{"POST /v1/projects/p1/auth/endpoint", patch, patch}) {
+		t.Fatalf("writes = %v", writes)
+	}
+	mock.checkBodies(patch, `{"timeoutMs":1000}`, `{"timeoutMs":1000}`)
+	for _, c := range mock.requests() {
+		if c.route == patch && c.key != "" {
+			t.Fatalf("PATCH unexpectedly carried idempotency key %q", c.key)
+		}
 	}
 }
 
@@ -290,14 +341,9 @@ resource "kixel_webhook" "test" {
 	}
 }
 
-// The singleton can disappear after a plan. A PUT then returns a new one-time
-// secret even though Terraform planned to keep the old one.
-func TestAuthEndpointRecreatedDuringUpdateRetry(t *testing.T) {
+func TestAuthEndpointMissingDuringUpdate(t *testing.T) {
 	mock, server := newMockV1(t)
-	const put = "PUT /v1/projects/p1/auth/endpoint"
-	// Simulate a deletion between planning and the second PUT. The fake
-	// commits the upsert, truncates the response and replays the secret.
-	mock.inject(put, mockReply{}, mockReply{truncate: true})
+	const patch = "PATCH /v1/projects/p1/auth/endpoint"
 	config := func(settings string) string {
 		return fmt.Sprintf(`provider "kixel" {
   endpoint = %q
@@ -312,19 +358,9 @@ resource "kixel_auth_endpoint" "test" {
 	const addr = "kixel_auth_endpoint.test"
 	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 		{Config: config(""), Check: resource.TestCheckResourceAttr(addr, "secret", "auth-1")},
-		{Config: config("timeout_ms = 1000"), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{removeEndpoint{mock}}}, ExpectError: regexp.MustCompile("Auth endpoint was recreated")},
-		{Config: config("timeout_ms = 1000"), Check: resource.TestCheckResourceAttr(addr, "secret", "auth-2")},
+		{Config: config("timeout_ms = 1000"), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{removeEndpoint{mock}}}, ExpectError: regexp.MustCompile("auth endpoint no longer exists.*Re-run terraform apply")},
 	}})
-	var keys []string
-	for _, c := range mock.requests() {
-		if c.route == put {
-			keys = append(keys, c.key)
-		}
-	}
-	if len(keys) != 3 || keys[1] == "" || keys[1] != keys[2] || keys[0] == keys[1] {
-		t.Fatalf("PUT keys: %v", keys)
-	}
-	mock.checkBodies(put, `{"url":"https://auth.example.com","timeoutMs":5000}`, `{"url":"https://auth.example.com","timeoutMs":1000}`, `{"url":"https://auth.example.com","timeoutMs":1000}`)
+	mock.checkBodies(patch, `{"timeoutMs":1000}`)
 }
 
 type removeEndpoint struct{ mock *mockV1 }
