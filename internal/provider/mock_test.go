@@ -385,6 +385,7 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 	case "createRecordingRule":
 		rule := client.RecordingRule{ID: freeID("r", m.rules), CreatedAt: createdAt, UpdatedAt: createdAt}
 		decode(&rule)
+		rule.Name, rule.Description = strings.TrimSpace(rule.Name), strings.TrimSpace(rule.Description)
 		m.rules[rule.ID] = rule
 		return jsonReply(201, rule)
 	case "getRecordingRule", "updateRecordingRule":
@@ -394,6 +395,7 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 		}
 		if op == "updateRecordingRule" {
 			decode(&rule)
+			rule.Name, rule.Description = strings.TrimSpace(rule.Name), strings.TrimSpace(rule.Description)
 			rule.UpdatedAt = patchedAt
 		}
 		m.rules[id] = rule

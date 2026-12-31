@@ -90,9 +90,9 @@ type simWorld struct {
 	streamPath, streamLabel, expiry string // no expiry is null
 	streamSecret                    bool
 
-	rulePrefix                     string
-	retention                      int64 // 0 is the default
-	transcribe, ruleEnabled, force bool
+	rulePrefix, ruleName, ruleDescription string
+	retention                             int64 // 0 is the default
+	transcribe, ruleEnabled, force        bool
 }
 
 type simEndpoint struct {
@@ -215,6 +215,8 @@ func (w simWorld) render(endpoint string) string {
 			set("enabled", w.keyEnabled)
 		case simRule:
 			quoted("prefix", w.rulePrefix)
+			quoted("name", w.ruleName)
+			quoted("description", w.ruleDescription)
 			if w.retention != 0 {
 				set("retention_days", w.retention)
 			}
@@ -609,14 +611,18 @@ func (s *simulator) update(kind simKind) plancheck.ResourceActionType {
 		s.created(simKey)
 		return plancheck.ResourceActionReplace
 	case simRule:
-		switch s.rng.IntN(5) {
+		switch s.rng.IntN(7) {
+		case 0:
+			w.ruleName = pickOther(s, simNames, w.ruleName)
 		case 1:
-			w.retention = pickOther(s, []int64{0, 1, 30}, w.retention)
+			w.ruleDescription = pickOther(s, simNames, w.ruleDescription)
 		case 2:
-			w.transcribe = !w.transcribe
+			w.retention = pickOther(s, []int64{0, 1, 30}, w.retention)
 		case 3:
-			w.force = !w.force
+			w.transcribe = !w.transcribe
 		case 4:
+			w.force = !w.force
+		case 5:
 			w.rulePrefix = pickOther(s, []string{"", "live", "live/a"}, w.rulePrefix)
 			return plancheck.ResourceActionReplace
 		default:
