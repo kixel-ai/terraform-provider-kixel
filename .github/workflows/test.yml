@@ -95,6 +95,66 @@ jobs:
           provider_acceptance_tests: true
       - run: go test -v -timeout 15m -run '^TestAcc' ./internal/provider/
 
+  # Org and token acceptance uses an isolated staging organization with a
+  # separate environment token. Serialize the legs because billing settings
+  # is a singleton and both CLIs mutate the same organization.
+  acceptance_org:
+    name: "Acceptance org: ${{ matrix.cli.name }} ${{ matrix.cli.version }}"
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    environment: acceptance-org
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        cli:
+          - { name: terraform, version: "1.17.*" }
+          - { name: tofu, version: "1.13.*" }
+    env:
+      TF_ACC: "1"
+      KIXEL_TOKEN: ${{ secrets.KIXEL_WTF_ORG_TOKEN }}
+      KIXEL_ENDPOINT: https://api.kixel.wtf/v1
+      KIXEL_ACC_ORG_BILLING: "1"
+      KIXEL_ACC_ORG_TOKENS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - if: matrix.cli.name == 'terraform'
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ matrix.cli.version }}
+          terraform_wrapper: false
+      - if: matrix.cli.name == 'tofu'
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ matrix.cli.version }}
+          tofu_wrapper: false
+          provider_acceptance_tests: true
+      - run: go test -v -timeout 15m -run '^TestAcc(OrgBillingSettings|ProjectToken|OrgToken|OrgDataSource)$' ./internal/provider/
+
+  # Sweep the isolated organization even when an org acceptance leg fails.
+  sweep_org:
+    needs: acceptance_org
+    if: always() && github.ref == 'refs/heads/main' && needs.acceptance_org.result != 'skipped'
+    environment: acceptance-org
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KIXEL_TOKEN: ${{ secrets.KIXEL_WTF_ORG_TOKEN }}
+      KIXEL_ENDPOINT: https://api.kixel.wtf/v1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -v ./internal/provider/ -sweep=wtf -sweep-run=kixel_project
+
   # Runs once both legs finish, since the sweep deletes every tfacc-* project.
   sweep:
     needs: acceptance

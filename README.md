@@ -92,9 +92,9 @@ Acceptance tests create and destroy real projects named `tfacc-*`. Before runnin
 
 Use `KIXEL_ACC_ORG_TOKENS=1 just acc -run '^TestAcc(ProjectToken|OrgToken|OrgDataSource)$'` to verify project and organization token rotation and organization metadata. Use an Owner-role Organization token with `write:orgs/<org_id>/tokens` and `write:projects`, plus access to the organization. The test tokens expire within the 15-minute test budget even if the run is interrupted.
 
-`TestAccOrgBillingSettings` changes the token's own organization, so it is opt-in. Run it with `KIXEL_ACC_ORG_BILLING=1 just acc -run '^TestAccOrgBillingSettings$'` and a token that also has `write:orgs/<org_id>/billing`. It restores the previous billing contact when it finishes.
+`TestAccOrgBillingSettings` changes the token's own organization, so it is opt-in locally. Run it with `KIXEL_ACC_ORG_BILLING=1 just acc -run '^TestAccOrgBillingSettings$'` and a token that also has `write:orgs/<org_id>/billing`. It restores the previous billing contact when it finishes.
 
-On pushes to `main` and manual runs on `main`, [Tests](.github/workflows/test.yml) runs acceptance tests on staging with Terraform and OpenTofu using the `acceptance` environment's `KIXEL_WTF_TOKEN`. Both legs share one Organization, so a separate job sweeps after they finish.
+On pushes to `main` and manual runs on `main`, [Tests](.github/workflows/test.yml) runs project-scoped acceptance tests on staging with Terraform and OpenTofu using the least-privilege `acceptance` environment's `KIXEL_WTF_TOKEN`. The `acceptance-org` environment runs org- and token-scoped acceptance tests against an isolated CI-only staging organization with `KIXEL_WTF_ORG_TOKEN`, then sweeps it separately.
 
 ## Releasing
 
