@@ -2,11 +2,11 @@
 
 ## Goal
 
-Replace stateful CI environment/secret plumbing, obsolete temporary spec-patch
-wording, and duplicated recipe internals in `AGENTS.md` with the durable
-Terraform lifecycle, non-circular proof, and documentation invariants repeatedly
-caught across PR reviews (#51–#97) and the PR #97 bug hunt, and strip
-duplicated CI environment names from `VISION.md`.
+Strip stateful CI environment/secret plumbing, obsolete spec-patch wording,
+duplicated recipe internals, and every prose rule replaced by mechanical guards
+out of `AGENTS.md` (cutting it by >50% to durable principles and non-obvious
+workflow pointers only), and strip duplicated CI environment names from
+`VISION.md`.
 
 Non-goals: changing Go code, provider schemas, CI workflows, `justfile`, or
 quest-managed skills under `.agents/skills/` and `.claude/skills/`.
@@ -14,51 +14,61 @@ quest-managed skills under `.agents/skills/` and `.claude/skills/`.
 ## Plan
 
 Grounded in a cross-host audit of 235 sessions (`azure-arm`, `mini`, `fedora`,
-`azure-x64`), PRs #51–#97, and 110 structured `quest-review` findings:
+`azure-x64`), PRs #51–#97, and 110 structured `quest-review` findings, plus
+maintainer direction to replace prose rules with mechanical guards wherever
+possible:
 
-- **Why tighten `AGENTS.md`:**
-  - `AGENTS.md` was edited 10 times in 6 days largely because it hardcoded
-    volatile CI environment/secret plumbing (`acceptance`, `KIXEL_WTF_TOKEN`,
-    `acceptance-org`, `KIXEL_WTF_ORG_TOKEN`) and generated path globs (`_committed`,
-    `llms.txt`, `*_gen.go`). That caused stale-rule findings on PR #74 and
-    PR #87, drift with `VISION.md:12`, and a `trust_boundary` / rule-edit PR
-    hold on PR #94.
+- **What moves from prose to mechanical guards (prerequisites in `## Required`):**
+  - Null/unknown/destroy guards in validators, `ModifyPlan`, and plan modifiers
+    → `TestSchemaGuards` in
+    [mechanical-schema-and-safety-guards.md](/quest/m0/mechanical-schema-and-safety-guards.md).
+  - Mandatory attribute coverage in `TestContractValidators` → reflective
+    schema check in
+    [mechanical-schema-and-safety-guards.md](/quest/m0/mechanical-schema-and-safety-guards.md).
+  - Complete schema `Description`s for cold-start agents → fail-closed check in
+    `internal/llmsgen` in
+    [mechanical-schema-and-safety-guards.md](/quest/m0/mechanical-schema-and-safety-guards.md).
+  - Production-default safety warning for `just acc` / `just sweep` →
+    fail-closed endpoint guard in `provider_test.go` in
+    [mechanical-schema-and-safety-guards.md](/quest/m0/mechanical-schema-and-safety-guards.md).
+  - Missing-tool `nix develop` caveats across `just` recipes → automatic Nix
+    shell entry in `justfile` in
+    [auto-nix-justfile-and-readme-sync.md](/quest/m0/auto-nix-justfile-and-readme-sync.md).
+  - Post-commit secret cleanup, independent `mockV1` normalizers, and semantic
+    equality under respelling → `TestLifecycleSimulation` +
+    [strengthen-sim-and-codegen-proofs.md](/quest/m1/strengthen-sim-and-codegen-proofs.md).
+- **Why strip the rest:**
+  - `AGENTS.md` was edited 10 times in 6 days largely due to hardcoded CI
+    environment/secret names (`acceptance`, `KIXEL_WTF_TOKEN`, `acceptance-org`,
+    `KIXEL_WTF_ORG_TOKEN`) and generated path globs (`_committed`, `llms.txt`,
+    `*_gen.go`), triggering stale-rule findings (PR #74, PR #87), `VISION.md`
+    drift, and a `trust_boundary` hold on PR #94.
   - The temporary `jq` `ApiError.billingUrl` patch in `justfile` was deleted in
-    PR #92, making the "delete any temporary spec patch" clause obsolete.
-  - Meanwhile, the top three recurring bug classes across the 110 review
-    findings and PR #97 were absent from `AGENTS.md`: (1) Terraform lifecycle
-    invariants (null/unknown/destroy guards in validators/`ModifyPlan`/plan
-    modifiers, plan-time semantic equality instead of `Read`-only suppression,
-    post-commit delete/revoke on missing one-time secrets, and `null` withheld
-    secrets on import/read); (2) non-circular, end-to-end test coverage of new
-    attributes/modes in Terraform plan/apply tests, `TestContractValidators`,
-    and `TestLifecycleSimulation` (`checkServer` + drift + faults) without
-    sharing provider normalizers in `mockV1`; and (3) updating
-    `templates/index.md.tmpl` and schema `Description`s because both feed
-    `docs/` and `llms.txt`.
+    PR #92, making the temporary spec-patch clause obsolete.
+  - Only judgment and workflow that no static check can enforce remain:
+    co-evolving `/v1` in `moq-dev/moq.pro` instead of provider workarounds,
+    pre-1.0 schema posture, drift-trap-only validation, least-privilege CI
+    acceptance boundary, iterating with `just check` (avoiding double `just ci`
+    before `git push`), `just fuzz`, and `templates/index.md.tmpl`.
 
-Implementation (once the `Maintainer:` decision below is settled):
+Implementation (once the prerequisites and `Maintainer:` decision clear):
 
-- **Replace `AGENTS.md` with the tightened text below** (keeping the verbatim
+- **Replace `AGENTS.md` with the lean text below** (keeping the verbatim
   `Quests:` footer line):
 
 ```markdown
 Terraform and OpenTofu provider (`kixel-ai/kixel`, Plugin Framework Protocol 6) for the Kixel `/v1` management API.
 
-# Rules
+# Principles
 
-- **OpenAPI 3.1 is the wire source of truth:** Never hand-edit `api/openapi.json` or `internal/client/*_gen.go` or invent endpoints/fields/enums. Refresh via `just sync-spec`. Pre-1.0, break schemas directly without compat shims, and fix missing `/v1` verbs, fields, or ergonomics upstream in `moq-dev/moq.pro` instead of adding provider workarounds.
-- **Validate drift traps only; fail closed:** Let `/v1` own policy limits and extensible enums (exercise every new attribute in `TestContractValidators`). Put client-side validators only on normalization/drift traps and destructive-misuse `ModifyPlan` guards. Never expose volatile or caller-dependent state.
-- **Terraform lifecycle invariants:** Guard null, unknown, and destroy states in every validator, `ModifyPlan`, and custom plan modifier; enforce semantic equality at plan time (not only `Read`) so cleanup edits never replace live resources; delete/revoke on missing one-time secrets in `Create` before failing; keep withheld secrets `null` on `Import`/`Read`.
-- **Non-circular proofs & least-privilege acceptance:** Exercise every new resource, attribute, and mode in Terraform plan/apply tests, `TestLifecycleSimulation` (`checkServer`, drift, and faults), and `TestOpenAPICoverage`, with `mockV1` independent of provider normalizers. Cover parsers/normalizers and client guards with fuzz/property tests. Keep default CI project acceptance least-privilege (`write:projects`); org- and token-scoped acceptance stays isolated in CI and opt-in locally (see `README.md`).
+- **OpenAPI 3.1 is wire truth; co-evolve `/v1`:** Never hand-edit `api/openapi.json` or `internal/client/*_gen.go` (`just sync-spec`). Pre-1.0, break HCL schemas directly without compat shims; fix missing `/v1` verbs, fields, or ergonomics upstream in `moq-dev/moq.pro` instead of adding provider workarounds.
+- **Validate drift traps only; fail closed:** Let `/v1` own policy limits and extensible enums. Put client-side validators only on normalization/drift traps and destructive-misuse `ModifyPlan` guards; never expose volatile or caller-dependent state.
+- **Least-privilege CI acceptance:** Keep default CI project acceptance at `write:projects`; org- and token-scoped acceptance stays isolated in CI and opt-in locally (see `README.md`).
 
-# Development
+# Workflow
 
-- `just check`: full offline verification on Terraform and OpenTofu (build, vet, `-race`, lint, dep boundary, example validation; runs fuzz seeds + fixed-seed `TestLifecycleSimulation`). Iterate with this.
-- `just ci`: drift-checked `check` (requires clean generated files first). Run automatically by `.githooks/pre-push` — avoid running `just ci` right before `git push`.
-- `just fuzz [time]`: run all `Fuzz*` targets after editing parsers, normalizers, or client guards.
-- `just sync-spec` / `just docs`: refresh `api/openapi.json` + `internal/client/*_gen.go` (`KIXEL_OPENAPI_URL` accepts staging or `file://`) or regenerate `docs/` and `llms.txt`. Update `templates/index.md.tmpl` when auth, behavior, or rotation semantics change, and keep schema `Description`s complete for cold-start agents.
-- `just acc` / `just sweep`: live staging acceptance and `tfacc-*` cleanup. **Defaults to production `https://api.kixel.ai/v1`** — always export `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and a staging `KIXEL_TOKEN`.
+- Iterate with `just check` (full offline dual-CLI verification); `git push` runs `just ci` via `.githooks/pre-push` (avoid running `just ci` right before pushing). Run `just fuzz` after editing parsers, normalizers, or client guards.
+- Regenerate docs and `llms.txt` with `just docs`; update `templates/index.md.tmpl` when auth, behavior, or rotation semantics change.
 
 Quests: before any work, run `quest context` and follow it, or read https://github.com/kixel-ai/quest/blob/main/docs/context.md where `quest` is not installed, unless this session already holds its rules.
 ```
@@ -69,14 +79,19 @@ Quests: before any work, run `quest context` and follow it, or read https://gith
 Verification: `quest check` passes, `git diff --check` is clean, and `just ci`
 passes via `.githooks/pre-push` with zero drift.
 
+## Required
+
+- [Convert recurring agent-context rules into mechanical schema and safety guards](/quest/m0/mechanical-schema-and-safety-guards.md) - enforces schema guards, `TestContractValidators` attribute coverage, non-empty `llmsgen` descriptions, and the fail-closed production acceptance guard before removing the corresponding prose
+- [Auto-enter Nix dev shell in remaining justfile recipes and sync README drift note](/quest/m0/auto-nix-justfile-and-readme-sync.md) - makes Nix dev-shell auto-entry universal across `just` recipes before removing the `nix develop` note
+
 ## Waiting
 
-- Maintainer: Approve the proposed `AGENTS.md` rule changes (cutting CI environment/secret plumbing, obsolete spec-patch text, and duplicated recipe internals while adding Terraform lifecycle invariants, non-circular proof rules, and `templates/index.md.tmpl` doc guidance) and prune duplicated CI environment names from `VISION.md`?
-  - Approve and tighten `AGENTS.md` + `VISION.md` as drafted in Plan (Recommended) - eliminates stateful CI rules that churned `AGENTS.md` 10 times in 6 days and held PRs #87/#94, while encoding the exact Terraform lifecycle and test-coverage invariants behind PR #92's 4 review rounds and PR #97's bug hunt.
-  - Keep `AGENTS.md` unchanged and only prune `VISION.md` - avoids any rule edit, but leaves obsolete spec-patch wording and omits the recurring Terraform plan/unknown/cleanup invariants.
+- Maintainer: Approve replacing `AGENTS.md` with the lean version in Plan (cutting it by >50% once its mechanical-guard prerequisites land, removing stateful CI plumbing, obsolete spec-patch text, and prose replaced by guards) and pruning duplicated CI environment names from `VISION.md`?
+  - Approve and strip `AGENTS.md` + `VISION.md` as drafted in Plan (Recommended) - cuts always-loaded context by >50%, eliminates the stateful CI prose that churned `AGENTS.md` 10 times in 6 days and held PRs #87/#94, and delegates enforceable checks to mechanical guards.
+  - Keep `AGENTS.md` unchanged and only prune `VISION.md` - avoids any rule edit, but leaves stateful CI names, obsolete spec-patch wording, and redundant prose in every session.
   - Drop - leave `AGENTS.md` and `VISION.md` unchanged.
 
 ## Related
 
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - updates `AGENTS.md`'s pre-1.0 rule after `v0.1.0` ships
-- [Auto-enter Nix dev shell in remaining justfile recipes and sync README drift note](/quest/m0/auto-nix-justfile-and-readme-sync.md) - sibling `m0` context and Nix ergonomics cleanup
+- [Strengthen lifecycle simulator, mock fidelity, and generator proofs](/quest/m1/strengthen-sim-and-codegen-proofs.md) - complements the `m0` mechanical guards with simulator and mock fidelity proofs

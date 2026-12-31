@@ -67,4 +67,5 @@ succeed without nesting or argument splitting.
 ## Related
 
 - [Restore production OpenAPI tracking before tagging v0.1.0](/quest/m0/restore-prod-openapi-tracking.md) - restores the dual prod + staging drift workflow and updates `README.md:88` back to match
-- [Tighten AGENTS.md and remove CI-plumbing duplication from VISION.md](/quest/m0/tighten-agents-md-and-vision.md) - sibling `m0` context cleanup
+- [Convert recurring agent-context rules into mechanical schema and safety guards](/quest/m0/mechanical-schema-and-safety-guards.md) - sibling `m0` mechanical-guard quest replacing prose rules in `AGENTS.md`
+- [Tighten AGENTS.md and remove CI-plumbing duplication from VISION.md](/quest/m0/tighten-agents-md-and-vision.md) - requires this quest before dropping the `nix develop` note from `AGENTS.md`
