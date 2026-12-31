@@ -383,13 +383,22 @@ func signingKeyScopeEqual(a, b types.Object) bool {
 }
 
 func normalizeSigningScope(values []string) []string {
-	out := make([]string, len(values))
-	for i, value := range values {
+	var out []string
+	for _, value := range values {
+		value = strings.TrimSuffix(value, "/**")
 		if value == "**" {
-			out[i] = ""
-			continue
+			value = ""
 		}
-		out[i] = strings.TrimSuffix(value, "/**")
+		covered := false
+		for _, prior := range out {
+			if prior == "" || value == prior || strings.HasPrefix(value, prior+"/") {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			out = append(out, value)
+		}
 	}
 	return out
 }

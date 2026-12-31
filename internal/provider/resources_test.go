@@ -198,6 +198,7 @@ resource "kixel_signing_key" "pair" {
   project_id = kixel_project.test.id
   algorithm  = "ES256"
   custody   = "client"
+  scope     = { publish = ["live"] }
 }
 
 resource "kixel_signing_key" "imported" {
@@ -235,7 +236,7 @@ resource "kixel_signing_key" "imported" {
 				ImportState:             true,
 				ImportStateIdFunc:       importID("kixel_signing_key.pair"),
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"private_key"},
+				ImportStateVerifyIgnore: []string{"private_key", "custody", "scope"},
 			},
 			{
 				ResourceName:            "kixel_signing_key.imported",

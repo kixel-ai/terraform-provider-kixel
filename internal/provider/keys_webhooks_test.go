@@ -354,3 +354,11 @@ func TestSigningKeyAdoptionGuards(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeSigningScope(t *testing.T) {
+	for _, tc := range []struct{ in, want []string }{{[]string{"live", "live/cam"}, []string{"live"}}, {[]string{"", "live"}, []string{""}}, {[]string{"**", "live/**"}, []string{""}}, {[]string{"live/**", "live/cam"}, []string{"live"}}} {
+		if got := normalizeSigningScope(tc.in); !slices.Equal(got, tc.want) {
+			t.Errorf("normalizeSigningScope(%v) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}

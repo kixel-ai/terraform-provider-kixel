@@ -871,7 +871,7 @@ type adoptsInPlace struct{}
 
 func (adoptsInPlace) CheckPlan(_ context.Context, req plancheck.CheckPlanRequest, resp *plancheck.CheckPlanResponse) {
 	for _, change := range req.Plan.ResourceChanges {
-		if a := change.Change.Actions; !a.NoOp() && !a.Update() && !strings.HasPrefix(change.Address, "kixel_signing_key.") {
+		if a := change.Change.Actions; !a.NoOp() && !a.Update() {
 			resp.Error = errors.Join(resp.Error, fmt.Errorf("adopting %s plans %v", change.Address, a))
 		}
 	}
