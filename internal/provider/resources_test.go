@@ -189,6 +189,7 @@ resource "kixel_project" "test" {
 resource "kixel_signing_key" "hmac" {
   project_id = kixel_project.test.id
   algorithm  = "HS256"
+  custody   = "client"
   label      = "acceptance"
   enabled    = %t
 }
@@ -196,6 +197,7 @@ resource "kixel_signing_key" "hmac" {
 resource "kixel_signing_key" "pair" {
   project_id = kixel_project.test.id
   algorithm  = "ES256"
+  custody   = "client"
 }
 
 resource "kixel_signing_key" "imported" {
@@ -221,7 +223,7 @@ resource "kixel_signing_key" "imported" {
 				),
 			},
 			{
-				// A symmetric key's secret reads back on import.
+				// Imported keys keep private material withheld on refresh.
 				ResourceName:      "kixel_signing_key.hmac",
 				ImportState:       true,
 				ImportStateIdFunc: importID("kixel_signing_key.hmac"),

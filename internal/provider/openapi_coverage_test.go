@@ -18,19 +18,21 @@ const tokensQuest = "/quest/m1/api-token-resources.md"
 // plannedRoutes maps operations to the active quest that will implement them.
 // Finishing a quest deletes its file, which forces its routes out of this map.
 var plannedRoutes = map[string]string{
-	"GET /v1/orgs/{oid}":                    tokensQuest, // data.kixel_org
-	"POST /v1/orgs/{oid}/tokens":            tokensQuest,
-	"GET /v1/orgs/{oid}/tokens/{id}":        tokensQuest,
-	"DELETE /v1/orgs/{oid}/tokens/{id}":     tokensQuest,
-	"POST /v1/projects/{pid}/tokens":        tokensQuest,
-	"GET /v1/projects/{pid}/tokens/{id}":    tokensQuest,
-	"DELETE /v1/projects/{pid}/tokens/{id}": tokensQuest,
+	"GET /v1/orgs/{oid}":                     tokensQuest, // data.kixel_org
+	"POST /v1/orgs/{oid}/tokens":             tokensQuest,
+	"GET /v1/orgs/{oid}/tokens/{id}":         tokensQuest,
+	"DELETE /v1/orgs/{oid}/tokens/{id}":      tokensQuest,
+	"POST /v1/projects/{pid}/tokens":         tokensQuest,
+	"GET /v1/projects/{pid}/tokens/{id}":     tokensQuest,
+	"DELETE /v1/projects/{pid}/tokens/{id}":  tokensQuest,
+	"POST /v1/projects/{pid}/auth/endpoint":  "/quest/m1/auth-endpoint-post-patch.md",
+	"PATCH /v1/projects/{pid}/auth/endpoint": "/quest/m1/auth-endpoint-post-patch.md",
 }
 
 const (
 	orgLifecycle    = "creating an org needs an Account token, while provider tokens are pinned to one org"
 	orgMembers      = "members join only by accepting an invitation, so /v1 cannot create a membership declaratively"
-	pipelinesSpike  = "moq-dev/moq.pro quest/m2/pipelines-spike.md must settle the /v1 pipeline route shape first"
+	pipelinesSpike  = "moq-dev/moq.pro#8046 quest/m2/pipelines-spike.md must settle the /v1 transforms route shape first"
 	listing         = "listing: resources read by ID and never enumerate"
 	personalAccount = "a person's own account and credentials, not org or project topology"
 	interactiveAuth = "interactive OAuth, device, or session flow"
@@ -113,12 +115,15 @@ var nonGoalRoutes = map[string]string{
 	"POST /v1/orgs/{oid}/payment-method/link": payment,
 
 	"GET /v1/orgs/{oid}/billing":              runtimeUsage,
-	"GET /v1/orgs/{oid}/billing/log/token":    runtimeUsage,
+	"GET /v1/orgs/{oid}/log/token":            runtimeUsage,
+	"GET /v1/orgs/{oid}/savings":              runtimeUsage,
 	"GET /v1/orgs/{oid}/members/changes":      runtimeUsage,
 	"GET /v1/orgs/{oid}/usage":                runtimeUsage,
 	"GET /v1/pricing":                         runtimeUsage,
 	"GET /v1/projects/{pid}/log/token":        runtimeUsage,
 	"GET /v1/projects/{pid}/usage":            runtimeUsage,
+	"GET /v1/projects/{pid}/savings":          runtimeUsage,
+	"PATCH /v1/projects/{pid}/public-access":  "provider uses the atomic PUT public-access contract",
 	"GET /v1/projects/{pid}/broadcasts":       runtimeUsage,
 	"GET /v1/projects/{pid}/traffic":          runtimeUsage,
 	"GET /v1/projects/{pid}/webhooks/summary": runtimeUsage,
@@ -137,11 +142,13 @@ var nonGoalRoutes = map[string]string{
 	"GET /v1/projects/{pid}/recordings/{id}/transcript":     recordingAssets,
 	"GET /v1/projects/{pid}/recordings/{id}/transcript.vtt": recordingAssets,
 
-	"GET /v1/projects/{pid}/auth/check":               diagnosticCall,
-	"POST /v1/projects/{pid}/auth/endpoint/test":      diagnosticCall,
-	"GET /v1/projects/{pid}/webhooks/deliveries":      diagnosticCall,
-	"GET /v1/projects/{pid}/webhooks/{id}/deliveries": diagnosticCall,
-	"POST /v1/projects/{pid}/webhooks/{id}/test":      diagnosticCall,
+	"GET /v1/projects/{pid}/auth/check":                                       diagnosticCall,
+	"POST /v1/projects/{pid}/auth/endpoint/test":                              diagnosticCall,
+	"GET /v1/projects/{pid}/webhooks/deliveries":                              diagnosticCall,
+	"GET /v1/projects/{pid}/webhooks/{id}/deliveries":                         diagnosticCall,
+	"POST /v1/projects/{pid}/webhooks/{id}/test":                              diagnosticCall,
+	"POST /v1/projects/{pid}/webhooks/{id}/deliveries/{deliveryId}/redeliver": diagnosticCall,
+	"POST /v1/projects/{pid}/keys/{id}/private":                               "audited secret reveal: custody=api keeps private key material out of Terraform state",
 
 	"POST /v1/projects/{pid}/keys/{id}/rotate":        "rotates only the managed Dashboard previews key; other keys answer 409",
 	"POST /v1/projects/{pid}/stream-keys/{id}/reveal": "audited secret reveal: plans and refreshes stay read-only",

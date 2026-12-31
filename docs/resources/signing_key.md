@@ -4,29 +4,41 @@ page_title: "kixel_signing_key Resource - kixel"
 subcategory: ""
 description: |-
   A key that signs the media tokens publishers and viewers present to the relay.
-  Generate a key with algorithm, or register your own asymmetric key with public_key and sign tokens yourself. Changing algorithm or replacing a configured public_key replaces the key and invalidates tokens it signed. To rotate without downtime, add a second kixel_signing_key resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
+  Generate a key with algorithm, custody, and optional scope, or register your own asymmetric key with public_key and sign tokens yourself. Changing algorithm, custody, scope, or replacing a configured public_key replaces the key and invalidates tokens it signed. To rotate without downtime, add a second kixel_signing_key resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
 ---
 
 # kixel_signing_key (Resource)
 
 A key that signs the media tokens publishers and viewers present to the relay.
 
-Generate a key with `algorithm`, or register your own asymmetric key with `public_key` and sign tokens yourself. Changing `algorithm` or replacing a configured `public_key` replaces the key and invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
+Generate a key with `algorithm`, `custody`, and optional `scope`, or register your own asymmetric key with `public_key` and sign tokens yourself. Changing `algorithm`, `custody`, `scope`, or replacing a configured `public_key` replaces the key and invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
 
 ## Example Usage
 
 ```terraform
-# A generated key: private_key holds the secret returned by the API.
+# A generated API-custody key keeps private material on Kixel.
 resource "kixel_signing_key" "publish" {
   project_id = kixel_project.example.id
-  algorithm  = "HS256"
-  label      = "publishers"
+  algorithm  = "ES256"
+  custody    = "api"
+  scope = {
+    publish   = [""]
+    subscribe = [""]
+  }
+  label = "publishers"
 }
 
-# Register an asymmetric public JWK and sign tokens yourself.
+# Generate a client-custody key and register a public JWK to sign tokens yourself.
 resource "kixel_signing_key" "external" {
   project_id = kixel_project.example.id
+  algorithm  = "ES256"
+  custody    = "client"
+}
+
+resource "kixel_signing_key" "byo" {
+  project_id = kixel_project.example.id
   public_key = file("${path.module}/public.jwk")
+  label      = "byo"
 }
 ```
 
@@ -40,17 +52,28 @@ resource "kixel_signing_key" "external" {
 ### Optional
 
 - `algorithm` (String) Algorithm for a generated key: `ES256`, `ES384`, or `HS256`. Exactly one of `algorithm` and `public_key` is required. Changing this replaces the key.
+- `custody` (String) Private-key custody for generated keys. `api` keeps the private key on Kixel and `client` returns it once for local signing. Changing this replaces the key.
 - `enabled` (Boolean) Whether the relay accepts tokens signed by this key. Defaults to `true`. Disabling a signing key permanently deletes all stream keys created by its media tokens, even if re-enabled later.
 - `label` (String) Human-readable label (trimmed, at most 100 characters). Defaults to `""`.
 - `public_key` (String) Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Switching from a generated key replaces it. After import, only a JWK matching the existing asymmetric key can be adopted in place. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while semantically equivalent JSON or base64url formatting avoids replacement.
+- `scope` (Attributes) Optional project-relative publish and subscribe prefixes for generated keys. Changing this replaces the key. (see [below for nested schema](#nestedatt--scope))
 
 ### Read-Only
 
+- `can_sign` (Boolean) Whether the key can sign tokens.
 - `created_at` (String) Creation time, RFC 3339.
 - `id` (String) Key ID, the `kid` in tokens it signs.
 - `key_type` (String) `symmetric` or `asymmetric`.
-- `private_key` (String, Sensitive) The generated private key as a serialized JWK. Null when registering `public_key` or after importing an asymmetric key; symmetric keys remain readable after import.
+- `private_key` (String, Sensitive) The generated private key as a serialized JWK. Populated once on creation when `custody = "client"`. Null for `custody = "api"`, `public_key` imports, and after `terraform import`.
 - `public_jwk` (String) The public JWK returned by the API. The server may add a `kid` and canonicalize fields.
+
+<a id="nestedatt--scope"></a>
+### Nested Schema for `scope`
+
+Optional:
+
+- `publish` (Set of String)
+- `subscribe` (Set of String)
 
 ## Import
 

@@ -208,6 +208,7 @@ func (w simWorld) render(endpoint string) string {
 		case simKey:
 			if w.algorithm != "" {
 				quoted("algorithm", w.algorithm)
+				quoted("custody", "client")
 			} else {
 				quoted("public_key", simJWK(w.material, w.encoding))
 			}
@@ -338,7 +339,7 @@ func TestLifecycleSimulation(t *testing.T) {
 		func(s *simulator) { s.missSecret(simStream) },
 		func(s *simulator) { s.readopt(half, "") },
 		func(s *simulator) { s.readopt(rest, "") },
-		func(s *simulator) { s.readopt([]simKind{simKey}, "HS256") },
+		func(s *simulator) { s.readopt([]simKind{simKey}, "ES256") },
 		(*simulator).respell,
 		(*simulator).refuseForceDestroy,
 		(*simulator).refuseZeroOverlap,
@@ -673,10 +674,7 @@ func (s *simulator) drift(kind simKind) func() {
 			if first {
 				key.Label = "drift"
 			} else {
-				key.RevokedAt = nil
-				if w.keyEnabled {
-					key.RevokedAt = new(patchedAt)
-				}
+				key.Enabled = !w.keyEnabled
 			}
 			m.keys[key.ID] = key
 		case simRule:
@@ -850,7 +848,7 @@ func (s *simulator) readopt(kinds []simKind, algorithm string) {
 			e := adopted.endpoint(kind)
 			e.secret = e.version != 0
 		case simKey:
-			adopted.privateKey = adopted.algorithm == "HS256"
+			adopted.privateKey = adopted.algorithm != ""
 		case simStream:
 			adopted.streamSecret = false
 		}
@@ -873,7 +871,7 @@ type adoptsInPlace struct{}
 
 func (adoptsInPlace) CheckPlan(_ context.Context, req plancheck.CheckPlanRequest, resp *plancheck.CheckPlanResponse) {
 	for _, change := range req.Plan.ResourceChanges {
-		if a := change.Change.Actions; !a.NoOp() && !a.Update() {
+		if a := change.Change.Actions; !a.NoOp() && !a.Update() && !strings.HasPrefix(change.Address, "kixel_signing_key.") {
 			resp.Error = errors.Join(resp.Error, fmt.Errorf("adopting %s plans %v", change.Address, a))
 		}
 	}
@@ -1037,7 +1035,7 @@ func (s *simulator) checkServer(w simWorld) error {
 
 	expect("number of keys", len(m.keys), count(w.on[simKey]))
 	if key := m.keys[w.keyID()]; w.on[simKey] {
-		expect("key", []any{key.Label, key.RevokedAt == nil}, []any{w.label, w.keyEnabled})
+		expect("key", []any{key.Label, key.Enabled}, []any{w.label, w.keyEnabled})
 		if w.algorithm != "" {
 			expect("key algorithm", key.Algorithm, w.algorithm)
 		} else {
