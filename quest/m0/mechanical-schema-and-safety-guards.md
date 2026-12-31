@@ -62,8 +62,11 @@ Implementation:
     - Because Plugin Framework v1.19.0 skips attribute-level plan modifiers when
       `PlannedState.Raw` is null, also walk every resource's schema
       `PlanModifiers` (string, bool, int64, set, and nested object) directly
-      with `Plan: nullResourcePlan(t, s)` and a null `PlanValue` (paired with a
-      non-null `StateValue`), asserting no panic, no errors, and
+      with a truly null raw plan
+      (`tfsdk.Plan{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(ctx), nil)}`,
+      not `nullResourcePlan`, whose object value is non-null with null fields)
+      and a null `PlanValue` paired with a non-null `State.Raw` and
+      `StateValue`, asserting no panic, no errors, and
       `RequiresReplace == false` (directly enforcing `req.Plan.Raw.IsNull()`
       guards such as `jsonEquivalentPlanModifier`).
 - **Exhaustive attribute coverage in `TestContractValidators` (`internal/provider/mock_test.go`):**
@@ -82,8 +85,10 @@ Implementation:
 - **Mechanical live acceptance coverage check (`internal/provider/schema_guards_test.go`):**
   - Parse `internal/provider/*_test.go` with `go/parser` and assert that every
     registered resource type (`kixel_<name>`) in `schemas.ResourceSchemas` is
-    referenced inside a `TestAcc*` test function, preventing a new resource from
-    landing without live staging acceptance coverage.
+    referenced by a `TestAcc*` test function—following package-level constants
+    and helper functions called from the `TestAcc*` body (e.g.
+    `orgBillingAddr` / `orgBillingConfig` in `TestAccOrgBillingSettings`)—so a
+    new resource cannot land without live staging acceptance coverage.
 - **Fail-closed schema descriptions (`internal/llmsgen/main.go`, `internal/llmsgen/main_test.go`):**
   - In `render`, `writeResource`, data-source rendering, and `attributeRows`,
     return an error if the provider, any resource, any data source, or any
