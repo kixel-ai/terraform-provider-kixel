@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -266,18 +267,48 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 	case "createKey":
 		input := client.KeyInput{Label: new(string)}
 		decode(&input)
-		key := client.SigningKey{ID: "k1", Label: *input.Label, Algorithm: input.Algorithm, CanSign: true, CreatedAt: createdAt, PublicKey: json.RawMessage(`{"kty":"EC","alg":"ES256","kid":"k1"}`)}
+		if input.Algorithm == "HS256" && input.Custody == "client" {
+			return failure(400, "invalid_argument", "HS256 requires api custody")
+		}
+		id := "k1"
+		if input.Custody == "client" && input.Label != nil && *input.Label == "publishers" {
+			id = "k2"
+		}
+		if _, ok := m.keys[id]; ok {
+			id = "k2"
+			if _, exists := m.keys[id]; exists {
+				id = "k3"
+			}
+		}
+		kty := "EC"
+		if input.Algorithm == "HS256" {
+			kty = "oct"
+		}
+		publicJSON := []byte(fmt.Sprintf(`{"kty":"%s","alg":"%s","kid":"%s"}`, kty, input.Algorithm, id))
+		if input.Scope != nil {
+			input.Scope.Publish = normalizeSigningScope(input.Scope.Publish)
+			input.Scope.Subscribe = normalizeSigningScope(input.Scope.Subscribe)
+			public, _ := json.Marshal(map[string]any{"kty": kty, "alg": input.Algorithm, "kid": id, "scope": input.Scope})
+			publicJSON = public
+		}
+		key := client.SigningKey{ID: id, Label: *input.Label, Algorithm: input.Algorithm, CanSign: input.Custody == "api", Enabled: true, CreatedAt: createdAt, PublicKey: publicJSON}
 		m.keys[key.ID] = key
-		key.PrivateKey = new(m.issued + "generated")
+		if input.Custody == "client" {
+			key.PrivateKey = new(m.issued + "generated")
+		}
 		return jsonReply(201, key)
 	case "importKey":
 		input := client.ImportInput{Label: new(string)}
 		decode(&input)
-		public := []byte(input.PublicKey)
-		if decoded, err := base64.RawURLEncoding.DecodeString(input.PublicKey); err == nil {
+		public := []byte(input.Jwk)
+		if decoded, err := base64.RawURLEncoding.DecodeString(input.Jwk); err == nil {
 			public = decoded
 		}
-		key := client.SigningKey{ID: "k2", Label: *input.Label, Algorithm: "ES256", CreatedAt: createdAt, PublicKey: public}
+		id := "k2"
+		if _, ok := m.keys[id]; ok {
+			id = "k3"
+		}
+		key := client.SigningKey{ID: id, Label: *input.Label, Algorithm: "ES256", CanSign: false, Enabled: true, CreatedAt: createdAt, PublicKey: public}
 		m.keys[key.ID] = key
 		return jsonReply(201, key)
 	case "updateKey", "getKey":
@@ -295,16 +326,11 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 				key.Label = *patch.Label
 			}
 			if patch.Enabled != nil {
-				key.RevokedAt = nil
-				if !*patch.Enabled {
-					key.RevokedAt = new(patchedAt)
-				}
+				key.Enabled = *patch.Enabled
 			}
 			m.keys[id] = key
 		}
 		return jsonReply(200, key)
-	case "revealPrivateKey":
-		return jsonReply(200, client.PrivateKey{PrivateKey: m.issued + "generated"})
 	case "deleteKey":
 		delete(m.keys, id)
 	case "createStreamKey":
@@ -619,7 +645,7 @@ func TestSigningKeyDeleteDiagnostics(t *testing.T) {
 	}
 	r := &signingKeyResource{client: c}
 	state := nullResourceState(t, resourceSchema(t, r))
-	model := signingKeyModel{ProjectID: types.StringValue("demo-project"), ID: types.StringValue("k")}
+	model := signingKeyModel{ProjectID: types.StringValue("demo-project"), ID: types.StringValue("k"), Scope: types.ObjectNull(map[string]attr.Type{"publish": types.SetType{ElemType: types.StringType}, "subscribe": types.SetType{ElemType: types.StringType}})}
 	if diags := state.Set(t.Context(), &model); diags.HasError() {
 		t.Fatal(diags)
 	}
@@ -674,7 +700,7 @@ func TestContractValidators(t *testing.T) {
 		"public_access":        {},
 		"session_limits":       {"token": 1_000_001},
 		"auth_endpoint":        {"url": "https://auth.example.com", "timeout_ms": 10_001, "secret_rotation_version": "v1", "secret_rotation_overlap_seconds": 604_801},
-		"signing_key":          {"algorithm": "FUTURE"},
+		"signing_key":          {"algorithm": "FUTURE", "custody": "api"},
 		"stream_key":           {"path": "live/demo", "label": strings.Repeat("l", 101), "expires_at": "2000-01-01T00:00:00.123456+01:00"},
 		"webhook":              {"url": "https://hooks.example.com", "events": []tftypes.Value{tftypes.NewValue(tftypes.String, "future.event")}},
 		"org_billing_settings": {"billing_contact": "not-an-email"},
@@ -749,7 +775,7 @@ func TestContractValidators(t *testing.T) {
 	} {
 		validate(t, "org_billing_settings", map[string]any{"org_id": "o", "billing_contact": contact}, want)
 	}
-	validate(t, "signing_key", map[string]any{"project_id": "p", "algorithm": "ES256", "label": "key "}, "Invalid label")
+	validate(t, "signing_key", map[string]any{"project_id": "p", "algorithm": "ES256", "custody": "api", "label": "key "}, "Invalid label")
 	validate(t, "signing_key", map[string]any{"project_id": "p", "public_key": `{"kty":"EC","d":"secret"}`}, "Invalid public key")
 }
 

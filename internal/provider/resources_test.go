@@ -189,6 +189,7 @@ resource "kixel_project" "test" {
 resource "kixel_signing_key" "hmac" {
   project_id = kixel_project.test.id
   algorithm  = "HS256"
+  custody   = "api"
   label      = "acceptance"
   enabled    = %t
 }
@@ -196,6 +197,8 @@ resource "kixel_signing_key" "hmac" {
 resource "kixel_signing_key" "pair" {
   project_id = kixel_project.test.id
   algorithm  = "ES256"
+  custody   = "client"
+  scope     = { publish = ["live"] }
 }
 
 resource "kixel_signing_key" "imported" {
@@ -213,7 +216,7 @@ resource "kixel_signing_key" "imported" {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_signing_key.hmac", "key_type", "symmetric"),
 					resource.TestCheckResourceAttr("kixel_signing_key.hmac", "enabled", "true"),
-					resource.TestCheckResourceAttrSet("kixel_signing_key.hmac", "private_key"),
+					resource.TestCheckNoResourceAttr("kixel_signing_key.hmac", "private_key"),
 					resource.TestCheckResourceAttr("kixel_signing_key.pair", "key_type", "asymmetric"),
 					resource.TestCheckResourceAttrSet("kixel_signing_key.pair", "private_key"),
 					resource.TestCheckResourceAttr("kixel_signing_key.imported", "algorithm", "ES256"),
@@ -221,7 +224,7 @@ resource "kixel_signing_key" "imported" {
 				),
 			},
 			{
-				// A symmetric key's secret reads back on import.
+				// Imported keys keep private material withheld on refresh.
 				ResourceName:      "kixel_signing_key.hmac",
 				ImportState:       true,
 				ImportStateIdFunc: importID("kixel_signing_key.hmac"),
@@ -233,7 +236,7 @@ resource "kixel_signing_key" "imported" {
 				ImportState:             true,
 				ImportStateIdFunc:       importID("kixel_signing_key.pair"),
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"private_key"},
+				ImportStateVerifyIgnore: []string{"private_key", "custody", "scope"},
 			},
 			{
 				ResourceName:            "kixel_signing_key.imported",

@@ -208,6 +208,7 @@ func (w simWorld) render(endpoint string) string {
 		case simKey:
 			if w.algorithm != "" {
 				quoted("algorithm", w.algorithm)
+				quoted("custody", "api")
 			} else {
 				quoted("public_key", simJWK(w.material, w.encoding))
 			}
@@ -336,11 +337,11 @@ func TestLifecycleSimulation(t *testing.T) {
 		func(s *simulator) { s.failRotation(simHook) },
 		func(s *simulator) { s.missSecret(simAuth) },
 		func(s *simulator) { s.missSecret(simHook) },
-		func(s *simulator) { s.missSecret(simKey) },
+
 		func(s *simulator) { s.missSecret(simStream) },
 		func(s *simulator) { s.readopt(half, "") },
 		func(s *simulator) { s.readopt(rest, "") },
-		func(s *simulator) { s.readopt([]simKind{simKey}, "HS256") },
+		func(s *simulator) { s.readopt([]simKind{simKey}, "ES256") },
 		(*simulator).respell,
 		(*simulator).refuseForceDestroy,
 		(*simulator).refuseZeroOverlap,
@@ -432,7 +433,7 @@ func (s *simulator) created(kinds ...simKind) {
 			s.world.streams++
 			s.world.streamSecret = true
 		case simKey:
-			s.world.privateKey = s.world.algorithm != ""
+			s.world.privateKey = false
 		}
 	}
 }
@@ -679,10 +680,7 @@ func (s *simulator) drift(kind simKind) func() {
 			if first {
 				key.Label = "drift"
 			} else {
-				key.RevokedAt = nil
-				if w.keyEnabled {
-					key.RevokedAt = new(patchedAt)
-				}
+				key.Enabled = !w.keyEnabled
 			}
 			m.keys[key.ID] = key
 		case simRule:
@@ -859,7 +857,7 @@ func (s *simulator) readopt(kinds []simKind, algorithm string) {
 			e := adopted.endpoint(kind)
 			e.secret = e.version != 0
 		case simKey:
-			adopted.privateKey = adopted.algorithm == "HS256"
+			adopted.privateKey = adopted.algorithm != ""
 		case simStream:
 			adopted.streamSecret = false
 		}
@@ -1046,7 +1044,7 @@ func (s *simulator) checkServer(w simWorld) error {
 
 	expect("number of keys", len(m.keys), count(w.on[simKey]))
 	if key := m.keys[w.keyID()]; w.on[simKey] {
-		expect("key", []any{key.Label, key.RevokedAt == nil}, []any{w.label, w.keyEnabled})
+		expect("key", []any{key.Label, key.Enabled}, []any{w.label, w.keyEnabled})
 		if w.algorithm != "" {
 			expect("key algorithm", key.Algorithm, w.algorithm)
 		} else {
@@ -1124,11 +1122,8 @@ func (s *simulator) checkState(w simWorld, state *terraform.State) error {
 			}
 			expect(kind, "previous_secret_expires_at", *expires)
 		case simKey:
-			private := ""
-			if w.privateKey {
-				private = simIssued + "generated"
-			}
-			expect(kind, "private_key", private)
+			// API custody deliberately withholds private key material on refresh.
+			expect(kind, "private_key", "")
 		case simStream:
 			secret, passphrase := "", ""
 			if w.streamSecret {
