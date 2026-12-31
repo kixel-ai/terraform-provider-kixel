@@ -242,6 +242,66 @@ resource "kixel_auth_endpoint" "test" {
 	}
 }
 
+func TestAuthEndpointPostReplay(t *testing.T) {
+	mock, server := newMockV1(t)
+	const post = "POST /v1/projects/p1/auth/endpoint"
+	mock.inject(post, mockReply{truncate: true}, mockReply{})
+	config := fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_auth_endpoint" "test" {
+  project_id = "p1"
+  url = "https://auth.example.com"
+}`, server.URL+"/v1")
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{{Config: config}}})
+	var keys []string
+	for _, c := range mock.requests() {
+		if c.route == post {
+			keys = append(keys, c.key)
+		}
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("POST keys = %v, want one replayed non-empty key", keys)
+	}
+}
+
+func TestAuthEndpointPatchReplay(t *testing.T) {
+	mock, server := newMockV1(t)
+	const patch = "PATCH /v1/projects/p1/auth/endpoint"
+	config := func(timeout string) string {
+		return fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_auth_endpoint" "test" {
+  project_id = "p1"
+  url = "https://auth.example.com"
+  timeout_ms = %s
+}`, server.URL+"/v1", timeout)
+	}
+	mock.inject(patch, mockReply{truncate: true}, mockReply{})
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: config("5000")},
+		{Config: config("1000")},
+	}})
+	var writes []string
+	for _, route := range mock.routes() {
+		if route == "POST /v1/projects/p1/auth/endpoint" || route == patch {
+			writes = append(writes, route)
+		}
+	}
+	if !slices.Equal(writes, []string{"POST /v1/projects/p1/auth/endpoint", patch, patch}) {
+		t.Fatalf("writes = %v", writes)
+	}
+	mock.checkBodies(patch, `{"timeoutMs":1000}`, `{"timeoutMs":1000}`)
+	for _, c := range mock.requests() {
+		if c.route == patch && c.key != "" {
+			t.Fatalf("PATCH unexpectedly carried idempotency key %q", c.key)
+		}
+	}
+}
+
 func TestWebhookMissingCreateSecret(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string

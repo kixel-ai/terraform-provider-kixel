@@ -24,7 +24,7 @@ resource "kixel_auth_endpoint" "example" {
   url        = "https://auth.example.com/kixel"
   timeout_ms = 1000
 
-  # Change the version to rotate this singleton in place. Never use create_before_destroy.
+  # Change the version to rotate this singleton in place.
   secret_rotation_version = "v1"
 }
 

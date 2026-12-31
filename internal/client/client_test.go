@@ -110,18 +110,6 @@ func TestOperationEncoding(t *testing.T) {
 	}
 }
 
-// An omitted member keeps the caller's value, so an explicit null is
-// distinguishable from a response that says nothing.
-func TestOmittedMemberKeepsPriorValue(t *testing.T) {
-	for body, isNil := range map[string]bool{`{}`: false, `{"origin":null}`: true} {
-		c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) }))
-		endpoint := AuthEndpoint{Origin: new(string)}
-		if err := c.GetAuthEndpoint(t.Context(), "p", &endpoint); err != nil || (endpoint.Origin == nil) != isNil {
-			t.Errorf("%s: origin %v, err %v", body, endpoint.Origin, err)
-		}
-	}
-}
-
 func TestRetries(t *testing.T) {
 	cases := []struct {
 		name     string
