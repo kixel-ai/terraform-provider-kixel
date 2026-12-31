@@ -82,7 +82,3 @@ the public registries with `version = "~> 0.1.0"`.
 ## Waiting
 
 - Maintainer (action): once [restore-prod-openapi-tracking.md](/quest/m0/restore-prod-openapi-tracking.md) has landed on `main` and the `Tests` workflow on `main` is green (`gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success` across `build`, `Acceptance: terraform`, and `Acceptance: tofu`), confirm the `release` GitHub environment holds an **RSA** `GPG_PRIVATE_KEY` (not ECC/ed25519, which the Terraform Registry rejects) and `PASSPHRASE`, register the RSA public key on both the Terraform Registry and OpenTofu Registry *before* tagging, then push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
-
-## Related
-
-- [Add kixel_project_token, kixel_org_token, and data.kixel_org resources](/quest/m1/api-token-resources.md) - zero-dashboard app and CI token provisioning

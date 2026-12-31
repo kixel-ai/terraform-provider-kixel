@@ -61,8 +61,7 @@ Implementation:
     (`-run '^TestAcc(OrgBillingSettings|ProjectToken|OrgToken|OrgDataSource)$'`),
     so it exercises `TestAccOrgBillingSettings` immediately and automatically
     picks up `TestAccProjectToken`, `TestAccOrgToken`, and
-    `TestAccOrgDataSource` once
-    [api-token-resources.md](/quest/m1/api-token-resources.md) (PR #87) lands.
+    `TestAccOrgDataSource`, which ship in PR #87.
   - Add an `always()` cleanup step (or `sweep-org` job using
     `environment: acceptance-org` and `KIXEL_WTF_ORG_TOKEN`) running
     `go test -v ./internal/provider/ -sweep=wtf -sweep-run=kixel_project` so
@@ -82,7 +81,3 @@ lint/validation, and `Tests` on `main` passes `build`, `acceptance`
 (`terraform` + `tofu`), `acceptance-org` (`terraform` + `tofu`, running
 `TestAccOrgBillingSettings` and—when landed—`TestAccProjectToken`,
 `TestAccOrgToken`, and `TestAccOrgDataSource`), and both sweeps.
-
-## Related
-
-- [Add kixel_project_token, kixel_org_token, and data.kixel_org resources](/quest/m1/api-token-resources.md) - token-minting resources whose live acceptance tests run in `acceptance-org`

@@ -48,6 +48,9 @@ type mockV1 struct {
 	hook        client.Webhook
 	rules       map[string]client.RecordingRule
 	billing     client.BillingSettings
+	org         client.Org
+	tokens      map[string]client.ApiToken
+	tokenCounts map[string]int
 	calls       []mockCall
 	faults      map[string][]mockReply
 	replay      map[string]mockReply
@@ -70,15 +73,18 @@ type mockReply struct {
 func newMockV1(t *testing.T) (*mockV1, *httptest.Server) {
 	t.Helper()
 	m := &mockV1{
-		t:          t,
-		project:    client.Project{ID: "demo-project", Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: createdAt},
-		public:     client.PublicAccessResponse{Publish: []string{}, Subscribe: []string{}},
-		keys:       make(map[string]client.SigningKey),
-		streamKeys: make(map[string]client.StreamKey),
-		rules:      make(map[string]client.RecordingRule),
-		faults:     make(map[string][]mockReply),
-		replay:     make(map[string]mockReply),
-		secrets:    make(map[string]string),
+		t:           t,
+		project:     client.Project{ID: "demo-project", Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: createdAt},
+		public:      client.PublicAccessResponse{Publish: []string{}, Subscribe: []string{}},
+		keys:        make(map[string]client.SigningKey),
+		streamKeys:  make(map[string]client.StreamKey),
+		rules:       make(map[string]client.RecordingRule),
+		faults:      make(map[string][]mockReply),
+		replay:      make(map[string]mockReply),
+		secrets:     make(map[string]string),
+		org:         client.Org{ID: "org-test", Slug: "demo", Name: "Demo", Kind: "team", Role: "owner", CreatedAt: createdAt},
+		tokens:      make(map[string]client.ApiToken),
+		tokenCounts: make(map[string]int),
 	}
 	server := httptest.NewServer(m)
 	t.Cleanup(server.Close)
@@ -110,9 +116,9 @@ func (m *mockV1) checkEmpty() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.project.ID != "" || len(m.public.Publish)+len(m.public.Subscribe) != 0 || m.limits != (client.SessionLimits{}) ||
-		m.auth != (client.AuthEndpoint{}) || len(m.keys)+len(m.streamKeys)+len(m.rules) != 0 || m.hook.ID != "" || m.billing.BillingContact != nil {
-		return fmt.Errorf("left behind: project %+v, access %+v, limits %+v, auth %+v, keys %+v, stream keys %+v, rules %+v, webhook %+v, billing %+v",
-			m.project, m.public, m.limits, m.auth, m.keys, m.streamKeys, m.rules, m.hook, m.billing)
+		m.auth != (client.AuthEndpoint{}) || len(m.keys)+len(m.streamKeys)+len(m.rules)+len(m.tokens) != 0 || m.hook.ID != "" || m.billing.BillingContact != nil {
+		return fmt.Errorf("left behind: project %+v, access %+v, limits %+v, auth %+v, keys %+v, stream keys %+v, rules %+v, tokens %+v, webhook %+v, billing %+v",
+			m.project, m.public, m.limits, m.auth, m.keys, m.streamKeys, m.rules, m.tokens, m.hook, m.billing)
 	}
 	return nil
 }
@@ -156,7 +162,7 @@ func (m *mockV1) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.t.Errorf("provider call to %s is outside the generated provider routes", route)
 	}
 	call := mockCall{r.Method + " " + r.URL.RequestURI(), string(data), r.Header.Get("Idempotency-Key")}
-	reply := m.respond(in.Route.Operation.OperationID, in.PathParams["id"], call)
+	reply := m.respond(in.Route.Operation.OperationID, in.PathParams, call)
 	if err := validateResponse(in, reply); err != nil {
 		m.t.Errorf("%s response %d: %v", call.route, reply.status, err)
 		http.Error(w, "invalid fake response", http.StatusBadRequest)
@@ -186,7 +192,7 @@ func failure(status int, code, message string) mockReply {
 	return jsonReply(status, map[string]string{"code": code, "message": message})
 }
 
-func (m *mockV1) respond(op, id string, call mockCall) mockReply {
+func (m *mockV1) respond(op string, params map[string]string, call mockCall) mockReply {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, call)
@@ -200,7 +206,7 @@ func (m *mockV1) respond(op, id string, call mockCall) mockReply {
 			return fault
 		}
 	}
-	reply := m.handle(op, id, call.body)
+	reply := m.handle(op, params, call.body)
 	if call.key != "" && reply.status < 300 {
 		m.replay[call.key] = reply
 	}
@@ -208,7 +214,8 @@ func (m *mockV1) respond(op, id string, call mockCall) mockReply {
 	return reply
 }
 
-func (m *mockV1) handle(op, id, body string) mockReply {
+func (m *mockV1) handle(op string, params map[string]string, body string) mockReply {
+	id, pid, oid := params["id"], params["pid"], params["oid"]
 	// Decode into existing state for merge patches. An absent field retains
 	// its value. Null clears pointer members like retentionDays.
 	decode := func(v any) {
@@ -234,6 +241,61 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 		return jsonReply(200, m.project)
 	case "deleteProject":
 		m.project = client.Project{}
+	case "getOrg":
+		if m.org.ID == "" || oid != m.org.ID {
+			return missing
+		}
+		return jsonReply(200, m.org)
+	case "createProjectToken", "createOrgToken":
+		token := client.ApiToken{Org: m.org.ID, CreatedAt: createdAt}
+		decode(&token)
+		if len(token.Permissions.Read)+len(token.Permissions.Write) == 0 {
+			return failure(400, "invalid_request", "empty permissions")
+		}
+		if token.ExpiresAt != nil {
+			at, err := time.Parse(time.RFC3339Nano, *token.ExpiresAt)
+			if err != nil {
+				m.t.Error(err)
+			}
+			token.ExpiresAt = new(at.UTC().Format(time.RFC3339Nano))
+		}
+		if op == "createProjectToken" {
+			token.Kind, token.Project = "project", new(pid)
+		} else {
+			if oid != m.org.ID {
+				return missing
+			}
+			token.Kind = "org"
+			// Mirror Permissions::bind_org, including its on-save rewrite.
+			for _, paths := range [][]string{token.Permissions.Read, token.Permissions.Write} {
+				for i, pattern := range paths {
+					parts := strings.Split(pattern, "/")
+					if parts[0] == "orgs" {
+						if len(parts) < 2 || (parts[1] != "*" && parts[1] != oid) {
+							return failure(400, "invalid_request", "permission outside organization")
+						}
+						parts[1] = oid
+						paths[i] = strings.Join(parts, "/")
+					}
+				}
+			}
+		}
+		m.tokenCounts[token.Kind]++
+		token.ID = fmt.Sprintf("%s-%d", token.Kind, m.tokenCounts[token.Kind])
+		m.tokens[token.ID] = token
+		return jsonReply(201, struct {
+			client.ApiToken
+			Secret string `json:"secret"`
+		}{token, "kixel_" + m.issued + token.ID})
+	case "getProjectToken", "getOrgToken", "revokeProjectToken", "revokeOrgToken":
+		token, ok := m.tokens[id]
+		if !ok || (pid != "" && (token.Project == nil || *token.Project != pid)) || (oid != "" && (token.Project != nil || token.Org != oid)) {
+			return missing
+		}
+		if op == "getProjectToken" || op == "getOrgToken" {
+			return jsonReply(200, token)
+		}
+		delete(m.tokens, id)
 	case "getPublicAccess", "setPublicAccess":
 		if op == "setPublicAccess" {
 			decode(&m.public)
@@ -715,6 +777,8 @@ func TestContractValidators(t *testing.T) {
 	// Future server enums and expanded limits must work without a provider release.
 	for kind, fields := range map[string]map[string]any{
 		"project":              {},
+		"project_token":        {"name": strings.Repeat("x", 101)},
+		"org_token":            {"name": strings.Repeat("x", 101)},
 		"public_access":        {},
 		"session_limits":       {"token": 1_000_001},
 		"auth_endpoint":        {"url": "https://auth.example.com", "timeout_ms": 10_001, "secret_rotation_version": "v1", "secret_rotation_overlap_seconds": 604_801},
@@ -729,11 +793,29 @@ func TestContractValidators(t *testing.T) {
 			switch kind {
 			case "project":
 				id = "id"
-			case "org_billing_settings":
+			case "org_billing_settings", "org_token":
 				id, name = "org_id", "organization ID"
 			}
 			fields[id] = "p"
 			validate(t, kind, fields, "")
+			if kind == "org_token" || kind == "project_token" {
+				fields["name"] = ""
+				validate(t, kind, fields, "length must be at least 1")
+				fields["name"] = " automation "
+				validate(t, kind, fields, "Invalid token name")
+				fields["name"] = "automation"
+				for _, attr := range []string{"read", "write"} {
+					for _, pattern := range []string{"future/path", "projects/*/keys", "orgs/p/tokens", "orgs/*", "orgs/*/tokens"} {
+						fields[attr] = []tftypes.Value{tftypes.NewValue(tftypes.String, pattern)}
+						want := ""
+						if kind == "org_token" && strings.HasPrefix(pattern, "orgs/*") {
+							want = "orgs/${org_id}/..."
+						}
+						validate(t, kind, fields, want)
+					}
+					delete(fields, attr)
+				}
+			}
 			if kind == "auth_endpoint" || kind == "webhook" {
 				const version = "secret_rotation_version"
 				fields[version] = ""

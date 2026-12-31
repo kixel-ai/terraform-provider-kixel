@@ -26,6 +26,8 @@ func TestRender(t *testing.T) {
 		replaces []string
 	}{
 		"project":              {"<id>", []string{"id"}},
+		"project_token":        {"<project_id>/<id>", []string{"expires_at", "name", "project_id", "read", "write"}},
+		"org_token":            {"<org_id>/<id>", []string{"expires_at", "name", "org_id", "read", "write"}},
 		"public_access":        {"<project_id>", []string{"project_id"}},
 		"session_limits":       {"<project_id>", []string{"project_id"}},
 		"auth_endpoint":        {"<project_id>", []string{"project_id"}},
@@ -62,6 +64,8 @@ func TestRender(t *testing.T) {
 		"| `retention_days` | number | optional, computed |",
 		"| `events` | set(string) | required |",
 		"### data.kixel_project",
+		"### data.kixel_org",
+		"| `token` | string | computed, sensitive |",
 	} {
 		if !strings.Contains(out, line) {
 			t.Errorf("missing %q", line)

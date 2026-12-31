@@ -13,19 +13,9 @@ import (
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
 
-const tokensQuest = "/quest/m1/api-token-resources.md"
-
 // plannedRoutes maps operations to the active quest that will implement them.
 // Finishing a quest deletes its file, which forces its routes out of this map.
-var plannedRoutes = map[string]string{
-	"GET /v1/orgs/{oid}":                    tokensQuest, // data.kixel_org
-	"POST /v1/orgs/{oid}/tokens":            tokensQuest,
-	"GET /v1/orgs/{oid}/tokens/{id}":        tokensQuest,
-	"DELETE /v1/orgs/{oid}/tokens/{id}":     tokensQuest,
-	"POST /v1/projects/{pid}/tokens":        tokensQuest,
-	"GET /v1/projects/{pid}/tokens/{id}":    tokensQuest,
-	"DELETE /v1/projects/{pid}/tokens/{id}": tokensQuest,
-}
+var plannedRoutes = map[string]string{}
 
 const (
 	orgLifecycle    = "creating an org needs an Account token, while provider tokens are pinned to one org"
@@ -156,7 +146,7 @@ var nonGoalRoutes = map[string]string{
 // Every /v1 operation belongs to exactly one category. Generated client
 // routes count as implemented except for the two acceptance helpers.
 func TestOpenAPICoverage(t *testing.T) {
-	// The maps classify the committed production snapshot, not the staging spec.
+	// The maps classify the committed staging spec.
 	if os.Getenv("KIXEL_SKIP_OPENAPI_COVERAGE") == "1" {
 		t.Skip("KIXEL_SKIP_OPENAPI_COVERAGE=1")
 	}
