@@ -5,8 +5,9 @@
 Replace prose rules in `AGENTS.md` with fail-closed mechanical checks that run
 automatically in `just check` and `just ci`: protocol-level null/unknown/destroy
 guards across every resource and data source, exhaustive attribute coverage in
-`TestContractValidators`, mandatory non-empty schema descriptions in
-`internal/llmsgen`, and a fail-closed production endpoint guard in acceptance
+`TestContractValidators`, mechanical live acceptance (`TestAcc*`) coverage
+checks across every registered resource, mandatory non-empty schema descriptions
+in `internal/llmsgen`, and a fail-closed production endpoint guard in acceptance
 tests and the sweeper.
 
 Non-goals: editing `AGENTS.md` or `VISION.md` (owned by
@@ -40,32 +41,49 @@ Implementation:
     from `GetProviderSchema` (automatically covering future resources without a
     manual list):
     - Call `ValidateResourceConfig` and `ValidateDataResourceConfig` with an
-      all-null config (must not panic) and an all-unknown config (must not
-      panic or return error diagnostics).
+      all-null config (must not panic) and a configurable-unknown config (every
+      `Optional` or `Required` attribute set to unknown; computed-only
+      attributes set to null so the framework does not reject read-only
+      attributes—must not panic or return error diagnostics).
     - For every resource, construct a valid non-null prior state (using minimal
       valid values for each attribute's Terraform type) and call
       `PlanResourceChange` for:
-      1. **Create with unknowns** (null prior state, all-unknown config): must
-         not panic or return error diagnostics.
-      2. **Destroy** (non-null prior state, null proposed state): must not
-         panic, must not return error diagnostics, and must not set
-         `RequiresReplace` (catches missing `req.Plan.Raw.IsNull()` guards).
+      1. **Create with unknowns** (null prior state, configurable attributes
+         unknown, computed-only attributes null): must not panic or return error
+         diagnostics.
+      2. **Destroy** (non-null prior state, null proposed state): exercises
+         resource-level `ModifyPlan`; must not panic, must not return error
+         diagnostics, and must not set `RequiresReplace`.
       3. **Update with unknowns** (non-null prior state, proposed config with
          unknown configurable values, plus single-attribute-unknown updates):
          must not panic or fail with `"Value Conversion Error"` (catches
          struct-pointer decoding crashes and unguarded unknown nested
          attributes).
+    - Because Plugin Framework v1.19.0 skips attribute-level plan modifiers when
+      `PlannedState.Raw` is null, also walk every resource's schema
+      `PlanModifiers` (string, bool, int64, set, and nested object) directly
+      with `Plan: nullResourcePlan(t, s)` and a null `PlanValue` (paired with a
+      non-null `StateValue`), asserting no panic, no errors, and
+      `RequiresReplace == false` (directly enforcing `req.Plan.Raw.IsNull()`
+      guards such as `jsonEquivalentPlanModifier`).
 - **Exhaustive attribute coverage in `TestContractValidators` (`internal/provider/mock_test.go`):**
   - Assert that every resource in `schemas.ResourceSchemas` is present in
     `TestContractValidators`'s forward-compatibility map.
-  - Walk every configurable (`Optional` or `Required`) string and int64
-    attribute (including nested attributes) on every resource and fail the test
-    if any attribute is neither exercised in the forward-compatibility map nor
-    listed in an explicit, audited allowlist of drift-trap / semantic-typed
-    attributes (`id`, `project_id`, `org_id`, `public_key`, `url`, `prefix`,
-    `path`, `expires_at`, `billing_contact`, `custody`, `read`, `write`,
-    `secret_rotation_version`, etc.), preventing future PRs from adding
-    unchecked attributes (as happened in PR #91).
+  - Walk every configurable (`Optional` or `Required`) `string`, `int64`, and
+    `set(string)` attribute (including nested attributes) on every resource and
+    fail the test if any attribute is neither exercised in the
+    forward-compatibility map nor listed in an explicit, audited allowlist of
+    drift-trap / semantic-typed attributes (`id`, `project_id`, `org_id`,
+    `public_key`, `url`, `prefix`, `path`, `expires_at`, `billing_contact`,
+    `custody`, `read`, `write`, `secret_rotation_version`, etc.), preventing
+    future PRs from adding unchecked attributes or client-side enum validators
+    (such as a `set(string)` `OneOf` validator) without forward-compatibility
+    coverage.
+- **Mechanical live acceptance coverage check (`internal/provider/schema_guards_test.go`):**
+  - Parse `internal/provider/*_test.go` with `go/parser` and assert that every
+    registered resource type (`kixel_<name>`) in `schemas.ResourceSchemas` is
+    referenced inside a `TestAcc*` test function, preventing a new resource from
+    landing without live staging acceptance coverage.
 - **Fail-closed schema descriptions (`internal/llmsgen/main.go`, `internal/llmsgen/main_test.go`):**
   - In `render`, `writeResource`, data-source rendering, and `attributeRows`,
     return an error if the provider, any resource, any data source, or any
@@ -83,8 +101,9 @@ Implementation:
   - Add unit tests covering unset `KIXEL_ENDPOINT`, `https://api.kixel.ai/v1`
     with and without `KIXEL_ACC_ALLOW_PROD=1`, `https://API.KIXEL.AI./v1`, and
     `https://api.kixel.wtf/v1`.
-  - Update `README.md:90` to note that `just acc` and `just sweep` require an
-    explicit `KIXEL_ENDPOINT` and refuse `api.kixel.ai` by default.
+  - Update the acceptance-tests paragraph under `## Development` in `README.md`
+    to note that `just acc` and `just sweep` require an explicit
+    `KIXEL_ENDPOINT` and refuse `api.kixel.ai` by default.
 
 Verification: `just ci` passes on both Terraform and OpenTofu with zero drift
 on `docs/`, `llms.txt`, `examples/`, and `internal/client/*_gen.go`.

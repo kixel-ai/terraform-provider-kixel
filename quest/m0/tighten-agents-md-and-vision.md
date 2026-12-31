@@ -28,6 +28,9 @@ possible:
   - Complete schema `Description`s for cold-start agents → fail-closed check in
     `internal/llmsgen` in
     [mechanical-schema-and-safety-guards.md](/quest/m0/mechanical-schema-and-safety-guards.md).
+  - Live `TestAcc*` acceptance coverage for every registered resource → AST
+    check across `internal/provider/*_test.go` in
+    [mechanical-schema-and-safety-guards.md](/quest/m0/mechanical-schema-and-safety-guards.md).
   - Production-default safety warning for `just acc` / `just sweep` →
     fail-closed endpoint guard in `provider_test.go` in
     [mechanical-schema-and-safety-guards.md](/quest/m0/mechanical-schema-and-safety-guards.md).
@@ -54,7 +57,12 @@ possible:
 Implementation (once the prerequisites and `Maintainer:` decision clear):
 
 - **Replace `AGENTS.md` with the lean text below** (keeping the verbatim
-  `Quests:` footer line):
+  `Quests:` footer line). **Ordering note with `publish-v0-1-0.md`:** if
+  `v0.1.0` has already shipped and `AGENTS.md` already carries the published
+  `0.x` compatibility rule (*keep `0.1.x` patch releases backwards-compatible
+  and reserve breaking schema changes for `0.x` minor bumps until `1.0`, with no
+  compat shims*), preserve that `0.x` sentence instead of reverting to the
+  pre-`v0.1.0` wording:
 
 ```markdown
 Terraform and OpenTofu provider (`kixel-ai/kixel`, Plugin Framework Protocol 6) for the Kixel `/v1` management API.
@@ -67,14 +75,14 @@ Terraform and OpenTofu provider (`kixel-ai/kixel`, Plugin Framework Protocol 6) 
 
 # Workflow
 
-- Iterate with `just check` (full offline dual-CLI verification); `git push` runs `just ci` via `.githooks/pre-push` (avoid running `just ci` right before pushing). Run `just fuzz` after editing parsers, normalizers, or client guards.
+- Iterate with `just check` (full offline dual-CLI verification); `git push` runs `just ci` via `.githooks/pre-push` (avoid running `just ci` right before pushing). Add and run `just fuzz` / property tests when editing parsers, normalizers, or client guards.
 - Regenerate docs and `llms.txt` with `just docs`; update `templates/index.md.tmpl` when auth, behavior, or rotation semantics change.
 
 Quests: before any work, run `quest context` and follow it, or read https://github.com/kixel-ai/quest/blob/main/docs/context.md where `quest` is not installed, unless this session already holds its rules.
 ```
 
 - **Prune duplicated CI environment names in `VISION.md` (`VISION.md:12`):**
-  - Replace the trailing phrase *"for every project-scoped resource under the least-privilege `acceptance` token, and isolated CI-only staging acceptance for org- and token-scoped resources under `acceptance-org`"* with *"least-privilege live staging acceptance across Terraform and OpenTofu for project-scoped resources, and isolated CI-only staging acceptance for org- and token-scoped resources"* so `VISION.md` stays a durable strategic north star without duplicating GitHub environment names from `.github/workflows/test.yml` and `README.md`.
+  - Replace *"live staging acceptance across Terraform and OpenTofu for every project-scoped resource under the least-privilege `acceptance` token, and isolated CI-only staging acceptance for org- and token-scoped resources under `acceptance-org`"* with *"least-privilege live staging acceptance across Terraform and OpenTofu for project-scoped resources, and isolated CI-only staging acceptance for org- and token-scoped resources"* so `VISION.md` stays a durable strategic north star without duplicating GitHub environment names from `.github/workflows/test.yml` and `README.md`.
 
 Verification: `quest check` passes, `git diff --check` is clean, and `just ci`
 passes via `.githooks/pre-push` with zero drift.

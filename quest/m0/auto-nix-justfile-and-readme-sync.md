@@ -34,25 +34,33 @@ Implementation:
     is missing from `PATH`) via an internal `_validate-examples` recipe. Inside
     `_check`, all three tools are already on `PATH`, so `_offline` runs directly
     without nesting `nix develop`.
-  - Add a shared `_nix` helper (preserving the caller's environment, including
-    `KIXEL_OPENAPI_URL`, `KIXEL_ENDPOINT`, `KIXEL_TOKEN`, `KIXEL_ACC_*`, and
-    `TF_ACC`) that checks the required tools from `flake.nix` (`go`,
-    `terraform`, `jq`) and, when any is missing and `IN_NIX_SHELL` is unset,
-    runs `nix develop --command "{{ just_executable() }}" {{ recipe }} {{ args }}`.
-    Route `docs` (`_docs`), `sync-spec` (`_sync-spec`), `install` (`_install`),
-    and `sweep` (`_sweep`) through `_nix`.
+  - Add a shared `_nix tools recipe *args` helper (preserving the caller's
+    environment, including `KIXEL_OPENAPI_URL`, `KIXEL_ENDPOINT`, `KIXEL_TOKEN`,
+    `KIXEL_ACC_*`, and `TF_ACC`) that checks only the space-separated tools
+    passed for that recipe and, if any is missing from `PATH`, runs
+    `nix develop --command "{{ just_executable() }}" {{ recipe }} {{ args }}`
+    (without checking `IN_NIX_SHELL`, matching `_offline`, so running inside
+    another project's Nix shell that lacks Go/Terraform/`jq` still enters this
+    repo's shell). Route each recipe with only the tools it needs so Go-only or
+    OpenTofu-only hosts without Nix never regress:
+    - `install` (`_install`): `go`
+    - `sweep` (`_sweep`): `go`
+    - `sync-spec` (`_sync-spec`): `go jq`
+    - `docs` (`_docs`): `go terraform`
   - For `[positional-arguments] acc *args`, keep the `#!/bin/sh` shebang so
     regex/flag arguments (such as `-run '^TestAcc(ProjectToken|OrgToken|OrgDataSource)$'`)
-    are never word-split: if `IN_NIX_SHELL` is unset and either `go` is missing
-    or (`TF_ACC_TERRAFORM_PATH` is empty and `terraform` is missing),
-    `exec nix develop --command "{{ just_executable() }}" acc "$@"` before
-    exporting `TF_ACC=1` and executing `go test`.
-- **Reconcile `README.md` (`README.md:72`, `README.md:88`):**
-  - Update `README.md:72` to state that `just` recipes enter the pinned Nix
-    development shell automatically when Go, Terraform, OpenTofu, or `jq` is
-    missing from `PATH`.
-  - Update `README.md:88` so the `OpenAPI Drift` sentence accurately describes
-    the current staging-only `.github/workflows/openapi-drift.yml`
+    are never word-split: if `_KIXEL_NIX_ACC` is unset and either `go` is
+    missing or (both `TF_ACC_TERRAFORM_PATH` and `TF_ACC_TERRAFORM_VERSION` are
+    empty and `terraform` is missing), re-exec via
+    `exec env _KIXEL_NIX_ACC=1 nix develop --command "{{ just_executable() }}" acc "$@"`
+    before exporting `TF_ACC=1` and executing `go test`.
+- **Reconcile `README.md` (`## Development`):**
+  - Update the Nix development-shell paragraph under `## Development` to state
+    that `just` recipes enter the pinned Nix development shell automatically
+    when their required tools (`go`, `terraform`, `tofu`, or `jq`) are missing
+    from `PATH`.
+  - Update the `OpenAPI Drift` sentence under `## Development` so it accurately
+    describes the current staging-only `.github/workflows/openapi-drift.yml`
     (`https://doc.kixel.wtf/api.json`), noting that production tracking
     (`https://doc.kixel.ai/api.json`) is restored ahead of `v0.1.0`.
 
@@ -66,6 +74,6 @@ succeed without nesting or argument splitting.
 
 ## Related
 
-- [Restore production OpenAPI tracking before tagging v0.1.0](/quest/m0/restore-prod-openapi-tracking.md) - restores the dual prod + staging drift workflow and updates `README.md:88` back to match
+- [Restore production OpenAPI tracking before tagging v0.1.0](/quest/m0/restore-prod-openapi-tracking.md) - restores the dual prod + staging drift workflow and updates the `OpenAPI Drift` note in `README.md` back to match
 - [Convert recurring agent-context rules into mechanical schema and safety guards](/quest/m0/mechanical-schema-and-safety-guards.md) - sibling `m0` mechanical-guard quest replacing prose rules in `AGENTS.md`
 - [Tighten AGENTS.md and remove CI-plumbing duplication from VISION.md](/quest/m0/tighten-agents-md-and-vision.md) - requires this quest before dropping the `nix develop` note from `AGENTS.md`
