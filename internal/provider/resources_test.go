@@ -319,7 +319,7 @@ resource "kixel_stream_key" "test" {
 
 func TestAccRecordingRule(t *testing.T) {
 	project := testProjectName()
-	config := func(enabled bool, retention int) string {
+	config := func(enabled bool, retention int, name, description string) string {
 		return fmt.Sprintf(`
 resource "kixel_project" "test" {
   name = %q
@@ -328,21 +328,25 @@ resource "kixel_project" "test" {
 resource "kixel_recording_rule" "test" {
   project_id     = kixel_project.test.id
   prefix         = "live"
+  name           = %q
+  description    = %q
   enabled        = %t
   retention_days = %d
   force_destroy  = true
 }
-`, project, enabled, retention)
+`, project, name, description, enabled, retention)
 	}
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { preCheck(t) },
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
 			{
-				Config: config(true, 7),
+				Config: config(true, 7, "Live recordings", "Initial recording rule"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "retention_days", "7"),
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "force_destroy", "true"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "name", "Live recordings"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "description", "Initial recording rule"),
 				),
 			},
 			{
@@ -353,10 +357,12 @@ resource "kixel_recording_rule" "test" {
 				ImportStateVerifyIgnore: []string{"force_destroy"},
 			},
 			{
-				Config: config(false, 1),
+				Config: config(false, 1, "Updated recordings", "Updated recording rule"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "enabled", "false"),
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "retention_days", "1"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "name", "Updated recordings"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "description", "Updated recording rule"),
 				),
 			},
 		},
