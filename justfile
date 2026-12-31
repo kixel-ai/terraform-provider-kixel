@@ -47,13 +47,13 @@ _fuzz time:
 	for pid in "${pids[@]}"; do wait "$pid" || status=1; done
 	exit "$status"
 
-# Refresh the published contract. KIXEL_OPENAPI_URL also accepts a file:// export.
+# Refresh the pre-v0.1.0 staging contract. Restore production tracking before tagging v0.1.0.
 sync-spec:
 	#!/usr/bin/env bash
 	set -euo pipefail
 	tmp=$(mktemp api/openapi.json.XXXXXX)
 	trap 'rm -f "$tmp"' EXIT
-	curl -fsSL "${KIXEL_OPENAPI_URL:-https://doc.kixel.ai/api.json}" | jq -eS . > "$tmp"
+	curl -fsSL "${KIXEL_OPENAPI_URL:-https://doc.kixel.wtf/api.json}" | jq -eS . > "$tmp"
 	mv "$tmp" api/openapi.json
 	go generate ./internal/client
 

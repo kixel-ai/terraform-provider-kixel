@@ -79,6 +79,12 @@ func TestOfflineRecordingRuleValidation(t *testing.T) {
 			ExpectError: regexp.MustCompile(`(?s)Unsupported argument.*"` + arg + `"`),
 		})
 	}
+	for field := range map[string]string{"name": " bad ", "description": " bad "} {
+		steps = append(steps, resource.TestStep{
+			Config: fmt.Sprintf(rule, fmt.Sprintf("%s = %q", field, " bad ")), PlanOnly: true,
+			ExpectError: regexp.MustCompile(`Invalid ` + field),
+		})
+	}
 	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: steps})
 }
 
@@ -303,11 +309,52 @@ resource "kixel_recording_rule" "test" {
 			}}, Check: resource.TestCheckResourceAttr(addr, "updated_at", patchedAt)},
 		},
 	})
-	mock.checkBodies("POST /v1/projects/p/recording/rules", `{"enabled":true,"format":"archive","prefix":"live","retentionDays":7,"transcribe":false}`)
+	mock.checkBodies("POST /v1/projects/p/recording/rules", `{"description":"","enabled":true,"format":"archive","name":"","prefix":"live","retentionDays":7,"transcribe":false}`)
 	mock.checkBodies("PATCH /v1/projects/p/recording/rules/r", `{"retentionDays":30}`, `{"retentionDays":7}`, `{"enabled":false}`)
 	if !slices.Contains(mock.routes(), "DELETE /v1/projects/p/recording/rules/r") || len(mock.rules) != 0 {
 		t.Fatal("recording rule was not destroyed")
 	}
+}
+
+func TestOfflineRecordingRuleNameDescription(t *testing.T) {
+	const addr = "kixel_recording_rule.test"
+	mock, server := newMockV1(t)
+	config := func(name, description string) string {
+		return fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_recording_rule" "test" {
+  project_id = "p"
+  prefix = "live"
+  name = %q
+  description = %q
+}`, server.URL+"/v1", name, description)
+	}
+	update := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+		plancheck.ExpectResourceAction(addr, plancheck.ResourceActionUpdate),
+		plancheck.ExpectUnknownValue(addr, tfjsonpath.New("updated_at")),
+	}}
+	steps := []resource.TestStep{
+		{Config: config("Rule one", "First description"), Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(addr, "name", "Rule one"),
+			resource.TestCheckResourceAttr(addr, "description", "First description"),
+		)},
+		{Config: config("Rule two", "Second description"), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(addr, "name", "Rule two"),
+			resource.TestCheckResourceAttr(addr, "description", "Second description"),
+		)},
+		{Config: config("", ""), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(addr, "name", ""),
+			resource.TestCheckResourceAttr(addr, "description", ""),
+		)},
+	}
+	unitParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps:                    steps,
+	})
+	mock.checkBodies("POST /v1/projects/p/recording/rules", `{"description":"First description","enabled":true,"format":"archive","name":"Rule one","prefix":"live","retentionDays":7,"transcribe":false}`)
+	mock.checkBodies("PATCH /v1/projects/p/recording/rules/r", `{"description":"Second description","name":"Rule two"}`, `{"description":"","name":""}`)
 }
 
 func TestOfflineRecordingRuleReplacement(t *testing.T) {

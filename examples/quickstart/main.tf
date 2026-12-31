@@ -13,7 +13,8 @@ resource "kixel_project" "app" {}
 
 resource "kixel_signing_key" "publish" {
   project_id = kixel_project.app.id
-  algorithm  = "HS256"
+  algorithm  = "ES256"
+  custody    = "client"
   label      = "Quickstart"
 }
 

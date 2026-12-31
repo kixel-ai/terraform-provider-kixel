@@ -44,7 +44,6 @@ var OperationRoutes = map[string]string{
 	"POST /v1/projects/{pid}/auth/endpoint/rotate":   "rotateAuthEndpoint",
 	"POST /v1/projects/{pid}/keys":                   "createKey",
 	"POST /v1/projects/{pid}/keys/import":            "importKey",
-	"POST /v1/projects/{pid}/keys/{id}/private":      "revealPrivateKey",
 	"POST /v1/projects/{pid}/recording/rules":        "createRecordingRule",
 	"POST /v1/projects/{pid}/stream-keys":            "createStreamKey",
 	"POST /v1/projects/{pid}/tokens":                 "createProjectToken",
@@ -298,15 +297,6 @@ func (c *Client) DeleteKey(ctx context.Context, pid string, id string) error {
 		Path:   "/projects/" + url.PathEscape(pid) + "/keys/" + url.PathEscape(id),
 		Safe:   true,
 	})
-}
-
-// RevealPrivateKey calls POST /v1/projects/{pid}/keys/{id}/private.
-func (c *Client) RevealPrivateKey(ctx context.Context, pid string, id string, out *PrivateKey) error {
-	return call(ctx, c, request{
-		Method: http.MethodPost,
-		Path:   "/projects/" + url.PathEscape(pid) + "/keys/" + url.PathEscape(id) + "/private",
-		Safe:   true,
-	}, out)
 }
 
 // CreateRecordingRule calls POST /v1/projects/{pid}/recording/rules.

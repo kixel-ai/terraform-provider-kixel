@@ -33,6 +33,8 @@ type recordingRuleModel struct {
 	ProjectID     types.String `tfsdk:"project_id"`
 	ID            types.String `tfsdk:"id"`
 	Prefix        types.String `tfsdk:"prefix"`
+	Name          types.String `tfsdk:"name"`
+	Description   types.String `tfsdk:"description"`
 	RetentionDays types.Int64  `tfsdk:"retention_days"`
 	Transcribe    types.Bool   `tfsdk:"transcribe"`
 	Enabled       types.Bool   `tfsdk:"enabled"`
@@ -58,6 +60,8 @@ func (r *recordingRuleResource) Schema(_ context.Context, _ resource.SchemaReque
 				MarkdownDescription: "Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `\"\"`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace,
 				Validators: []validator.String{stringvalidator.RegexMatches(regexp.MustCompile(`^$|^[^/](?:.*[^/])?$`), "must be empty or have no leading or trailing '/'")},
 			},
+			"name":           schema.StringAttribute{MarkdownDescription: "Optional name for the recording rule. Defaults to `\"\"`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), Validators: []validator.String{trimmedStringValidator{name: "name"}}},
+			"description":    schema.StringAttribute{MarkdownDescription: "Optional description for the recording rule. Defaults to `\"\"`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), Validators: []validator.String{trimmedStringValidator{name: "description"}}},
 			"retention_days": schema.Int64Attribute{MarkdownDescription: "Days to keep recordings in managed archive storage. Accepts `1`, `7`, `30`, `90`, `180`, or `365`. Defaults to `7`.", Optional: true, Computed: true, Default: int64default.StaticInt64(7)},
 			"transcribe":     schema.BoolAttribute{MarkdownDescription: "Batch-transcribe completed recordings. Defaults to `false`.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
 			"enabled":        schema.BoolAttribute{MarkdownDescription: "Whether the rule records new broadcasts. Defaults to `true`.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
@@ -93,7 +97,7 @@ func (r *recordingRuleResource) ModifyPlan(ctx context.Context, req resource.Mod
 		return
 	}
 
-	if plan.RetentionDays.Equal(state.RetentionDays) && plan.Transcribe.Equal(state.Transcribe) && plan.Enabled.Equal(state.Enabled) {
+	if plan.RetentionDays.Equal(state.RetentionDays) && plan.Transcribe.Equal(state.Transcribe) && plan.Enabled.Equal(state.Enabled) && plan.Name.Equal(state.Name) && plan.Description.Equal(state.Description) {
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("updated_at"), state.UpdatedAt)...)
 	}
 }
@@ -106,6 +110,7 @@ func (r *recordingRuleResource) Create(ctx context.Context, req resource.CreateR
 	}
 	body := client.RecordingRuleInput{
 		Prefix: plan.Prefix.ValueStringPointer(), Format: new("archive"),
+		Name: plan.Name.ValueStringPointer(), Description: plan.Description.ValueStringPointer(),
 		Transcribe: plan.Transcribe.ValueBoolPointer(), Enabled: plan.Enabled.ValueBoolPointer(),
 		RetentionDays: plan.RetentionDays.ValueInt64Pointer(),
 	}
@@ -174,6 +179,12 @@ func (r *recordingRuleResource) Update(ctx context.Context, req resource.UpdateR
 	}
 	if !plan.Enabled.Equal(state.Enabled) {
 		patch.Enabled = client.Set(plan.Enabled.ValueBool())
+	}
+	if !plan.Name.Equal(state.Name) {
+		patch.Name = client.Set(plan.Name.ValueString())
+	}
+	if !plan.Description.Equal(state.Description) {
+		patch.Description = client.Set(plan.Description.ValueString())
 	}
 	if patch == (client.RecordingRulePatch{}) {
 		state.ForceDestroy = plan.ForceDestroy
@@ -259,6 +270,8 @@ func ruleState(m *recordingRuleModel, rule *client.RecordingRule) diag.Diagnosti
 	m.RetentionDays = types.Int64PointerValue(rule.RetentionDays)
 	m.ID = types.StringValue(rule.ID)
 	m.Prefix = types.StringValue(rule.Prefix)
+	m.Name = types.StringValue(rule.Name)
+	m.Description = types.StringValue(rule.Description)
 	m.Transcribe = types.BoolValue(rule.Transcribe)
 	m.Enabled = types.BoolValue(rule.Enabled)
 	m.CreatedAt = types.StringValue(rule.CreatedAt)

@@ -15,7 +15,7 @@ Decided 2026-12-27 (`quest-plan`, maintainer), refined 2026-12-29
 
 - ✅ Track staging (`https://doc.kixel.wtf/api.json`) on `main` while
   pre-`v0.1.0` (in
-  [align-signing-keys-pre-freeze.md](/quest/m0/align-signing-keys-pre-freeze.md))
+  align-signing-keys-pre-freeze.md)
   and restore production contract tracking (`https://doc.kixel.ai/api.json`
   plus the staging compatibility leg in `.github/workflows/openapi-drift.yml`)
   in pre-tag prerequisite
@@ -31,7 +31,7 @@ Decided 2026-12-27 (`quest-plan`, maintainer), refined 2026-12-29
   `data.kixel_project`; `kixel_sync_target` removed via
   [#38](https://github.com/kixel-ai/terraform-provider-kixel/issues/38)) is aligned
   with the frozen signing-key contract
-  ([align-signing-keys-pre-freeze.md](/quest/m0/align-signing-keys-pre-freeze.md))
+  (align-signing-keys-pre-freeze.md)
   and gated CI/release checks
   ([#74](https://github.com/kixel-ai/terraform-provider-kixel/pull/74)),
   including any decoupled `m1` resources already landed on `main` at tag time
@@ -41,7 +41,7 @@ Decided 2026-12-27 (`quest-plan`, maintainer), refined 2026-12-29
 - ✅ Gate `v0.1.0` on
   [#74](https://github.com/kixel-ai/terraform-provider-kixel/pull/74),
   [#86](https://github.com/kixel-ai/terraform-provider-kixel/pull/86), and
-  [align-signing-keys-pre-freeze.md](/quest/m0/align-signing-keys-pre-freeze.md)
+  align-signing-keys-pre-freeze.md
   so the first public release ships through a mechanically gated `release.yml`
   with complete live project-scoped acceptance coverage on the frozen `/v1`
   contract. Run decoupled `m1` topology quests in parallel. (Rejected: publishing
@@ -77,7 +77,6 @@ the public registries with `version = "~> 0.1.0"`.
 
 ## Required
 
-- [Align kixel_signing_key with pre-freeze /v1 custody, scope, jwk, and enabled contracts](/quest/m0/align-signing-keys-pre-freeze.md) - migrates `kixel_signing_key` onto the single-stage frozen `/v1` contract (`moq-dev/moq.pro#8003`)
 - [Restore production OpenAPI tracking before tagging v0.1.0](/quest/m0/restore-prod-openapi-tracking.md) - restores `doc.kixel.ai` tracking and verifies `just ci` against production's OpenAPI 3.1 contract once `#7984`, `#8003`, and `#8035` deploy to production
 
 ## Waiting

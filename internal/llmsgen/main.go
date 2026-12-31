@@ -278,7 +278,7 @@ func replaces(ctx context.Context, s resourceschema.Schema, a attribute) (bool, 
 	case resourceschema.StringAttribute:
 		modifiers = a.PlanModifiers
 	case resourceschema.BoolAttribute:
-		unsupported = len(a.PlanModifiers)
+		// Bool plan modifiers do not imply replacement.
 	case resourceschema.Int64Attribute:
 		unsupported = len(a.PlanModifiers)
 	case resourceschema.SetAttribute:
@@ -310,7 +310,9 @@ func replaces(ctx context.Context, s resourceschema.Schema, a attribute) (bool, 
 		}
 		return false, nil
 	case resourceschema.SingleNestedAttribute:
-		unsupported = len(a.PlanModifiers)
+		if len(a.PlanModifiers) > 0 {
+			return true, nil
+		}
 	default:
 		return false, fmt.Errorf("add plan modifier support for %T", a)
 	}

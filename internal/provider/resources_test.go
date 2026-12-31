@@ -310,6 +310,7 @@ resource "kixel_project" "test" {
 resource "kixel_signing_key" "hmac" {
   project_id = kixel_project.test.id
   algorithm  = "HS256"
+  custody   = "api"
   label      = "acceptance"
   enabled    = %t
 }
@@ -317,6 +318,8 @@ resource "kixel_signing_key" "hmac" {
 resource "kixel_signing_key" "pair" {
   project_id = kixel_project.test.id
   algorithm  = "ES256"
+  custody   = "client"
+  scope     = { publish = ["live"] }
 }
 
 resource "kixel_signing_key" "imported" {
@@ -334,7 +337,7 @@ resource "kixel_signing_key" "imported" {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_signing_key.hmac", "key_type", "symmetric"),
 					resource.TestCheckResourceAttr("kixel_signing_key.hmac", "enabled", "true"),
-					resource.TestCheckResourceAttrSet("kixel_signing_key.hmac", "private_key"),
+					resource.TestCheckNoResourceAttr("kixel_signing_key.hmac", "private_key"),
 					resource.TestCheckResourceAttr("kixel_signing_key.pair", "key_type", "asymmetric"),
 					resource.TestCheckResourceAttrSet("kixel_signing_key.pair", "private_key"),
 					resource.TestCheckResourceAttr("kixel_signing_key.imported", "algorithm", "ES256"),
@@ -342,7 +345,7 @@ resource "kixel_signing_key" "imported" {
 				),
 			},
 			{
-				// A symmetric key's secret reads back on import.
+				// Imported keys keep private material withheld on refresh.
 				ResourceName:      "kixel_signing_key.hmac",
 				ImportState:       true,
 				ImportStateIdFunc: importID("kixel_signing_key.hmac"),
@@ -354,7 +357,7 @@ resource "kixel_signing_key" "imported" {
 				ImportState:             true,
 				ImportStateIdFunc:       importID("kixel_signing_key.pair"),
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"private_key"},
+				ImportStateVerifyIgnore: []string{"private_key", "custody", "scope"},
 			},
 			{
 				ResourceName:            "kixel_signing_key.imported",
@@ -440,7 +443,7 @@ resource "kixel_stream_key" "test" {
 
 func TestAccRecordingRule(t *testing.T) {
 	project := testProjectName()
-	config := func(enabled bool, retention int) string {
+	config := func(enabled bool, retention int, name, description string) string {
 		return fmt.Sprintf(`
 resource "kixel_project" "test" {
   name = %q
@@ -449,21 +452,25 @@ resource "kixel_project" "test" {
 resource "kixel_recording_rule" "test" {
   project_id     = kixel_project.test.id
   prefix         = "live"
+  name           = %q
+  description    = %q
   enabled        = %t
   retention_days = %d
   force_destroy  = true
 }
-`, project, enabled, retention)
+`, project, name, description, enabled, retention)
 	}
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { preCheck(t) },
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
 			{
-				Config: config(true, 7),
+				Config: config(true, 7, "Live recordings", "Initial recording rule"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "retention_days", "7"),
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "force_destroy", "true"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "name", "Live recordings"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "description", "Initial recording rule"),
 				),
 			},
 			{
@@ -474,10 +481,12 @@ resource "kixel_recording_rule" "test" {
 				ImportStateVerifyIgnore: []string{"force_destroy"},
 			},
 			{
-				Config: config(false, 1),
+				Config: config(false, 1, "Updated recordings", "Updated recording rule"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "enabled", "false"),
 					resource.TestCheckResourceAttr("kixel_recording_rule.test", "retention_days", "1"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "name", "Updated recordings"),
+					resource.TestCheckResourceAttr("kixel_recording_rule.test", "description", "Updated recording rule"),
 				),
 			},
 		},

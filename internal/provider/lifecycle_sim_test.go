@@ -95,9 +95,9 @@ type simWorld struct {
 	streamSecret                    bool
 	apiTokens                       [simKinds]simAPIToken
 
-	rulePrefix                     string
-	retention                      int64 // 0 is the default
-	transcribe, ruleEnabled, force bool
+	rulePrefix, ruleName, ruleDescription string
+	retention                             int64 // 0 is the default
+	transcribe, ruleEnabled, force        bool
 }
 
 type simAPIToken struct {
@@ -245,6 +245,7 @@ func (w simWorld) render(endpoint string) string {
 		case simKey:
 			if w.algorithm != "" {
 				quoted("algorithm", w.algorithm)
+				quoted("custody", "api")
 			} else {
 				quoted("public_key", simJWK(w.material, w.encoding))
 			}
@@ -252,6 +253,8 @@ func (w simWorld) render(endpoint string) string {
 			set("enabled", w.keyEnabled)
 		case simRule:
 			quoted("prefix", w.rulePrefix)
+			quoted("name", w.ruleName)
+			quoted("description", w.ruleDescription)
 			if w.retention != 0 {
 				set("retention_days", w.retention)
 			}
@@ -379,13 +382,13 @@ func TestLifecycleSimulation(t *testing.T) {
 		func(s *simulator) { s.failRotation(simHook) },
 		func(s *simulator) { s.missSecret(simAuth) },
 		func(s *simulator) { s.missSecret(simHook) },
-		func(s *simulator) { s.missSecret(simKey) },
+
 		func(s *simulator) { s.missSecret(simStream) },
 		func(s *simulator) { s.missSecret(simProjectToken) },
 		func(s *simulator) { s.missSecret(simOrgToken) },
 		func(s *simulator) { s.readopt(half, "") },
 		func(s *simulator) { s.readopt(rest, "") },
-		func(s *simulator) { s.readopt([]simKind{simKey}, "HS256") },
+		func(s *simulator) { s.readopt([]simKind{simKey}, "ES256") },
 		(*simulator).respell,
 		(*simulator).refuseForceDestroy,
 		(*simulator).refuseZeroOverlap,
@@ -480,7 +483,7 @@ func (s *simulator) created(kinds ...simKind) {
 			s.world.apiTokens[kind].issued++
 			s.world.apiTokens[kind].secret = true
 		case simKey:
-			s.world.privateKey = s.world.algorithm != ""
+			s.world.privateKey = false
 		}
 	}
 }
@@ -663,14 +666,18 @@ func (s *simulator) update(kind simKind) plancheck.ResourceActionType {
 		s.created(simKey)
 		return plancheck.ResourceActionReplace
 	case simRule:
-		switch s.rng.IntN(5) {
+		switch s.rng.IntN(7) {
+		case 0:
+			w.ruleName = pickOther(s, simNames, w.ruleName)
 		case 1:
-			w.retention = pickOther(s, []int64{0, 1, 30}, w.retention)
+			w.ruleDescription = pickOther(s, simNames, w.ruleDescription)
 		case 2:
-			w.transcribe = !w.transcribe
+			w.retention = pickOther(s, []int64{0, 1, 30}, w.retention)
 		case 3:
-			w.force = !w.force
+			w.transcribe = !w.transcribe
 		case 4:
+			w.force = !w.force
+		case 5:
 			w.rulePrefix = pickOther(s, []string{"", "live", "live/a"}, w.rulePrefix)
 			return plancheck.ResourceActionReplace
 		default:
@@ -731,18 +738,18 @@ func (s *simulator) drift(kind simKind) func() {
 			if first {
 				key.Label = "drift"
 			} else {
-				key.RevokedAt = nil
-				if w.keyEnabled {
-					key.RevokedAt = new(patchedAt)
-				}
+				key.Enabled = !w.keyEnabled
 			}
 			m.keys[key.ID] = key
 		case simRule:
 			rule := m.rules["r"]
 			if first {
 				rule.Enabled = !w.ruleEnabled
+				rule.Name = "Drift"
 			} else if s.rng.IntN(2) == 0 {
 				rule.Transcribe = !w.transcribe
+			} else if s.rng.IntN(2) == 0 {
+				rule.Description = "Drift"
 			} else {
 				rule.RetentionDays = new(int64(90))
 			}
@@ -916,7 +923,7 @@ func (s *simulator) readopt(kinds []simKind, algorithm string) {
 			e := adopted.endpoint(kind)
 			e.secret = e.version != 0
 		case simKey:
-			adopted.privateKey = adopted.algorithm == "HS256"
+			adopted.privateKey = adopted.algorithm != ""
 		case simStream:
 			adopted.streamSecret = false
 		case simProjectToken, simOrgToken:
@@ -1115,7 +1122,7 @@ func (s *simulator) checkServer(w simWorld) error {
 
 	expect("number of keys", len(m.keys), count(w.on[simKey]))
 	if key := m.keys[w.keyID()]; w.on[simKey] {
-		expect("key", []any{key.Label, key.RevokedAt == nil}, []any{w.label, w.keyEnabled})
+		expect("key", []any{key.Label, key.Enabled}, []any{w.label, w.keyEnabled})
 		if w.algorithm != "" {
 			expect("key algorithm", key.Algorithm, w.algorithm)
 		} else {
@@ -1133,8 +1140,8 @@ func (s *simulator) checkServer(w simWorld) error {
 		if w.retention != 0 {
 			retention = &w.retention
 		}
-		expect("rule", []any{rule.Prefix, rule.Format, rule.RetentionDays, rule.Transcribe, rule.Enabled},
-			[]any{w.rulePrefix, "archive", retention, w.transcribe, w.ruleEnabled})
+		expect("rule", []any{rule.Prefix, rule.Name, rule.Description, rule.Format, rule.RetentionDays, rule.Transcribe, rule.Enabled},
+			[]any{w.rulePrefix, w.ruleName, w.ruleDescription, "archive", retention, w.transcribe, w.ruleEnabled})
 	}
 
 	if hook := m.hook; w.on[simHook] {
@@ -1193,11 +1200,8 @@ func (s *simulator) checkState(w simWorld, state *terraform.State) error {
 			}
 			expect(kind, "previous_secret_expires_at", *expires)
 		case simKey:
-			private := ""
-			if w.privateKey {
-				private = simIssued + "generated"
-			}
-			expect(kind, "private_key", private)
+			// API custody deliberately withholds private key material on refresh.
+			expect(kind, "private_key", "")
 		case simStream:
 			secret, passphrase := "", ""
 			if w.streamSecret {
