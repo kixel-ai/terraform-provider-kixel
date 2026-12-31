@@ -16,10 +16,11 @@ Decided 2026-12-31 (`quest-plan`, maintainer):
   [moq-dev/moq.pro#8035](https://github.com/moq-dev/moq.pro/pull/8035) is
   already deployed) right after
   [align-signing-keys-pre-freeze.md](/quest/m0/align-signing-keys-pre-freeze.md)
-  switches pre-`v0.1.0` contract tracking to staging, while keeping
-  [publish-v0-1-0.md](/quest/m0/publish-v0-1-0.md) gated on production
-  deploying `#8035` alongside `#8003`. (Rejected: waiting on production
-  `doc.kixel.ai` while `#8035` is already live on staging.)
+  switches pre-`v0.1.0` contract tracking to staging, while
+  [restore-prod-openapi-tracking.md](/quest/m0/restore-prod-openapi-tracking.md)
+  gates [publish-v0-1-0.md](/quest/m0/publish-v0-1-0.md) on production
+  deploying `#8035` alongside `#8003` before tagging. (Rejected: waiting on
+  production `doc.kixel.ai` while `#8035` is already live on staging.)
 
 Decided 2026-12-28 (afk, `/quest-afk`):
 

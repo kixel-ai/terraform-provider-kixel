@@ -36,10 +36,9 @@ Decided 2026-12-31 (`quest-plan`, maintainer):
   staging's deployed `moq-dev/moq.pro#8003` cut. Switch `justfile` and
   `.github/workflows/openapi-drift.yml` to track staging atomically in this PR,
   and restore production tracking (`https://doc.kixel.ai/api.json`) in
-  [publish-v0-1-0.md](/quest/m0/publish-v0-1-0.md) once production deploys
-  `#8003` (and `#8035` if
-  [auth-endpoint-post-patch.md](/quest/m1/auth-endpoint-post-patch.md) has
-  landed). (Rejected: staying blocked on production `doc.kixel.ai` while `main`
+  [restore-prod-openapi-tracking.md](/quest/m0/restore-prod-openapi-tracking.md)
+  before `v0.1.0` is tagged, once production deploys `#8003` and `#8035`.
+  (Rejected: staying blocked on production `doc.kixel.ai` while `main`
   acceptance tests fail against staging `api.kixel.wtf`.)
 
 Decided 2026-12-29 (`quest-plan`, delegated maintainer follow-up):
@@ -74,15 +73,16 @@ Implementation:
 - **Switch pre-`v0.1.0` OpenAPI tracking to staging & regenerate wire types (`justfile`, `.github/workflows/openapi-drift.yml`, `api/openapi.json`, `tools/wire/main.go`, `internal/client/*_gen.go`, `internal/provider/openapi_coverage_test.go`):**
   - Update `justfile` `sync-spec` (`justfile:56`) to default `KIXEL_OPENAPI_URL`
     to `https://doc.kixel.wtf/api.json` while pre-`v0.1.0` (noting in a comment
-    that `publish-v0-1-0.md` restores `https://doc.kixel.ai/api.json` at
-    `v0.1.0` release; PR #83 already removed the obsolete `ApiError.billingUrl`
-    `jq` patch).
+    that `restore-prod-openapi-tracking.md` restores
+    `https://doc.kixel.ai/api.json` before tagging `v0.1.0`; PR #83 already
+    removed the obsolete `ApiError.billingUrl` `jq` patch).
   - Update `.github/workflows/openapi-drift.yml` while pre-`v0.1.0` to check
     the single `staging` (`https://doc.kixel.wtf/api.json`) leg with clean
     `api/openapi.json` / `internal/client/*_gen.go` diff checks and full
     `TestOpenAPICoverage` (removing the temporarily incompatible `prod` leg and
-    `KIXEL_SKIP_OPENAPI_COVERAGE=1` override until `publish-v0-1-0.md` restores
-    the dual `prod` + `staging` matrix once production deploys `#8003`).
+    `KIXEL_SKIP_OPENAPI_COVERAGE=1` override until
+    `restore-prod-openapi-tracking.md` restores the dual `prod` + `staging`
+    matrix before `v0.1.0` is tagged).
   - Run `just sync-spec` against `https://doc.kixel.wtf/api.json` so generated
     wire types/ops include `KeyInput.custody`, `KeyInput.scope`,
     `ImportInput.jwk`, and `SigningKey.enabled`.
@@ -221,5 +221,6 @@ acceptance (`Tests` on `main` across Terraform and OpenTofu) passes
 
 ## Related
 
-- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - gated on this quest so `v0.1.0` ships on the frozen signing-key contract
+- [Restore production OpenAPI tracking before tagging v0.1.0](/quest/m0/restore-prod-openapi-tracking.md) - restores `doc.kixel.ai` tracking and verifies production compatibility ahead of tagging `v0.1.0`
+- [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - gated on this quest and production contract restoration so `v0.1.0` ships on the frozen signing-key contract
 - [Switch kixel_auth_endpoint to atomic POST and PATCH](/quest/m1/auth-endpoint-post-patch.md) - unblocks once staging `api/openapi.json` lands here
