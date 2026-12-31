@@ -20,6 +20,8 @@ Changing `prefix` or `project_id` replaces the rule. With `force_destroy = true`
 resource "kixel_recording_rule" "live" {
   project_id     = kixel_project.example.id
   prefix         = "live"
+  name           = "Live recordings"
+  description    = "Record live broadcasts"
   retention_days = 30
 }
 ```
@@ -33,8 +35,10 @@ resource "kixel_recording_rule" "live" {
 
 ### Optional
 
+- `description` (String) Optional description for the recording rule. Defaults to `""`.
 - `enabled` (Boolean) Whether the rule records new broadcasts. Defaults to `true`.
 - `force_destroy` (Boolean) On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Changing this flag in the same apply as a `prefix` or `project_id` replacement is refused at plan time. Apply the flag alone first. Destroy and other forms of replacement still use the value from prior state. With a Project token, requires both `write:recording` and `write:recordings`.
+- `name` (String) Optional name for the recording rule. Defaults to `""`.
 - `prefix` (String) Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `""`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.
 - `retention_days` (Number) Days to keep recordings in managed archive storage. Accepts `1`, `7`, `30`, `90`, `180`, or `365`. Defaults to `7`.
 - `transcribe` (Boolean) Batch-transcribe completed recordings. Defaults to `false`.

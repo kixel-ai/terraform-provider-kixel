@@ -30,6 +30,15 @@ Decided 2026-12-31 (`quest-plan`, maintainer):
   token-minting acceptance tests opt-in with manual one-time maintainer
   verification, which stalled PR #87 and erodes live CI coverage across `m1`.)
 
+Decided 2026-12-31 (maintainer, /quest-run):
+
+- ✅ Provision the isolated org now, which clears this quest's wait. The staging
+  team org `terraform-ci-org` (`vb5jpmm4wr2dy3sbxuggjuskdh`) exists, and the
+  `acceptance-org` environment is restricted to `main` and holds
+  `KIXEL_WTF_ORG_TOKEN` with `write:projects`, `write:orgs/<test_org_id>/billing`,
+  and `write:orgs/<test_org_id>/tokens`. The token reads the org's billing
+  settings and sees no other org. `KIXEL_WTF_TOKEN` is unchanged.
+
 Implementation:
 
 - **Dedicated `acceptance-org` CI job (`.github/workflows/test.yml`):**
@@ -73,10 +82,6 @@ lint/validation, and `Tests` on `main` passes `build`, `acceptance`
 (`terraform` + `tofu`), `acceptance-org` (`terraform` + `tofu`, running
 `TestAccOrgBillingSettings` and—when landed—`TestAccProjectToken`,
 `TestAccOrgToken`, and `TestAccOrgDataSource`), and both sweeps.
-
-## Waiting
-
-- Maintainer (action): Create a dedicated throwaway CI-only staging organization on `https://api.kixel.wtf`, mint an Owner-role organization token scoped strictly to that isolated org with `write:projects`, `write:orgs/<test_org_id>/billing`, and `write:orgs/<test_org_id>/tokens`, create the `acceptance-org` GitHub Actions environment restricted to `main`, and save the token as `KIXEL_WTF_ORG_TOKEN`. Verify: `gh secret list --env acceptance-org` lists `KIXEL_WTF_ORG_TOKEN`, and `GET /v1/orgs/<test_org_id>/billing/settings` succeeds with it on `https://api.kixel.wtf/v1` while the default `acceptance` environment's `KIXEL_WTF_TOKEN` remains unchanged (`write:projects` only).
 
 ## Related
 
