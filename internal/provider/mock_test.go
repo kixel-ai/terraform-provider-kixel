@@ -678,7 +678,7 @@ func TestContractValidators(t *testing.T) {
 		"stream_key":           {"path": "live/demo", "label": strings.Repeat("l", 101), "expires_at": "2000-01-01T00:00:00.123456+01:00"},
 		"webhook":              {"url": "https://hooks.example.com", "events": []tftypes.Value{tftypes.NewValue(tftypes.String, "future.event")}},
 		"org_billing_settings": {"billing_contact": "not-an-email"},
-		"recording_rule":       {"retention_days": 3651},
+		"recording_rule":       {"retention_days": 3651, "name": strings.Repeat("n", 101), "description": strings.Repeat("d", 501)},
 	} {
 		t.Run(kind, func(t *testing.T) {
 			id, name := "project_id", "project ID"
