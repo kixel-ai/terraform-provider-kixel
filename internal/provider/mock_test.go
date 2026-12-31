@@ -267,6 +267,9 @@ func (m *mockV1) handle(op, id, body string) mockReply {
 	case "createKey":
 		input := client.KeyInput{Label: new(string)}
 		decode(&input)
+		if input.Algorithm == "HS256" && input.Custody == "client" {
+			return failure(400, "invalid_argument", "HS256 requires api custody")
+		}
 		id := "k1"
 		if input.Custody == "client" && input.Label != nil && *input.Label == "publishers" {
 			id = "k2"

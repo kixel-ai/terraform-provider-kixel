@@ -42,7 +42,6 @@ jobs:
           just-version: "1.59.0"
       - id: sync
         run: just sync-spec
-        env:
           KIXEL_OPENAPI_URL: ${{ matrix.spec.url }}
       - name: Check published contract and generated types
         run: |
@@ -56,4 +55,3 @@ jobs:
       - name: Check the provider against this contract
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: just check
-        env:

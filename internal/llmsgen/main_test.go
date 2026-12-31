@@ -29,7 +29,7 @@ func TestRender(t *testing.T) {
 		"public_access":        {"<project_id>", []string{"project_id"}},
 		"session_limits":       {"<project_id>", []string{"project_id"}},
 		"auth_endpoint":        {"<project_id>", []string{"project_id"}},
-		"signing_key":          {"<project_id>/<id>", []string{"algorithm", "custody", "project_id", "public_key"}},
+		"signing_key":          {"<project_id>/<id>", []string{"algorithm", "custody", "project_id", "public_key", "scope"}},
 		"stream_key":           {"<project_id>/<id>", []string{"expires_at", "label", "path", "project_id"}},
 		"recording_rule":       {"<project_id>/<id>", []string{"prefix", "project_id"}},
 		"webhook":              {"<project_id>/<id>", []string{"project_id"}},

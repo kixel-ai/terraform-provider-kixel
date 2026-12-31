@@ -71,8 +71,8 @@ resource "kixel_signing_key" "byo" {
 
 Optional:
 
-- `publish` (Set of String)
-- `subscribe` (Set of String)
+- `publish` (Set of String) Prefixes the key may publish to. An empty string covers the whole project. An omitted direction grants nothing.
+- `subscribe` (Set of String) Prefixes the key may subscribe to. An empty string covers the whole project. An omitted direction grants nothing.
 
 ## Import
 

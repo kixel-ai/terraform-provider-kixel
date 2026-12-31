@@ -14,6 +14,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
@@ -75,9 +77,9 @@ func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Validators:    []validator.String{stringvalidator.ExactlyOneOf(path.MatchRoot("public_key")), stringvalidator.AlsoRequires(path.MatchRoot("custody"))},
 			},
 			"custody": schema.StringAttribute{MarkdownDescription: "Private-key custody for generated keys. `api` keeps the private key on Kixel and `client` returns it once for local signing. Changing this replaces the key.", Optional: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}, Validators: []validator.String{stringvalidator.AlsoRequires(path.MatchRoot("algorithm")), stringvalidator.ConflictsWith(path.MatchRoot("public_key"))}},
-			"scope": schema.SingleNestedAttribute{MarkdownDescription: "Optional project-relative publish and subscribe prefixes for generated keys. Changing this replaces the key.", Optional: true, Validators: []validator.Object{objectvalidator.ConflictsWith(path.MatchRoot("public_key"))}, Attributes: map[string]schema.Attribute{
-				"publish":   schema.SetAttribute{ElementType: types.StringType, Optional: true, Computed: true, Default: setdefault.StaticValue(stringSet(nil))},
-				"subscribe": schema.SetAttribute{ElementType: types.StringType, Optional: true, Computed: true, Default: setdefault.StaticValue(stringSet(nil))},
+			"scope": schema.SingleNestedAttribute{MarkdownDescription: "Optional project-relative publish and subscribe prefixes for generated keys. Changing this replaces the key.", Optional: true, PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplace()}, Validators: []validator.Object{objectvalidator.ConflictsWith(path.MatchRoot("public_key"))}, Attributes: map[string]schema.Attribute{
+				"publish":   schema.SetAttribute{MarkdownDescription: "Prefixes the key may publish to. An empty string covers the whole project. An omitted direction grants nothing.", ElementType: types.StringType, Optional: true, Computed: true, Default: setdefault.StaticValue(stringSet(nil))},
+				"subscribe": schema.SetAttribute{MarkdownDescription: "Prefixes the key may subscribe to. An empty string covers the whole project. An omitted direction grants nothing.", ElementType: types.StringType, Optional: true, Computed: true, Default: setdefault.StaticValue(stringSet(nil))},
 			}},
 			"public_key": schema.StringAttribute{
 				MarkdownDescription: "Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Switching from a generated key replaces it. After import, only a JWK matching the existing asymmetric key can be adopted in place. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while semantically equivalent JSON or base64url formatting avoids replacement.",
@@ -95,7 +97,7 @@ func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Optional:            true, Computed: true, Default: stringdefault.StaticString(""),
 				Validators: []validator.String{trimmedStringValidator{name: "label"}},
 			},
-			"can_sign": schema.BoolAttribute{MarkdownDescription: "Whether the key can sign tokens.", Computed: true},
+			"can_sign": schema.BoolAttribute{MarkdownDescription: "Whether the key can sign tokens.", Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
 			"key_type": schema.StringAttribute{MarkdownDescription: "`symmetric` or `asymmetric`.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"enabled": schema.BoolAttribute{
 				MarkdownDescription: "Whether the relay accepts tokens signed by this key. Defaults to `true`. Disabling a signing key permanently deletes all stream keys created by its media tokens, even if re-enabled later.",
@@ -127,15 +129,7 @@ func (r *signingKeyResource) ModifyPlan(ctx context.Context, req resource.Modify
 	if state.PublicKey.IsNull() && !plan.PublicKey.IsNull() && !state.canAdopt(plan.PublicKey) {
 		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("public_key"))
 	}
-	if !state.Scope.IsNull() && !state.Scope.IsUnknown() && !plan.Scope.IsNull() && !plan.Scope.IsUnknown() && !state.Scope.Equal(plan.Scope) {
-		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("scope"))
-	}
-	if plan.CanSign.IsUnknown() && !state.CanSign.IsNull() && !state.CanSign.IsUnknown() {
-		resp.Plan.SetAttribute(ctx, path.Root("can_sign"), state.CanSign)
-	}
-	if plan.Scope.IsUnknown() && !state.Scope.IsNull() && !state.Scope.IsUnknown() {
-		resp.Plan.SetAttribute(ctx, path.Root("scope"), state.Scope)
-	}
+
 }
 
 // Only imported asymmetric keys lack both a configured public key and a
@@ -164,6 +158,9 @@ func (r *signingKeyResource) Create(ctx context.Context, req resource.CreateRequ
 				return
 			}
 			body.Scope = &client.KeyScope{Publish: setStrings(ctx, scope.Publish, &resp.Diagnostics), Subscribe: setStrings(ctx, scope.Subscribe, &resp.Diagnostics)}
+			if resp.Diagnostics.HasError() {
+				return
+			}
 		}
 		err = r.client.CreateKey(ctx, pid, body, &key)
 	} else {
@@ -333,20 +330,56 @@ func keyState(m *signingKeyModel, key *client.SigningKey) {
 	if m.PublicKey.IsUnknown() {
 		m.PublicKey = types.StringNull()
 	}
-	if !m.Custody.IsNull() && len(key.PublicKey) > 0 {
+	if m.Custody.IsNull() {
+		m.Scope = signingKeyScopeNull()
+	} else if len(key.PublicKey) > 0 {
 		var jwk struct {
 			Scope *struct {
 				Publish   []string `json:"publish"`
+				Put       []string `json:"put"`
 				Subscribe []string `json:"subscribe"`
+				Get       []string `json:"get"`
 			} `json:"scope"`
 		}
 		if json.Unmarshal(key.PublicKey, &jwk) == nil && jwk.Scope != nil {
-			m.Scope = types.ObjectValueMust(map[string]attr.Type{"publish": types.SetType{ElemType: types.StringType}, "subscribe": types.SetType{ElemType: types.StringType}}, map[string]attr.Value{
-				"publish":   stringSet(normalizeSigningScope(jwk.Scope.Publish)),
-				"subscribe": stringSet(normalizeSigningScope(jwk.Scope.Subscribe)),
-			})
+			publish, subscribe := jwk.Scope.Publish, jwk.Scope.Subscribe
+			if len(publish) == 0 {
+				publish = jwk.Scope.Put
+			}
+			if len(subscribe) == 0 {
+				subscribe = jwk.Scope.Get
+			}
+			decoded := signingKeyScopeValue(normalizeSigningScope(publish), normalizeSigningScope(subscribe))
+			if m.Scope.IsNull() || !signingKeyScopeEqual(m.Scope, decoded) {
+				m.Scope = decoded
+			}
+		} else {
+			m.Scope = signingKeyScopeNull()
+		}
+	} else {
+		m.Scope = signingKeyScopeNull()
+	}
+}
+
+func signingKeyScopeType() map[string]attr.Type {
+	return map[string]attr.Type{"publish": types.SetType{ElemType: types.StringType}, "subscribe": types.SetType{ElemType: types.StringType}}
+}
+func signingKeyScopeNull() types.Object { return types.ObjectNull(signingKeyScopeType()) }
+func signingKeyScopeValue(publish, subscribe []string) types.Object {
+	return types.ObjectValueMust(signingKeyScopeType(), map[string]attr.Value{"publish": stringSet(publish), "subscribe": stringSet(subscribe)})
+}
+func signingKeyScopeEqual(a, b types.Object) bool {
+	if a.IsNull() || b.IsNull() || a.IsUnknown() || b.IsUnknown() {
+		return a.Equal(b)
+	}
+	for _, name := range []string{"publish", "subscribe"} {
+		as, aok := a.Attributes()[name].(types.Set)
+		bs, bok := b.Attributes()[name].(types.Set)
+		if !aok || !bok || !as.Equal(bs) {
+			return false
 		}
 	}
+	return true
 }
 
 func normalizeSigningScope(values []string) []string {

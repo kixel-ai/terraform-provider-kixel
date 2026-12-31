@@ -18,7 +18,7 @@ resource "kixel_project" "app" {}
 resource "kixel_signing_key" "publish" {
   project_id = kixel_project.app.id
   algorithm  = "ES256"
-  custody   = "api"
+  custody    = "api"
 }
 ```
 
