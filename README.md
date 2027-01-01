@@ -38,6 +38,7 @@ Published on the [Terraform Registry](https://registry.terraform.io/providers/ki
 | [`kixel_project_token`](docs/resources/project_token.md) | Resource | Least-privilege API token for one project |
 | [`kixel_org_token`](docs/resources/org_token.md) | Resource | Organization API token for CI and automation |
 | [`kixel_recording_rule`](docs/resources/recording_rule.md) | Resource | Path-prefix recording rules (managed archive) |
+| [`kixel_transform`](docs/resources/transform.md) | Resource | Live captions for broadcasts matching a path prefix |
 | [`kixel_webhook`](docs/resources/webhook.md) | Resource | Signed event delivery endpoints |
 | [`kixel_org_billing_settings`](docs/resources/org_billing_settings.md) | Resource | Invoice and receipt contact (organization singleton) |
 | [`kixel_project`](docs/data-sources/project.md) | Data Source | Read an existing project |

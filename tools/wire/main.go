@@ -31,6 +31,7 @@ var operations = []string{
 	"getAuthEndpoint", "createAuthEndpoint", "updateAuthEndpoint", "deleteAuthEndpoint", "rotateAuthEndpoint",
 	"createKey", "importKey", "getKey", "updateKey", "deleteKey",
 	"createRecordingRule", "getRecordingRule", "updateRecordingRule", "deleteRecordingRule", "deleteRuleRecordings",
+	"createTransform", "getTransform", "updateTransform", "deleteTransform",
 	"createWebhook", "getWebhook", "updateWebhook", "deleteWebhook", "rotateWebhook",
 	"createStreamKey", "getStreamKey", "deleteStreamKey",
 	"getProjectToken", "createProjectToken", "revokeProjectToken",

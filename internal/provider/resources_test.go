@@ -621,3 +621,52 @@ func TestWebhookURL(t *testing.T) {
 		}
 	}
 }
+
+func TestAccTransform(t *testing.T) {
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { preCheck(t) },
+		ProtoV6ProviderFactories: factories,
+		Steps:                    transformSteps(testProjectName()),
+	})
+}
+
+// Keep transcription disabled throughout so a staging org needs no payment
+// method. Dubbing requires a separate deployment feature.
+func transformSteps(project string) []resource.TestStep {
+	const addr = "kixel_transform.test"
+	config := func(prefix, settings string) string {
+		return fmt.Sprintf(`
+resource "kixel_project" "test" {
+  name = %q
+}
+
+resource "kixel_transform" "test" {
+  project_id  = kixel_project.test.id
+  enabled     = false
+  prefix      = %q
+  name        = "Captions for %s"
+  description = "Transcribe %s"
+  transcribe  = %s
+}
+`, project, prefix, prefix, prefix, settings)
+	}
+	update := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, plancheck.ResourceActionUpdate)}}
+	return []resource.TestStep{
+		{Config: config("live", "{}"), Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(addr, "enabled", "false"), resource.TestCheckResourceAttr(addr, "kind", "transcribe"),
+			resource.TestCheckResourceAttr(addr, "trigger", "on_subscribe"), resource.TestCheckResourceAttr(addr, "transcribe.diarize", "false"),
+		)},
+		{ResourceName: addr, ImportState: true, ImportStateIdFunc: importID(addr), ImportStateVerify: true},
+		{Config: config("talks", `{ language = "en-us", diarize = true, keyterms = ["Kixel", "MoQ"] }`), ConfigPlanChecks: update,
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(addr, "prefix", "talks"), resource.TestCheckResourceAttr(addr, "name", "Captions for talks"),
+				resource.TestCheckResourceAttr(addr, "description", "Transcribe talks"), resource.TestCheckResourceAttr(addr, "transcribe.language", "en-us"),
+				resource.TestCheckResourceAttr(addr, "transcribe.diarize", "true"), resource.TestCheckTypeSetElemAttr(addr, "transcribe.keyterms.*", "MoQ"),
+				resource.TestCheckTypeSetElemAttr(addr, "transcribe.keyterms.*", "Kixel"),
+			)},
+		{Config: config("talks", `{ language = null, diarize = true }`), ConfigPlanChecks: update, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckNoResourceAttr(addr, "transcribe.language"), resource.TestCheckResourceAttr(addr, "transcribe.keyterms.#", "0"),
+			resource.TestCheckResourceAttr(addr, "transcribe.diarize", "true"),
+		)},
+	}
+}

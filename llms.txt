@@ -1,6 +1,6 @@
 # Kixel Terraform and OpenTofu provider
 
-> Manage [Kixel](https://kixel.ai) CDN projects, API tokens, public access, session limits, auth endpoints, signing keys, stream keys, recording rules, webhooks, and organization billing settings through the `/v1` management API.
+> Manage [Kixel](https://kixel.ai) CDN projects, API tokens, public access, session limits, auth endpoints, signing keys, stream keys, recording rules, transforms, webhooks, and organization billing settings through the `/v1` management API.
 
 Generated from the provider schema by `just docs`. Do not edit.
 
@@ -212,6 +212,34 @@ Import: `terraform import kixel_recording_rule.<name> <project_id>/<id>`
 | `transcribe` | bool | optional, computed | Batch-transcribe completed recordings. Defaults to `false`. |
 | `created_at` | string | computed | Creation time, RFC 3339. |
 | `id` | string | computed | Rule ID. |
+| `updated_at` | string | computed | Last update time, RFC 3339. |
+
+### kixel_transform
+
+Generate live captions for broadcasts matching a project path prefix. Set `transcribe = {}` for automatic language detection with no add-ons. Changing the project replaces the transform. All other settings update in place.
+
+Docs: [docs/resources/transform.md](docs/resources/transform.md)
+
+Import: `terraform import kixel_transform.<name> <project_id>/<id>`
+
+| Attribute | Type | Use | Description |
+| --- | --- | --- | --- |
+| `project_id` | string | required, replaces | The project's immutable ID. Changing this replaces the resource. |
+| `description` | string | optional, computed | Description of the transform. Defaults to `""`. |
+| `enabled` | bool | optional, computed | Enable processing. Defaults to `true`, which requires billing eligibility. Set to `false` to configure captions without starting work or checking billing. |
+| `name` | string | optional, computed | Display name. Defaults to `""`. |
+| `prefix` | string | optional, computed | Broadcast path prefix relative to the project, without leading or trailing slashes or whitespace. Defaults to `""`, matching every path. Use a unique prefix per project. |
+| `transcribe` | object | optional | Live caption settings. Required while transcription is the only supported kind. The deployment must support transcription even when disabled. |
+| `transcribe.detect_entities` | bool | optional, computed | Label entity spans. Requires an explicit English language tag. Defaults to `false`. |
+| `transcribe.diarize` | bool | optional, computed | Label speaker changes. Defaults to `false`. |
+| `transcribe.dub_targets` | set(string) | optional, computed | Target languages for live audio dubbing, stored as supplied. Nonempty sets require deployment support for dubbing and, when enabled, dubbing billing eligibility. Defaults to `[]`. |
+| `transcribe.keyterms` | set(string) | optional, computed | Domain vocabulary, stored as supplied. A nonempty set counts as one add-on. Defaults to `[]`. |
+| `transcribe.language` | string | optional | BCP 47 language tag, stored with the supplied case. Omit or set to `null` to auto-detect. |
+| `transcribe.redact` | bool | optional, computed | Redact personal information. Requires an explicit English language tag. Defaults to `false`. |
+| `trigger` | string | optional, computed | When to start work on a matching broadcast. Defaults to `on_subscribe`. |
+| `created_at` | string | computed | Creation time, RFC 3339. |
+| `id` | string | computed | Transform ID. |
+| `kind` | string | computed | Transform kind, currently `transcribe`. |
 | `updated_at` | string | computed | Last update time, RFC 3339. |
 
 ### kixel_webhook

@@ -49,6 +49,8 @@ type mockV1 struct {
 	streamKeys  map[string]client.StreamKey
 	hook        client.Webhook
 	rules       map[string]client.RecordingRule
+	transforms  map[string]client.TransformTranscribe // project/transform
+	revision    int
 	billing     client.BillingSettings
 	org         client.Org
 	tokens      map[string]client.ApiToken
@@ -84,6 +86,7 @@ func newMockV1(t *testing.T) (*mockV1, *httptest.Server) {
 		keys:        make(map[string]client.SigningKey),
 		streamKeys:  make(map[string]client.StreamKey),
 		rules:       make(map[string]client.RecordingRule),
+		transforms:  make(map[string]client.TransformTranscribe),
 		faults:      make(map[string][]mockReply),
 		replay:      make(map[string]mockReply),
 		secrets:     make(map[string]string),
@@ -121,9 +124,9 @@ func (m *mockV1) checkEmpty() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.project.ID != "" || len(m.public.Publish)+len(m.public.Subscribe) != 0 || m.limits != (client.SessionLimits{}) ||
-		m.auth != (client.AuthEndpoint{}) || len(m.keys)+len(m.streamKeys)+len(m.rules)+len(m.tokens) != 0 || m.hook.ID != "" || m.billing.BillingContact != nil {
-		return fmt.Errorf("left behind: project %+v, access %+v, limits %+v, auth %+v, keys %+v, stream keys %+v, rules %+v, tokens %+v, webhook %+v, billing %+v",
-			m.project, m.public, m.limits, m.auth, m.keys, m.streamKeys, m.rules, m.tokens, m.hook, m.billing)
+		m.auth != (client.AuthEndpoint{}) || len(m.keys)+len(m.streamKeys)+len(m.rules)+len(m.transforms)+len(m.tokens) != 0 || m.hook.ID != "" || m.billing.BillingContact != nil {
+		return fmt.Errorf("left behind: project %+v, access %+v, limits %+v, auth %+v, keys %+v, stream keys %+v, rules %+v, transforms %+v, tokens %+v, webhook %+v, billing %+v",
+			m.project, m.public, m.limits, m.auth, m.keys, m.streamKeys, m.rules, m.transforms, m.tokens, m.hook, m.billing)
 	}
 	return nil
 }
@@ -466,6 +469,59 @@ func (m *mockV1) handle(op string, params map[string]string, body string) mockRe
 			return missing
 		}
 		delete(m.streamKeys, id)
+	case "createTransform", "updateTransform", "getTransform", "deleteTransform":
+		key := pid + "/" + id
+		current, ok := m.transforms[key]
+		if op != "createTransform" && !ok {
+			return missing
+		}
+		switch op {
+		case "deleteTransform":
+			delete(m.transforms, key)
+			return mockReply{status: 204}
+		case "getTransform":
+			return jsonReply(200, current)
+		}
+		status := 200
+		var next client.TransformTranscribe
+		if op == "createTransform" {
+			status = 201
+			key = freeID(pid+"/t", m.transforms)
+			next = client.TransformTranscribe{ID: strings.TrimPrefix(key, pid+"/"), Enabled: true, Trigger: "on_subscribe", CreatedAt: createdAt, UpdatedAt: createdAt}
+		} else {
+			// Deep copy pointer and slice fields before applying the merge patch.
+			if err := json.Unmarshal([]byte(jsonReply(200, current).body), &next); err != nil {
+				m.t.Error(err)
+				return failure(500, "internal", "mock decode failed")
+			}
+			next.UpdatedAt = patchedAt
+		}
+		decode(&next)
+		if op == "updateTransform" && next.Revision != current.Revision {
+			return failure(409, "invalid_state", "stale revision")
+		}
+		for other, existing := range m.transforms {
+			if other != key && strings.HasPrefix(other, pid+"/") && existing.Prefix == next.Prefix {
+				return failure(409, "already_exists", "prefix already in use")
+			}
+		}
+		// The wire omits false switches and empty lists, even after explicit clears.
+		c := &next.Config
+		for _, flag := range []**bool{&c.Diarize, &c.Redact, &c.DetectEntities} {
+			if *flag != nil && !**flag {
+				*flag = nil
+			}
+		}
+		if len(c.Keyterms) == 0 {
+			c.Keyterms = nil
+		}
+		if len(c.DubTargets) == 0 {
+			c.DubTargets = nil
+		}
+		m.revision++
+		next.Revision = strconv.Itoa(m.revision)
+		m.transforms[key] = next
+		return jsonReply(status, next)
 	case "createWebhook", "getWebhook", "updateWebhook":
 		if op == "createWebhook" {
 			m.hook = client.Webhook{ID: "h1", CreatedAt: createdAt, UpdatedAt: createdAt}
@@ -880,7 +936,13 @@ func TestContractValidators(t *testing.T) {
 		"stream_key":           {"path": "live/demo", "label": strings.Repeat("l", 101), "expires_at": "2000-01-01T00:00:00.123456+01:00"},
 		"webhook":              {"url": "https://hooks.example.com", "events": []tftypes.Value{tftypes.NewValue(tftypes.String, "future.event")}, "secret_rotation_version": "v1", "secret_rotation_overlap_seconds": 604_801},
 		"org_billing_settings": {"billing_contact": "not-an-email"},
-		"recording_rule":       {"prefix": strings.Repeat("p", 201), "retention_days": 3651, "name": strings.Repeat("n", 101), "description": strings.Repeat("d", 501)},
+		"transform": {"prefix": strings.Repeat("p", 201), "name": strings.Repeat("n", 101), "description": strings.Repeat("d", 501), "trigger": "future", "transcribe": map[string]tftypes.Value{
+			"language": tftypes.NewValue(tftypes.String, "future/language"),
+			"diarize":  tftypes.NewValue(tftypes.Bool, nil), "redact": tftypes.NewValue(tftypes.Bool, nil), "detect_entities": tftypes.NewValue(tftypes.Bool, nil),
+			"keyterms":    tftypes.NewValue(tftypes.Set{ElementType: tftypes.String}, future),
+			"dub_targets": tftypes.NewValue(tftypes.Set{ElementType: tftypes.String}, future),
+		}},
+		"recording_rule": {"prefix": strings.Repeat("p", 201), "retention_days": 3651, "name": strings.Repeat("n", 101), "description": strings.Repeat("d", 501)},
 	}
 	enums, err := contractEnums()
 	if err != nil {
@@ -950,7 +1012,20 @@ func TestContractValidators(t *testing.T) {
 					fields[tc.attr] = valid
 				}
 			}
-			if kind == "recording_rule" {
+			if kind == "transform" {
+				config := fields["transcribe"]
+				delete(fields, "transcribe")
+				validate(t, kind, fields, "No attribute specified")
+				fields["transcribe"] = config
+				for _, name := range []string{"name", "description"} {
+					for _, bad := range []string{" bad", "bad "} {
+						fields[name] = bad
+						validate(t, kind, fields, "Invalid "+name)
+					}
+					fields[name] = ""
+				}
+			}
+			if kind == "transform" || kind == "recording_rule" {
 				for _, prefix := range []string{"live/", "/live", "/"} {
 					fields["prefix"] = prefix
 					validate(t, kind, fields, "no leading or trailing '/'")

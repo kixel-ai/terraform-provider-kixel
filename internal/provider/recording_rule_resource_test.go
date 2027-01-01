@@ -25,6 +25,16 @@ import (
 )
 
 func TestSimplifiedSchemas(t *testing.T) {
+	transform := resourceSchema(t, &transformResource{}).Attributes
+	transcribe, ok := transform["transcribe"].(resourceschema.SingleNestedAttribute)
+	if !ok {
+		t.Fatal("missing transcribe object")
+	}
+	for _, name := range []string{"refusal", "targets", "revision"} {
+		if transform[name] != nil || transcribe.Attributes[name] != nil {
+			t.Errorf("transform exposes %s", name)
+		}
+	}
 	recording := resourceSchema(t, &recordingRuleResource{}).Attributes
 	for _, name := range []string{"bucket_id", "format", "archive", "hls", "refusal"} {
 		if _, ok := recording[name]; ok {

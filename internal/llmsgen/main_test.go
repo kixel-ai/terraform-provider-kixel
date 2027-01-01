@@ -46,6 +46,7 @@ func TestRender(t *testing.T) {
 		"signing_key":          {"<project_id>/<id>", []string{"algorithm", "custody", "project_id", "public_key", "scope"}},
 		"stream_key":           {"<project_id>/<id>", []string{"expires_at", "label", "path", "project_id"}},
 		"recording_rule":       {"<project_id>/<id>", []string{"prefix", "project_id"}},
+		"transform":            {"<project_id>/<id>", []string{"project_id"}},
 		"webhook":              {"<project_id>/<id>", []string{"project_id"}},
 		"org_billing_settings": {"<org_id>", []string{"org_id"}},
 	} {
