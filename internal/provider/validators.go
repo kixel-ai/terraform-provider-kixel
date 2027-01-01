@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"unicode"
@@ -133,6 +134,9 @@ func parsePublicJWK(raw string) (map[string]any, error) {
 	if v == nil {
 		return nil, fmt.Errorf("public_key must be a JWK object")
 	}
+	if name, ok := duplicateMember(raw); ok {
+		return nil, fmt.Errorf("public_key repeats the parameter %q", name)
+	}
 	kty, ok := v["kty"].(string)
 	if !ok || kty == "" {
 		return nil, fmt.Errorf("public_key must contain a non-empty JWK kty")
@@ -148,7 +152,44 @@ func parsePublicJWK(raw string) (map[string]any, error) {
 	return v, nil
 }
 
-// jsonEquivalentPlanModifier preserves state formatting when JSON semantics are unchanged.
+// duplicateMember returns a name the valid JSON object repeats at its top level.
+// Parsers disagree on which value wins, so another could read a different key.
+func duplicateMember(object string) (string, bool) {
+	dec := json.NewDecoder(strings.NewReader(object))
+	if _, err := dec.Token(); err != nil {
+		return "", false
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		token, err := dec.Token()
+		name, ok := token.(string)
+		if err != nil || !ok {
+			return "", false
+		}
+		if seen[name] {
+			return name, true
+		}
+		seen[name] = true
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// equivalentJWK reports whether two JWKs differ at most in how they spell one scope.
+func equivalentJWK(a, b map[string]any) bool {
+	if !equivalentJWKScope(a["scope"], b["scope"]) {
+		return false
+	}
+	a, b = maps.Clone(a), maps.Clone(b)
+	delete(a, "scope")
+	delete(b, "scope")
+	return reflect.DeepEqual(a, b)
+}
+
+// jsonEquivalentPlanModifier preserves state formatting when the JWK's meaning is unchanged.
 type jsonEquivalentPlanModifier struct{}
 
 func (jsonEquivalentPlanModifier) Description(context.Context) string {
@@ -167,22 +208,22 @@ func (jsonEquivalentPlanModifier) PlanModifyString(_ context.Context, req planmo
 	}
 	state, stateErr := parsePublicJWK(req.StateValue.ValueString())
 	plan, planErr := parsePublicJWK(req.PlanValue.ValueString())
-	if stateErr == nil && planErr == nil && reflect.DeepEqual(state, plan) {
+	if stateErr == nil && planErr == nil && equivalentJWK(state, plan) {
 		resp.PlanValue = req.StateValue
 		return
 	}
 	resp.RequiresReplace = true
 }
 
-// Compare key material after import. The API can add or rewrite metadata, and
-// the caller can omit alg even when the server supplies it.
+// Compare key material and scope after import. The API can add or rewrite other
+// metadata, and the caller can omit alg even when the server supplies it.
 func equivalentPublicJWK(configured, returned string) bool {
 	plan, err := parsePublicJWK(configured)
 	if err != nil {
 		return false
 	}
 	server, err := parsePublicJWK(returned)
-	if err != nil || plan["kty"] != server["kty"] {
+	if err != nil || plan["kty"] != server["kty"] || !equivalentJWKScope(plan["scope"], server["scope"]) {
 		return false
 	}
 	if alg, specified := plan["alg"]; specified {
@@ -219,6 +260,83 @@ func equivalentPublicJWK(configured, returned string) bool {
 		}
 	}
 	return true
+}
+
+// equivalentJWKScope reports whether two JWK scopes grant the same paths. A scope
+// the API would refuse matches only an identical one.
+func equivalentJWKScope(a, b any) bool {
+	if reflect.DeepEqual(a, b) {
+		return true
+	}
+	x, xok := jwkScopeGrants(a)
+	y, yok := jwkScopeGrants(b)
+	return xok && yok && reflect.DeepEqual(x, y)
+}
+
+// jwkScopeGrants returns the minimal prefixes each role grants, placed beneath the
+// scope's root. They are nil for an unscoped key, which may grant anything, and
+// empty for a scope that grants nothing. It reports false for a scope it cannot read.
+func jwkScopeGrants(raw any) (map[string][]string, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	scope, ok := raw.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	root := ""
+	legacy, current := false, false
+	grants := map[string][]string{}
+	for name, value := range scope {
+		if name == "root" {
+			if root, ok = value.(string); !ok {
+				return nil, false
+			}
+			continue
+		}
+		role := name
+		switch name {
+		case "put":
+			role, legacy = "publish", true
+		case "get":
+			role, legacy = "subscribe", true
+		case "publish", "subscribe", "push", "listen":
+			current = true
+		default:
+			return nil, false
+		}
+		values, ok := value.([]any)
+		if !ok {
+			return nil, false
+		}
+		for _, value := range values {
+			prefix, ok := value.(string)
+			if !ok {
+				return nil, false
+			}
+			if role == "publish" || role == "subscribe" {
+				prefix = stripSubtree(prefix)
+			}
+			if strings.Contains(prefix, "*") {
+				return nil, false
+			}
+			grants[role] = append(grants[role], prefix)
+		}
+	}
+	if legacy && current {
+		return nil, false
+	}
+	for role, prefixes := range grants {
+		for i, prefix := range prefixes {
+			if root != "" && prefix != "" {
+				prefixes[i] = root + "/" + prefix
+			} else {
+				prefixes[i] = root + prefix
+			}
+		}
+		grants[role] = normalizeSigningScope(prefixes)
+	}
+	return grants, true
 }
 
 var _ validator.String = publicJWKValidator{}

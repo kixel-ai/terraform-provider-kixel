@@ -59,7 +59,7 @@ Creation atomically fails when the project already has an auth endpoint. Import 
 
 ### Signing keys
 
-Changing `algorithm`, `custody`, `scope`, or `public_key` on `kixel_signing_key` replaces the key and immediately invalidates tokens it signed. To rotate without downtime, keep two `kixel_signing_key` resources overlapping. Add the new key, move token signers to it, wait for existing tokens to expire, then remove the old key in a second apply. Never use a single-resource `create_before_destroy` rotation.
+Changing `algorithm`, `custody`, `public_key`, or what `scope` grants on `kixel_signing_key` replaces the key and immediately invalidates tokens it signed. To rotate without downtime, keep two `kixel_signing_key` resources overlapping. Add the new key, move token signers to it, wait for existing tokens to expire, then remove the old key in a second apply. Never use a single-resource `create_before_destroy` rotation.
 
 ### Stream keys
 

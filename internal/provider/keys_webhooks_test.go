@@ -4,14 +4,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"net/http"
 	"reflect"
 	"regexp"
 	"slices"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
@@ -307,7 +309,7 @@ func TestSigningKeyAdoptionGuards(t *testing.T) {
 		{"alg", `{"kty":"EC","crv":"P-256","x":"x","y":"y","alg":"ES384"}`, ec, false},
 		{"curve", `{"kty":"EC","crv":"P-384","x":"x","y":"y"}`, ec, false},
 		{"incomplete", `{"kty":"EC"}`, `{"kty":"EC"}`, false},
-		{"OKP", `{"kty":"OKP","crv":"Ed25519","x":"x","key_ops":["verify"]}`, `{"kty":"OKP","crv":"Ed25519","x":"x","scope":"other"}`, true},
+		{"OKP", `{"kty":"OKP","crv":"Ed25519","x":"x","key_ops":["verify"]}`, `{"kty":"OKP","crv":"Ed25519","x":"x","kid":"k1"}`, true},
 		{"RSA", `{"kty":"RSA","n":"n","e":"AQAB"}`, `{"kty":"RSA","n":"n","e":"AQAB","kid":"kid"}`, true},
 		{"exponent", `{"kty":"RSA","n":"n","e":"Aw"}`, `{"kty":"RSA","n":"n","e":"AQAB"}`, false},
 		{"future", `{"kty":"future","key":"a"}`, `{"kty":"future","key":"a","kid":"id"}`, true},
@@ -356,9 +358,257 @@ func TestSigningKeyAdoptionGuards(t *testing.T) {
 }
 
 func TestNormalizeSigningScope(t *testing.T) {
-	for _, tc := range []struct{ in, want []string }{{[]string{"live", "live/cam"}, []string{"live"}}, {[]string{"", "live"}, []string{""}}, {[]string{"**", "live/**"}, []string{""}}, {[]string{"live/**", "live/cam"}, []string{"live"}}, {[]string{"live/cam", "live"}, []string{"live"}}, {[]string{"live", "**"}, []string{""}}} {
+	for _, tc := range []struct{ in, want []string }{{[]string{"live", "live/cam"}, []string{"live"}}, {[]string{"", "live"}, []string{""}}, {[]string{"**", "live/**"}, []string{""}}, {[]string{"live/**", "live/cam"}, []string{"live"}}, {[]string{"live/cam", "live"}, []string{"live"}}, {[]string{"live", "**"}, []string{""}}, {[]string{"live", "live-2", "live/cam", "lively"}, []string{"live", "live-2", "lively"}}, {[]string{"/**", "a/**/**", "b/*/**"}, []string{"/**", "a/**/**", "b/*/**"}}} {
 		if got := normalizeSigningScope(tc.in); !slices.Equal(got, tc.want) {
 			t.Errorf("normalizeSigningScope(%v) = %v, want %v", tc.in, got, tc.want)
 		}
+	}
+}
+
+func signingKeyConfig(endpoint, attributes string) string {
+	return fmt.Sprintf(`provider "kixel" {
+  endpoint = "%s/v1"
+  token = "kixel_test"
+}
+resource "kixel_signing_key" "test" {
+  project_id = "p1"
+  %s
+}`, endpoint, attributes)
+}
+
+func TestSigningKeyScopeRespelling(t *testing.T) {
+	mock, server := newMockV1(t)
+	const addr = "kixel_signing_key.test"
+	config := func(scope string) string {
+		return signingKeyConfig(server.URL, "algorithm = \"ES256\"\n  custody = \"client\"\n  scope = "+scope)
+	}
+	plan := func(check plancheck.PlanCheck) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{check}}
+	}
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: config(`{ publish = ["live", "live/cam"] }`)},
+		{Config: config(`{ publish = ["live"] }`), ConfigPlanChecks: plan(plancheck.ExpectEmptyPlan())},
+		{Config: config(`{ publish = ["live/**"], subscribe = [] }`), ConfigPlanChecks: plan(plancheck.ExpectEmptyPlan())},
+		{
+			// A respelled scope must survive an update to another attribute.
+			Config:           config("{ publish = [\"live\"] }\n  label = \"renamed\""),
+			ConfigPlanChecks: plan(plancheck.ExpectResourceAction(addr, plancheck.ResourceActionUpdate)),
+		},
+		{Config: config(`{ publish = ["live"], subscribe = [""] }`), ConfigPlanChecks: plan(plancheck.ExpectResourceAction(addr, plancheck.ResourceActionReplace))},
+		{Config: config(`null`), ConfigPlanChecks: plan(plancheck.ExpectResourceAction(addr, plancheck.ResourceActionReplace))},
+	}})
+	want := []string{
+		`{"algorithm":"ES256","custody":"client","label":"","scope":{"publish":["live","live/cam"],"subscribe":[]}}`,
+		`{"algorithm":"ES256","custody":"client","label":"","scope":{"publish":["live"],"subscribe":[""]}}`,
+		`{"algorithm":"ES256","custody":"client","label":""}`,
+	}
+	mock.checkBodies("POST /v1/projects/p1/keys", want...)
+}
+
+func TestSigningKeyScopeRequiresReplace(t *testing.T) {
+	s := resourceSchema(t, &signingKeyResource{})
+	set := func(values ...attr.Value) types.Set { return types.SetValueMust(types.StringType, values) }
+	scope := func(publish, subscribe types.Set) types.Object {
+		return types.ObjectValueMust(signingKeyScopeType(), map[string]attr.Value{"publish": publish, "subscribe": subscribe})
+	}
+	none, all, live := set(), set(types.StringValue("")), set(types.StringValue("live"))
+	unknownSet, unknownElement := types.SetUnknown(types.StringType), set(types.StringUnknown())
+	for _, tc := range []struct {
+		name        string
+		state, plan types.Object
+		replace     bool
+	}{
+		{"same", scope(live, none), scope(live, none), false},
+		{"equivalent", scope(set(types.StringValue("live"), types.StringValue("live/cam")), none), scope(live, none), false},
+		{"wider", scope(live, none), scope(all, none), true},
+		{"moved", scope(live, none), scope(none, live), true},
+		{"added", signingKeyScopeNull(), scope(live, none), true},
+		{"removed", scope(live, none), signingKeyScopeNull(), true},
+		{"unknown scope", scope(live, none), types.ObjectUnknown(signingKeyScopeType()), true},
+		{"unknown publish", scope(none, live), scope(unknownSet, live), true},
+		{"unknown subscribe", scope(live, none), scope(live, unknownSet), true},
+		{"unknown publish element", scope(all, none), scope(unknownElement, none), true},
+		{"unknown subscribe element", scope(none, all), scope(none, unknownElement), true},
+		{"null element", scope(all, none), scope(set(types.StringNull()), none), true},
+		{"unknown covered element", scope(all, none), scope(set(types.StringValue(""), types.StringUnknown()), none), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := planmodifier.ObjectRequest{State: nullResourceState(t, s), Plan: nullResourcePlan(t, s), StateValue: tc.state, PlanValue: tc.plan}
+			resp := planmodifier.ObjectResponse{PlanValue: tc.plan}
+			signingKeyScopeRequiresReplace{}.PlanModifyObject(t.Context(), req, &resp)
+			want := tc.state
+			if tc.replace {
+				want = tc.plan
+			}
+			if resp.RequiresReplace != tc.replace || !resp.PlanValue.Equal(want) {
+				t.Fatalf("replace = %t, plan = %v", resp.RequiresReplace, resp.PlanValue)
+			}
+		})
+	}
+}
+
+func TestSigningKeyStateScope(t *testing.T) {
+	live := signingKeyScopeValue([]string{"live"}, nil)
+	for _, tc := range []struct {
+		name, jwk string
+		custody   types.String
+		want      types.Object
+	}{
+		{"absent", `{"kty":"EC"}`, types.StringValue("client"), signingKeyScopeNull()},
+		{"root only", `{"kty":"EC","scope":{"root":"p1"}}`, types.StringValue("client"), signingKeyScopeNull()},
+		{"publish", `{"kty":"EC","scope":{"root":"p1","publish":["live"]}}`, types.StringValue("client"), live},
+		{"put", `{"kty":"EC","scope":{"root":"p1","put":["live"]}}`, types.StringValue("client"), live},
+		// Imported keys stay adoptable through public_key, which conflicts with scope.
+		{"imported", `{"kty":"EC","scope":{"root":"p1","publish":["live"]}}`, types.StringNull(), signingKeyScopeNull()},
+	} {
+		key := existingKey()
+		key.PublicKey = json.RawMessage(tc.jwk)
+		m := signingKeyModel{Custody: tc.custody}
+		keyState(&m, &key)
+		if !m.Scope.Equal(tc.want) {
+			t.Errorf("%s: scope = %v, want %v", tc.name, m.Scope, tc.want)
+		}
+	}
+}
+
+func TestEquivalentJWKScope(t *testing.T) {
+	const live = `{"root":"p1","publish":["live"]}`
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{`null`, `null`, true},
+		{live, live, true},
+		{live, `{"root":"p1","publish":["live/cam","live"],"subscribe":[]}`, true},
+		{live, `{"root":"p1","publish":["live/**"]}`, true},
+		{live, `{"publish":["p1/live"]}`, true},
+		{live, `{"root":"p1","put":["live"]}`, true},
+		{`{"root":"p1","publish":["**"]}`, `{"root":"p1","publish":[""]}`, true},
+		{live, `null`, false},
+		{live, `{"publish":["live"]}`, false},
+		{live, `{"root":"p2","publish":["live"]}`, false},
+		{live, `{"root":"p1","publish":[""]}`, false},
+		{live, `{"root":"p1","subscribe":["live"]}`, false},
+		{live, `{"root":"p1","publish":["live"],"push":["live"]}`, false},
+		{`null`, `{"root":"p1"}`, false},
+		{`null`, `{"root":"p1","listen":["live"]}`, false},
+		// The API refuses these, so they match nothing else.
+		{live, `{"root":"p1","put":["live"],"subscribe":[]}`, false},
+		{live, `{"root":"p1","publish":["live"],"future":[]}`, false},
+		{live, `{"root":"p1","publish":["live","live/*/cam"]}`, false},
+		{live, `{"root":"p1","publish":["live"],"subscribe":null}`, false},
+		{live, `{"root":"p1","publish":["live",1]}`, false},
+		{live, `{"root":1,"publish":["p1/live"]}`, false},
+		{live, `"live"`, false},
+	} {
+		var a, b any
+		if err := json.Unmarshal([]byte(tc.a), &a); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(tc.b), &b); err != nil {
+			t.Fatal(err)
+		}
+		if equivalentJWKScope(a, b) != tc.want || equivalentJWKScope(b, a) != tc.want {
+			t.Errorf("equivalence of %s and %s is not %t in both directions", tc.a, tc.b, tc.want)
+		}
+	}
+}
+
+func TestSigningKeyScopedAdoption(t *testing.T) {
+	api, server := newMockV1(t)
+	jwk := func(scope string) string {
+		return `{"kty":"EC","alg":"ES256","crv":"P-256","x":"x","y":"y"` + scope + `}`
+	}
+	key := existingKey()
+	key.PublicKey = json.RawMessage(jwk(`,"kid":"k1","scope":{"root":"p1","publish":["live"]}`))
+	api.keys["k1"] = key
+
+	const addr = "kixel_signing_key.test"
+	config := func(scope string) string {
+		return signingKeyConfig(server.URL, fmt.Sprintf("public_key = %q", jwk(scope)))
+	}
+	matching := config(`,"scope":{"root":"p1","put":["live","live/cam"]}`)
+	action := func(action plancheck.ResourceActionType) []plancheck.PlanCheck {
+		return []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, action)}
+	}
+	replace := resource.ConfigPlanChecks{PostApplyPreRefresh: action(plancheck.ResourceActionReplace)}
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{ResourceName: addr, ImportState: true, ImportStatePersist: true, ImportStateId: "p1/k1", Config: matching},
+		{Config: config(""), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: replace},
+		{Config: config(`,"scope":{"root":"p1","publish":["other"]}`), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: replace},
+		{Config: matching, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: action(plancheck.ResourceActionUpdate)}},
+		{Config: matching, PlanOnly: true, PreConfig: func() {
+			for _, route := range api.routes() {
+				if route != "GET /v1/projects/p1/keys/k1" {
+					t.Errorf("unexpected API call during adoption: %s", route)
+				}
+			}
+		}},
+		{Config: config(`,"scope":{"root":"p1","publish":["live"]}`), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+		{Config: config(""), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: replace},
+	}})
+}
+
+func TestSigningKeyTrimsImportedJWK(t *testing.T) {
+	mock, server := newMockV1(t)
+	jwk := base64.RawURLEncoding.EncodeToString([]byte(`{"kty":"EC","alg":"ES256","crv":"P-256","x":"x","y":"y"}`))
+	unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{
+			Config: signingKeyConfig(server.URL, fmt.Sprintf("public_key = %q", jwk+"\n")),
+			Check:  resource.TestCheckResourceAttr("kixel_signing_key.test", "public_key", jwk+"\n"),
+		},
+		{Config: signingKeyConfig(server.URL, fmt.Sprintf("public_key = %q", jwk)), PlanOnly: true},
+	}})
+	mock.checkBodies("POST /v1/projects/p1/keys/import", fmt.Sprintf(`{"jwk":%q,"label":""}`, jwk))
+}
+
+func TestSigningKeyMissingID(t *testing.T) {
+	for name, attributes := range map[string]string{
+		"api":    "algorithm = \"ES256\"\n  custody = \"api\"\n  enabled = false",
+		"client": "algorithm = \"ES256\"\n  custody = \"client\"",
+		"import": `public_key = "{\"kty\":\"EC\",\"x\":\"x\"}"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			mock, server := newMockV1(t)
+			route := "POST /v1/projects/p1/keys"
+			if name == "import" {
+				route += "/import"
+			}
+			key := existingKey()
+			key.ID = ""
+			mock.inject(route, jsonReply(201, key))
+			unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+				{Config: signingKeyConfig(server.URL, attributes), ExpectError: regexp.MustCompile(`(?s)omitted\s+the\s+new\s+key's\s+ID.*manually`)},
+			}})
+			if !slices.Equal(mock.routes(), []string{route}) {
+				t.Errorf("calls after a missing ID: %v", mock.routes())
+			}
+		})
+	}
+}
+
+// A failed state write must stop Create before it disables the key.
+func TestSigningKeyCreateStopsOnStateError(t *testing.T) {
+	mock, server := newMockV1(t)
+	c, err := client.New(server.URL+"/v1", "kixel_test", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &signingKeyResource{client: c}
+	s := resourceSchema(t, r)
+	plan := nullResourcePlan(t, s)
+	for name, value := range map[string]any{"project_id": "p1", "algorithm": "ES256", "custody": "api", "label": "", "enabled": false} {
+		if d := plan.SetAttribute(t.Context(), path.Root(name), value); d.HasError() {
+			t.Fatal(d)
+		}
+	}
+	// A state with another resource's schema refuses the key.
+	resp := frameworkresource.CreateResponse{State: nullResourceState(t, resourceSchema(t, newWebhookResource()))}
+	r.Create(t.Context(), frameworkresource.CreateRequest{Plan: plan}, &resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("state write succeeded")
+	}
+	if !slices.Equal(mock.routes(), []string{"POST /v1/projects/p1/keys"}) {
+		t.Errorf("calls after a failed state write: %v", mock.routes())
 	}
 }

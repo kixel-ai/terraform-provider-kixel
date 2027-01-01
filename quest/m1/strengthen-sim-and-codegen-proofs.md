@@ -71,7 +71,3 @@ Implementation:
 Verification: `just ci` passes on both Terraform and OpenTofu, `go test -race ./...`
 passes in both root and `tools/`, and `TestLifecycleSimulation` passes across
 `KIXEL_SIM_SEED=1`, `2`, and `3`.
-
-## Required
-
-- [Harden signing key scope, custody, and JWK handling](/quest/m0/harden-signing-key-scope-and-custody.md) - adds semantic `scope` equivalence and `public_key` whitespace trimming required for `simKey` scope respelling and `custody = "client"` simulation to pass
