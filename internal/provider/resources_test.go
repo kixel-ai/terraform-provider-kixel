@@ -300,8 +300,9 @@ func publicJWK(t *testing.T) string {
 }
 
 func TestAccSigningKey(t *testing.T) {
-	project, jwk := testProjectName(), publicJWK(t)
-	config := func(enabled bool) string {
+	// The moq CLI writes base64url key files that end in a newline.
+	project, jwk := testProjectName(), base64.RawURLEncoding.EncodeToString([]byte(publicJWK(t)))+"\n"
+	config := func(enabled bool, publish string) string {
 		return fmt.Sprintf(`
 resource "kixel_project" "test" {
   name = %q
@@ -319,21 +320,21 @@ resource "kixel_signing_key" "pair" {
   project_id = kixel_project.test.id
   algorithm  = "ES256"
   custody   = "client"
-  scope     = { publish = ["live"] }
+  scope     = { publish = %s }
 }
 
 resource "kixel_signing_key" "imported" {
   project_id = kixel_project.test.id
   public_key = %q
 }
-`, project, enabled, jwk)
+`, project, enabled, publish, jwk)
 	}
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { preCheck(t) },
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
 			{
-				Config: config(true),
+				Config: config(true, `["live", "live/cam"]`),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("kixel_signing_key.hmac", "key_type", "symmetric"),
 					resource.TestCheckResourceAttr("kixel_signing_key.hmac", "enabled", "true"),
@@ -367,7 +368,12 @@ resource "kixel_signing_key" "imported" {
 				ImportStateVerifyIgnore: []string{"public_key"},
 			},
 			{
-				Config: config(false),
+				// An equivalent scope must not replace the key.
+				Config:           config(true, `["live"]`),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+			},
+			{
+				Config: config(false, `["live"]`),
 				Check:  resource.TestCheckResourceAttr("kixel_signing_key.hmac", "enabled", "false"),
 			},
 		},

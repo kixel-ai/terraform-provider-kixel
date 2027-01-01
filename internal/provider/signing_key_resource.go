@@ -16,7 +16,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
@@ -78,12 +77,12 @@ func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Validators:    []validator.String{stringvalidator.ExactlyOneOf(path.MatchRoot("public_key")), stringvalidator.AlsoRequires(path.MatchRoot("custody"))},
 			},
 			"custody": schema.StringAttribute{MarkdownDescription: "Private-key custody for generated keys. `api` keeps the private key on Kixel and `client` returns it once for local signing. Changing this replaces the key.", Optional: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}, Validators: []validator.String{stringvalidator.AlsoRequires(path.MatchRoot("algorithm")), stringvalidator.ConflictsWith(path.MatchRoot("public_key"))}},
-			"scope": schema.SingleNestedAttribute{MarkdownDescription: "Optional project-relative publish and subscribe prefixes for generated keys. Changing this replaces the key.", Optional: true, PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplace()}, Validators: []validator.Object{objectvalidator.ConflictsWith(path.MatchRoot("public_key"))}, Attributes: map[string]schema.Attribute{
+			"scope": schema.SingleNestedAttribute{MarkdownDescription: "Optional project-relative publish and subscribe prefixes for generated keys. Changing what it grants replaces the key, while an equivalent edit, such as removing `live/cam` beside `live`, does not.", Optional: true, PlanModifiers: []planmodifier.Object{signingKeyScopeRequiresReplace{}}, Validators: []validator.Object{objectvalidator.ConflictsWith(path.MatchRoot("public_key"))}, Attributes: map[string]schema.Attribute{
 				"publish":   schema.SetAttribute{MarkdownDescription: "Prefixes the key may publish to. An empty string covers the whole project. An omitted direction grants nothing.", ElementType: types.StringType, Optional: true, Computed: true, Default: setdefault.StaticValue(stringSet(nil))},
 				"subscribe": schema.SetAttribute{MarkdownDescription: "Prefixes the key may subscribe to. An empty string covers the whole project. An omitted direction grants nothing.", ElementType: types.StringType, Optional: true, Computed: true, Default: setdefault.StaticValue(stringSet(nil))},
 			}},
 			"public_key": schema.StringAttribute{
-				MarkdownDescription: "Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Switching from a generated key replaces it. After import, only a JWK matching the existing asymmetric key can be adopted in place. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while semantically equivalent JSON or base64url formatting avoids replacement.",
+				MarkdownDescription: "Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Switching from a generated key replaces it. After import, only a JWK matching the existing asymmetric key and its `scope` can be adopted in place. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while semantically equivalent JSON or base64url formatting avoids replacement.",
 				Optional:            true,
 				PlanModifiers:       []planmodifier.String{jsonEquivalentPlanModifier{}},
 				Validators:          []validator.String{publicJWKValidator{}, stringvalidator.ExactlyOneOf(path.MatchRoot("algorithm"))},
@@ -165,18 +164,20 @@ func (r *signingKeyResource) Create(ctx context.Context, req resource.CreateRequ
 		}
 		err = r.client.CreateKey(ctx, pid, body, &key)
 	} else {
-		body := client.ImportInput{Jwk: plan.PublicKey.ValueString(), Label: plan.Label.ValueStringPointer()}
+		body := client.ImportInput{Jwk: strings.TrimSpace(plan.PublicKey.ValueString()), Label: plan.Label.ValueStringPointer()}
 		err = r.client.ImportKey(ctx, pid, body, &key)
 	}
 	if err != nil {
 		resp.Diagnostics.AddError("Creating signing key", err.Error())
 		return
 	}
+	if key.ID == "" {
+		resp.Diagnostics.AddError("Creating signing key", "The API omitted the new key's ID, so it cannot be managed or cleaned up. Find and delete the key manually.")
+		return
+	}
 	if plan.PublicKey.IsNull() && plan.Custody.ValueString() == "client" && (key.PrivateKey == nil || *key.PrivateKey == "") {
 		detail := fmt.Sprintf("The API returned an empty private key for generated signing key %q.", key.ID)
-		if key.ID == "" {
-			detail += " The API also omitted the key ID, so cleanup was impossible."
-		} else if err := r.client.DeleteKey(ctx, pid, key.ID); err != nil && !client.IsNotFound(err) {
+		if err := r.client.DeleteKey(ctx, pid, key.ID); err != nil && !client.IsNotFound(err) {
 			detail += fmt.Sprintf(" Cleanup failed. Delete the key manually. API error: %v", err)
 		} else {
 			detail += " The key was deleted."
@@ -193,6 +194,9 @@ func (r *signingKeyResource) Create(ctx context.Context, req resource.CreateRequ
 	if disable {
 		// Keys are always created enabled. Record this one before disabling it.
 		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 		resp.Diagnostics.Append(r.updateKey(ctx, &plan, client.KeyPatch{Enabled: client.Set(false)})...)
 		if resp.Diagnostics.HasError() {
 			return
@@ -342,6 +346,7 @@ func keyState(m *signingKeyModel, key *client.SigningKey) {
 				Get       []string `json:"get"`
 			} `json:"scope"`
 		}
+		decoded := signingKeyScopeNull()
 		if json.Unmarshal(key.PublicKey, &jwk) == nil && jwk.Scope != nil {
 			publish, subscribe := jwk.Scope.Publish, jwk.Scope.Subscribe
 			if len(publish) == 0 {
@@ -350,12 +355,12 @@ func keyState(m *signingKeyModel, key *client.SigningKey) {
 			if len(subscribe) == 0 {
 				subscribe = jwk.Scope.Get
 			}
-			decoded := signingKeyScopeValue(normalizeSigningScope(publish), normalizeSigningScope(subscribe))
-			if m.Scope.IsNull() || !signingKeyScopeEqual(m.Scope, decoded) {
-				m.Scope = decoded
+			if len(publish)+len(subscribe) > 0 {
+				decoded = signingKeyScopeValue(normalizeSigningScope(publish), normalizeSigningScope(subscribe))
 			}
-		} else {
-			m.Scope = signingKeyScopeNull()
+		}
+		if !signingKeyScopeEqual(m.Scope, decoded) {
+			m.Scope = decoded
 		}
 	} else {
 		m.Scope = signingKeyScopeNull()
@@ -382,6 +387,43 @@ func signingKeyScopeEqual(a, b types.Object) bool {
 	}
 	return true
 }
+
+// signingKeyScopeRequiresReplace keeps the state's spelling of an unchanged
+// grant and replaces the key for any other change.
+type signingKeyScopeRequiresReplace struct{}
+
+func (signingKeyScopeRequiresReplace) Description(context.Context) string {
+	return "replaces the key when its scope grants something else, not when it is respelled"
+}
+func (m signingKeyScopeRequiresReplace) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+func (signingKeyScopeRequiresReplace) PlanModifyObject(_ context.Context, req planmodifier.ObjectRequest, resp *planmodifier.ObjectResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || req.PlanValue.Equal(req.StateValue) {
+		return
+	}
+	if signingKeyScopeKnown(req.StateValue) && signingKeyScopeKnown(req.PlanValue) && signingKeyScopeEqual(req.StateValue, req.PlanValue) {
+		resp.PlanValue = req.StateValue
+		return
+	}
+	resp.RequiresReplace = true
+}
+
+// signingKeyScopeKnown reports whether every prefix is known. An unknown set or
+// element would otherwise read as no prefixes or as the whole project.
+func signingKeyScopeKnown(scope types.Object) bool {
+	if scope.IsUnknown() {
+		return false
+	}
+	for _, value := range scope.Attributes() {
+		set, ok := value.(types.Set)
+		if !ok || set.IsUnknown() || slices.ContainsFunc(set.Elements(), attr.Value.IsUnknown) {
+			return false
+		}
+	}
+	return true
+}
+
 func scopeStrings(set types.Set) []string {
 	values := set.Elements()
 	out := make([]string, 0, len(values))
@@ -393,14 +435,24 @@ func scopeStrings(set types.Set) []string {
 	return out
 }
 
+// stripSubtree reads a subtree pattern as the prefix it names, as the API does:
+// "live/**" is "live" and "**" is the whole project. It returns any other
+// wildcard unchanged, because the API refuses it.
+func stripSubtree(value string) string {
+	if value == "**" {
+		return ""
+	}
+	if head, ok := strings.CutSuffix(value, "/**"); ok && head != "" && !strings.Contains(head, "*") {
+		return head
+	}
+	return value
+}
+
+// normalizeSigningScope returns the sorted minimal prefixes granting the same paths.
 func normalizeSigningScope(values []string) []string {
 	normalized := make([]string, 0, len(values))
 	for _, value := range values {
-		value = strings.TrimSuffix(value, "/**")
-		if value == "**" {
-			value = ""
-		}
-		normalized = append(normalized, value)
+		normalized = append(normalized, stripSubtree(value))
 	}
 	slices.Sort(normalized)
 	var out []string

@@ -1,15 +1,19 @@
 package provider
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"maps"
+	"math/rand/v2"
 	"net/url"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -22,6 +26,8 @@ func FuzzParsePublicJWK(f *testing.F) {
 		`{"kty":"oct","k":"secret"}`,
 		`{"kty":"EC","\u0064":"secret"}`,
 		`{"kty":"oct","kty":"RSA","n":"n","e":"AQAB","oth":[]}`,
+		`{"kty":"oct","kty":"EC","crv":"P-256","x":"x","y":"y"}`,
+		`{"kty":"EC","x":"x","\u0078":"y"}`,
 		`{"kty":"OKP","crv":"Ed25519","x":"x"} {"k":1}`,
 		"null", "[]", "{}", "e30", "\x00", `{"kty":1}`,
 	} {
@@ -56,6 +62,25 @@ func FuzzParsePublicJWK(f *testing.F) {
 			}
 		}
 
+		// Repeating any member must reject the key, whatever its value or spelling.
+		for name := range key {
+			quoted, err := json.Marshal(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			escaped := `"`
+			for _, unit := range utf16.Encode([]rune(name)) {
+				escaped += fmt.Sprintf(`\u%04x`, unit)
+			}
+			for _, again := range []string{string(quoted), escaped + `"`} {
+				for _, bad := range []string{"{" + again + `:"oct",` + string(compact[1:]), string(compact[:len(compact)-1]) + "," + again + ":null}"} {
+					if _, err := parsePublicJWK(bad); err == nil || !strings.Contains(err.Error(), "repeats") {
+						t.Fatalf("parsePublicJWK(%q) = %v, want a repeated parameter", bad, err)
+					}
+				}
+			}
+		}
+
 		// Adding private material to any accepted key must reject it.
 		if !slices.Contains(privateJWKFields, field) {
 			field = privateJWKFields[len(field)%len(privateJWKFields)]
@@ -86,6 +111,9 @@ func checkPublicJWK(t *testing.T, raw string, key map[string]any) {
 			t.Fatalf("accepted %q: %v", raw, err)
 		}
 	}
+	if bytes.Count(data, []byte(`"kty":`)) > 1 && !bytes.ContainsAny(data[1:], "{[\\") {
+		t.Fatalf("accepted repeated kty in %q", raw)
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		t.Fatalf("accepted %q: %v", raw, err)
@@ -99,6 +127,83 @@ func checkPublicJWK(t *testing.T, raw string, key map[string]any) {
 	if json.Unmarshal(fields["kty"], &kty) != nil || kty == "" || kty == "oct" || key["kty"] != kty {
 		t.Fatalf("accepted kty %q in %q", fields["kty"], raw)
 	}
+}
+
+func FuzzNormalizeSigningScope(f *testing.F) {
+	f.Add("live\nlive/cam\nlively", "live/cam/1", uint64(1))
+	f.Add("**\nlive/**", "anything", uint64(2))
+	f.Add("a/**/**\n/**\n*/**", "a/b", uint64(3))
+	f.Add("b\na-b\na/b\na", "", uint64(4))
+	f.Fuzz(func(t *testing.T, lines, probe string, seed uint64) {
+		var in []string
+		if lines != "" {
+			in = strings.Split(lines, "\n")
+		}
+		if len(in) > 20 { // The API's limit per direction.
+			in = in[:20]
+		}
+		// The independent definition: a path is granted by itself or by a parent.
+		grants := func(prefixes []string, path string) bool {
+			for {
+				if slices.Contains(prefixes, path) {
+					return true
+				}
+				if path == "" {
+					return false
+				}
+				path = path[:max(strings.LastIndex(path, "/"), 0)]
+			}
+		}
+		norm := normalizeSigningScope(in)
+		if again := normalizeSigningScope(norm); !slices.Equal(again, norm) {
+			t.Fatalf("normalizing %q again gave %q", norm, again)
+		}
+
+		rng := rand.New(rand.NewPCG(seed, 0))
+		shuffled := slices.Concat(in, in)
+		rng.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
+		if got := normalizeSigningScope(shuffled); !slices.Equal(got, norm) {
+			t.Fatalf("%q normalized to %q, but %q to %q", in, norm, shuffled, got)
+		}
+
+		// Spelling each plain prefix as its subtree pattern changes nothing.
+		var plain, patterns []string
+		for _, prefix := range in {
+			if !strings.Contains(prefix, "*") {
+				plain = append(plain, prefix)
+				patterns = append(patterns, strings.TrimPrefix(prefix+"/**", "/"))
+			}
+		}
+		if got, want := normalizeSigningScope(patterns), normalizeSigningScope(plain); !slices.Equal(got, want) {
+			t.Fatalf("patterns %q normalized to %q, want %q", patterns, got, want)
+		}
+
+		// The result is minimal and grants exactly what the input did.
+		for i, prefix := range norm {
+			if grants(slices.Delete(slices.Clone(norm), i, i+1), prefix) {
+				t.Fatalf("%q in %q is redundant", prefix, norm)
+			}
+		}
+		minimal := normalizeSigningScope(plain)
+		for _, path := range append(slices.Clone(plain), probe) {
+			if grants(plain, path) != grants(minimal, path) {
+				t.Fatalf("%q and %q disagree on %q", plain, minimal, path)
+			}
+		}
+
+		// Object equality follows, and keeps the directions apart.
+		scope := signingKeyScopeValue(in, nil)
+		if !signingKeyScopeEqual(scope, signingKeyScopeValue(shuffled, nil)) || !signingKeyScopeEqual(signingKeyScopeValue(norm, nil), scope) {
+			t.Fatalf("scope %q differs from its respelling", in)
+		}
+		if signingKeyScopeEqual(scope, signingKeyScopeValue(nil, in)) != (len(in) == 0) {
+			t.Fatalf("publish and subscribe of %q compare equal", in)
+		}
+		wider := signingKeyScopeValue(append(slices.Clone(plain), probe), nil)
+		if !strings.Contains(probe, "*") && signingKeyScopeEqual(signingKeyScopeValue(plain, nil), wider) != grants(plain, probe) {
+			t.Fatalf("adding %q to %q compares wrong", probe, plain)
+		}
+	})
 }
 
 func FuzzEquivalentPublicJWK(f *testing.F) {
