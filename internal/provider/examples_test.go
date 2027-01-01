@@ -51,7 +51,7 @@ func TestExamples(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mock, server := newMockV1(t)
 			// The data source example reads a project that already exists.
-			mock.project = client.Project{ID: "p123example", Name: "example", Org: "org-test", Role: "owner", CreatedAt: createdAt}
+			mock.lookupProject = client.Project{ID: "p123example", Name: "Existing", Org: "org-test", Role: "owner", CreatedAt: createdAt}
 
 			var source strings.Builder
 			for _, file := range tc.files {
@@ -98,7 +98,7 @@ func TestExamples(t *testing.T) {
 						return fmt.Errorf("%s has no applied example", kind)
 					}
 				}
-				return nil
+				return resource.TestCheckResourceAttr("data.kixel_project.example", "name", "Existing")(state)
 			}
 			replan.PlanOnly = true
 			replan.ConfigPlanChecks = resource.ConfigPlanChecks{
