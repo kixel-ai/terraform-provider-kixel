@@ -14,6 +14,10 @@ import (
 	providerschema "github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 
 	kixel "github.com/kixel-ai/terraform-provider-kixel/internal/provider"
 )
@@ -78,6 +82,30 @@ func TestRender(t *testing.T) {
 		if !strings.Contains(out, line) {
 			t.Errorf("missing %q", line)
 		}
+	}
+}
+
+func TestReplaces(t *testing.T) {
+	nested := map[string]resourceschema.Attribute{"name": resourceschema.StringAttribute{Optional: true}}
+	for _, tc := range []struct {
+		name string
+		attr resourceschema.Attribute
+		want bool
+	}{
+		{"bool replacement", resourceschema.BoolAttribute{Optional: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.RequiresReplace()}}, true},
+		{"bool state", resourceschema.BoolAttribute{Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}}, false},
+		{"int64 replacement", resourceschema.Int64Attribute{Optional: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()}}, true},
+		{"int64 state", resourceschema.Int64Attribute{Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}}, false},
+		{"object replacement", resourceschema.SingleNestedAttribute{Optional: true, Attributes: nested, PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplace()}}, true},
+		{"object state", resourceschema.SingleNestedAttribute{Computed: true, Attributes: nested, PlanModifiers: []planmodifier.Object{objectplanmodifier.UseStateForUnknown()}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := resourceschema.Schema{Attributes: map[string]resourceschema.Attribute{"test": tc.attr}}
+			got, err := replaces(t.Context(), s, tc.attr)
+			if err != nil || got != tc.want {
+				t.Fatalf("replaces = %v, %v, want %v", got, err, tc.want)
+			}
+		})
 	}
 }
 

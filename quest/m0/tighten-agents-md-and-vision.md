@@ -32,8 +32,7 @@ possible:
   - Missing-tool `nix develop` caveats across `just` recipes → automatic Nix
     shell entry in `justfile` (landed).
   - Post-commit secret cleanup, independent `mockV1` normalizers, and semantic
-    equality under respelling → `TestLifecycleSimulation` +
-    [strengthen-sim-and-codegen-proofs.md](/quest/m1/strengthen-sim-and-codegen-proofs.md).
+    equality under respelling → `TestLifecycleSimulation` (PR #107).
 - **Why strip the rest:**
   - `AGENTS.md` was edited 10 times in 6 days largely due to hardcoded CI
     environment/secret names (`acceptance`, `KIXEL_WTF_TOKEN`, `acceptance-org`,
@@ -91,4 +90,3 @@ passes via `.githooks/pre-push` with zero drift.
 ## Related
 
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - updates `AGENTS.md`'s pre-1.0 rule after `v0.1.0` ships
-- [Strengthen lifecycle simulator, mock fidelity, and generator proofs](/quest/m1/strengthen-sim-and-codegen-proofs.md) - complements the `m0` mechanical guards with simulator and mock fidelity proofs
