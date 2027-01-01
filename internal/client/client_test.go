@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 	"unicode/utf8"
@@ -123,7 +124,8 @@ func TestRetries(t *testing.T) {
 		{"get gives up after the budget", request{Method: http.MethodGet}, []int{503}, nil, 6, false},
 		{"404 is permanent", request{Method: http.MethodGet}, []int{404}, nil, 1, false},
 		{"501 is permanent", request{Method: http.MethodGet}, []int{501}, nil, 1, false},
-		{"patch does not retry an ambiguous 503", request{Method: http.MethodPatch, Body: map[string]any{}}, []int{503, 200}, nil, 1, false},
+		{"repeatable patch retries an ambiguous 503", request{Method: http.MethodPatch, Safe: true}, []int{503, 200}, nil, 2, true},
+		{"unsafe patch does not retry an ambiguous 503", request{Method: http.MethodPatch, Body: map[string]any{}}, []int{503, 200}, nil, 1, false},
 		{"unkeyed PUT does not retry", request{Method: http.MethodPut}, []int{503, 200}, []string{"unavailable"}, 1, false},
 		{"keyed PUT retries", request{Method: http.MethodPut, IdempotencyKey: "k"}, []int{503, 201}, nil, 2, true},
 		{"repeatable PUT retries", request{Method: http.MethodPut, Safe: true}, []int{503, 200}, nil, 2, true},
@@ -153,6 +155,31 @@ func TestRetries(t *testing.T) {
 	}
 }
 
+// Check every combination against the documented contract, written as sets
+// rather than as the implementation's branches.
+func TestRetryContract(t *testing.T) {
+	always := []string{"429", "409 held"}
+	patch := []string{"503 unavailable"}
+	never := []int{http.StatusNotImplemented, http.StatusHTTPVersionNotSupported}
+	methods := []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
+	for _, method := range methods {
+		for status := 400; status < 600; status++ {
+			for _, code := range []string{"unknown", "unavailable", "held", "internal_error"} {
+				for _, safe := range []bool{false, true} {
+					key := strconv.Itoa(status)
+					want := slices.Contains(always, key) || slices.Contains(always, key+" "+code)
+					want = want || method == http.MethodPatch && slices.Contains(patch, key+" "+code)
+					transient := status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooEarly
+					want = want || safe && transient && !slices.Contains(never, status)
+					if got := retryable(method, status, code, safe); got != want {
+						t.Errorf("retryable(%s, %d, %s, safe %t) = %t, want %t", method, status, code, safe, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestIdempotencyKeyIsStableAndVisibleASCII(t *testing.T) {
 	s := &server{statuses: []int{503, 503, 201}}
 	c := testClient(t, s)
@@ -168,19 +195,39 @@ func TestIdempotencyKeyIsStableAndVisibleASCII(t *testing.T) {
 }
 
 func TestRetryAfterBeyondBudgetIsReturned(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Retry-After", "60")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(`{"code":"rate_limited","message":"slow down"}`))
-	}))
-	t.Cleanup(ts.Close)
-	c, err := New(ts.URL+"/v1", "kixel_test", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = c.do(t.Context(), request{Method: http.MethodGet, Path: "/projects"})
-	if !HasCode(err, "rate_limited") {
-		t.Fatalf("err = %v, want the rate_limited refusal without waiting", err)
+	for _, tc := range []struct {
+		header string
+		shown  bool
+	}{
+		{"60", true},
+		{"9223372037", false},
+		{"18446744073709551616", false},
+		{"Fri, 31 Dec 9999 23:59:59 GMT", false},
+	} {
+		t.Run(tc.header, func(t *testing.T) {
+			calls := 0
+			c, err := New(DefaultEndpoint, "kixel_test", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.baseWait = 0
+			var body io.Reader
+			c.http.Transport = transport(func(*http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {tc.header}}, Body: io.NopCloser(body)}, nil
+			})
+			body = strings.NewReader(`{"code":"rate_limited","message":"slow down"}`)
+			err = c.do(t.Context(), request{Method: http.MethodGet, Path: "/projects"})
+			if !HasCode(err, "rate_limited") || calls != 1 || strings.Contains(err.Error(), "retry after") != tc.shown {
+				t.Fatalf("err = %v after %d calls, want an immediate refusal", err, calls)
+			}
+			// The header also counts when the response body is cut short.
+			calls, body = 0, iotest.ErrReader(io.ErrUnexpectedEOF)
+			err = c.do(t.Context(), request{Method: http.MethodGet, Path: "/projects"})
+			if !errors.Is(err, io.ErrUnexpectedEOF) || calls != 1 {
+				t.Fatalf("err = %v after %d calls, want an immediate failure", err, calls)
+			}
+		})
 	}
 }
 
@@ -255,6 +302,37 @@ func TestRedirectsAreRefused(t *testing.T) {
 	}
 }
 
+func TestRedirectLocations(t *testing.T) {
+	for _, tc := range []struct{ name, location, want string }{
+		{"missing", "", "redirect to (missing Location) refused"},
+		{"unparseable", "https://user:hunter2@example.test/%zz?kixel_test", "redirect to (invalid Location) refused"},
+		{"opaque", "https:user:hunter2@example.test/kixel_test", "redirect to (invalid Location) refused"},
+		{"relative", "/login", "redirect to https://api.kixel.ai/login refused"},
+		{"escaped token", "https://example.test/kixel%5Ftest", "https://example.test/[REDACTED] refused"},
+		{"split token", "https://example.test/kixel_%00te%C2%80st", "https://example.test/[REDACTED] refused"},
+		{"oversized", "https://example.test/" + strings.Repeat("a", 1<<20), "aaa… refused"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := New(DefaultEndpoint, "kixel_test", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			c.http.Transport = transport(func(*http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {tc.location}}, Body: http.NoBody}, nil
+			})
+			err = c.do(t.Context(), request{Method: http.MethodGet, Path: "/projects"})
+			if !HasCode(err, "redirect") || !strings.Contains(err.Error(), tc.want) || calls != 1 {
+				t.Fatalf("err = %v after %d calls, want %q", err, calls, tc.want)
+			}
+			if len(err.Error()) > 600 || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "kixel_test") {
+				t.Fatalf("unsafe redirect error: %v", err)
+			}
+		})
+	}
+}
+
 func TestEmptySuccessBodyRequiresOutput(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusNoContent} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
@@ -309,6 +387,39 @@ func TestErrorDiagnosticsScrubAndTruncateToken(t *testing.T) {
 	}
 }
 
+func TestErrorEnvelopeIsSanitized(t *testing.T) {
+	const token = "kixel_secret"
+	huge := strings.Repeat("é", 2<<20)
+	for _, tc := range []struct{ name, raw, want string }{
+		{"token", "a " + token + " b", "a [REDACTED] b"},
+		{"split by NUL", "kixel_se\x00cret", "[REDACTED]"},
+		{"split by newlines and zero-width space", "kixel_\r\nsec\u200bret", "[REDACTED]"},
+		{"control characters", "a\x1b[31m\nb", "a\uFFFD[31m b"},
+		{"oversized", huge, huge[:508] + "…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			envelope, err := json.Marshal(map[string]string{"code": tc.raw, "message": tc.raw})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for body, wantCode := range map[string]string{string(envelope): tc.want, tc.raw: "unknown"} {
+				c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = io.WriteString(w, body)
+				}))
+				c.token = token
+				var apiErr *Error
+				if err := c.do(t.Context(), request{Method: http.MethodGet, Path: "/projects"}); !errors.As(err, &apiErr) {
+					t.Fatalf("err = %v, want API error", err)
+				}
+				if apiErr.Code != wantCode || apiErr.Message != tc.want {
+					t.Errorf("code = %q, message = %q, want %q, %q", apiErr.Code, apiErr.Message, wantCode, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestEndpointMustIncludeVersion(t *testing.T) {
 	if _, err := New("https://api.kixel.ai", "kixel_test", "test"); err == nil || !strings.Contains(err.Error(), "https://api.kixel.ai/v1") {
 		t.Fatalf("expected a versioned Kixel endpoint hint, got %v", err)
@@ -338,17 +449,24 @@ func TestNewRejectsEndpointComponentsAndTokenWhitespace(t *testing.T) {
 
 func TestRetryAfter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		for raw, want := range map[string]time.Duration{
-			" 12 ":       12 * time.Second,
-			"9223372036": 9223372036 * time.Second,
-			"9223372037": 0, "18446744073709551616": 0,
-			"NaN": 0, "+Inf": 0, "-Inf": 0, "-1": 0, "1e100": 0, "1.5": 0,
-			time.Now().UTC().Add(30 * time.Second).Format(http.TimeFormat): 30 * time.Second,
-			time.Now().UTC().Add(-time.Second).Format(http.TimeFormat):     0,
-			"Fri, 31 Dec 9999 23:59:59 GMT":                                0,
+		type result struct {
+			floor   time.Duration
+			tooLong bool
+		}
+		for raw, want := range map[string]result{
+			" 12 ":                          {12 * time.Second, false},
+			"9223372036":                    {9223372036 * time.Second, false},
+			"9223372037":                    {0, true},
+			"18446744073709551616":          {0, true},
+			"Fri, 31 Dec 9999 23:59:59 GMT": {0, true},
+			"":                              {}, "NaN": {}, "+Inf": {}, "-Inf": {}, "-1": {}, "+1": {}, "1e100": {}, "1.5": {},
+			"18446744073709551616x": {},
+			time.Now().UTC().Add(30 * time.Second).Format(http.TimeFormat): {30 * time.Second, false},
+			time.Now().UTC().Add(-time.Second).Format(http.TimeFormat):     {},
 		} {
-			if got := retryAfter(http.Header{"Retry-After": {raw}}); got != want {
-				t.Errorf("Retry-After %q = %s, want %s", raw, got, want)
+			floor, tooLong := retryAfter(http.Header{"Retry-After": {raw}})
+			if got := (result{floor, tooLong}); got != want {
+				t.Errorf("Retry-After %q = %v, want %v", raw, got, want)
 			}
 		}
 	})

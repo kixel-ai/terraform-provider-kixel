@@ -27,7 +27,10 @@ import (
 // DefaultEndpoint is production. Staging uses https://api.kixel.wtf/v1.
 const DefaultEndpoint = "https://api.kixel.ai/v1"
 
-const defaultMaxResponseBytes = 16 << 20
+const (
+	defaultMaxResponseBytes = 16 << 20
+	maxDiagnosticBytes      = 512
+)
 
 var idempotencyKey = regexp.MustCompile("^[!-~]{1,255}$")
 
@@ -54,15 +57,10 @@ func New(endpoint, token, userAgent string) (*Client, error) {
 		return nil, err
 	}
 	return &Client{
-		endpoint:  strings.TrimRight(endpoint, "/"),
-		token:     token,
-		userAgent: userAgent,
-		http: &http.Client{
-			Timeout: 60 * time.Second,
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		endpoint:         strings.TrimRight(endpoint, "/"),
+		token:            token,
+		userAgent:        userAgent,
+		http:             &http.Client{Timeout: 60 * time.Second},
 		attempts:         6,
 		baseWait:         200 * time.Millisecond,
 		maxWait:          30 * time.Second,
@@ -216,24 +214,25 @@ func (c *Client) do(ctx context.Context, r request) error {
 		res, err := c.send(ctx, r, target, body)
 		var data []byte
 		var floor time.Duration
+		var tooLong bool
+		if refused, ok := errors.AsType[*Error](err); ok {
+			return refused
+		}
 		if err == nil {
-			if res.StatusCode >= 300 && res.StatusCode < 400 {
-				_ = res.Body.Close()
-				return redirectError(res, c.token)
-			}
 			data, err = io.ReadAll(io.LimitReader(res.Body, c.maxResponseBytes+1))
 			_ = res.Body.Close()
 			if int64(len(data)) > c.maxResponseBytes {
 				return fmt.Errorf("%s %s: response body exceeds 16 MiB", r.Method, r.Path)
 			}
-			floor = retryAfter(res.Header)
+			floor, tooLong = retryAfter(res.Header)
+			tooLong = tooLong || floor > c.maxWait
 		}
 
 		switch {
 		case err != nil:
 			// A dropped response can follow a committed write. Reuse exactly
 			// the same body and key, and respect any headers already received.
-			if ctx.Err() != nil || !safe || last || floor > c.maxWait {
+			if ctx.Err() != nil || !safe || last || tooLong {
 				return err
 			}
 		case res.StatusCode < 300:
@@ -252,12 +251,13 @@ func (c *Client) do(ctx context.Context, r request) error {
 			if json.Unmarshal(data, apiErr) != nil || apiErr.Code == "" {
 				apiErr.BillingURL = ""
 				apiErr.Code = "unknown"
-				apiErr.Message = truncateDiagnostic(scrubToken(strings.TrimSpace(string(data)), c.token), 512)
+				apiErr.Message = sanitizeDiagnostic(strings.TrimSpace(string(data)), c.token)
 			} else {
-				apiErr.Message = scrubToken(apiErr.Message, c.token)
+				apiErr.Code = sanitizeDiagnostic(apiErr.Code, c.token)
+				apiErr.Message = sanitizeDiagnostic(apiErr.Message, c.token)
 				apiErr.BillingURL = sanitizeBillingURL(apiErr.BillingURL, c.token)
 			}
-			if last || floor > c.maxWait || !retryable(r.Method, apiErr.Status, apiErr.Code, safe) {
+			if last || tooLong || !retryable(r.Method, apiErr.Status, apiErr.Code, safe) {
 				apiErr.hint = apiErr.remediation()
 				return apiErr
 			}
@@ -288,14 +288,42 @@ func sanitizeBillingURL(raw, token string) string {
 	return ""
 }
 
+// refuseRedirects fails every 3xx before http.Client sees it. The client would
+// otherwise quote an unparseable Location, credentials included, in its error.
+type refuseRedirects struct {
+	base  http.RoundTripper
+	token string
+}
+
+func (t refuseRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	res, err := base.RoundTrip(req)
+	if err != nil || res.StatusCode < 300 || res.StatusCode >= 400 {
+		return res, err
+	}
+	_ = res.Body.Close()
+	res.Request = req // Resolves a relative Location.
+	return nil, redirectError(res, t.token)
+}
+
 func redirectError(res *http.Response, token string) error {
 	location := "(missing Location)"
-	if raw := res.Header.Get("Location"); raw != "" {
-		if u, err := res.Location(); err == nil {
+	if res.Header.Get("Location") != "" {
+		location = "(invalid Location)"
+		// An opaque URL has no host, and could hide userinfo.
+		if u, err := res.Location(); err == nil && u.Host != "" {
 			u.User = nil
 			u.RawQuery = ""
 			u.Fragment = ""
-			location = scrubToken(u.String(), token)
+			location = u.String()
+			// Decode first, so that escaping cannot disguise the token.
+			if decoded, err := url.PathUnescape(location); err == nil {
+				location = decoded
+			}
+			location = sanitizeDiagnostic(location, token)
 		}
 	}
 	return &Error{
@@ -310,6 +338,61 @@ func scrubToken(message, token string) string {
 		return message
 	}
 	return strings.ReplaceAll(message, token, "[REDACTED]")
+}
+
+// sanitizeDiagnostic makes untrusted text safe to print: one line of printable
+// UTF-8, at most maxDiagnosticBytes long, with every copy of the token redacted
+// even when unprintable characters or spaces split it.
+func sanitizeDiagnostic(message, token string) string {
+	var b strings.Builder
+	// Anything past the limit is cut, so a huge body costs no more to scan.
+	for len(message) > 0 && b.Len() <= maxDiagnosticBytes {
+		if n := splitTokenLen(message, token); n > 0 {
+			b.WriteString("[REDACTED]")
+			message = message[n:]
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(message)
+		switch {
+		case unicode.IsSpace(r):
+			r = ' '
+		case !unicode.IsPrint(r):
+			r = utf8.RuneError
+		}
+		b.WriteRune(r)
+		message = message[size:]
+	}
+	return truncateDiagnostic(b.String(), maxDiagnosticBytes)
+}
+
+// splitTokenLen returns how many bytes of message spell the token, ignoring
+// unprintable characters and spaces inside it, or 0 if message does not start
+// with the token.
+func splitTokenLen(message, token string) int {
+	rest := message
+	for i, want := range token {
+		for {
+			r, size := utf8.DecodeRuneInString(rest)
+			if size == 0 {
+				return 0
+			}
+			if r != want && i > 0 && splitsToken(r) {
+				rest = rest[size:]
+				continue
+			}
+			if r != want {
+				return 0
+			}
+			rest = rest[size:]
+			break
+		}
+	}
+	return len(message) - len(rest)
+}
+
+// Invalid UTF-8 decodes to U+FFFD, which Unicode classes as printable.
+func splitsToken(r rune) bool {
+	return r == utf8.RuneError || unicode.IsSpace(r) || !unicode.IsPrint(r)
 }
 
 func truncateDiagnostic(message string, limit int) string {
@@ -344,7 +427,9 @@ func (c *Client) send(ctx context.Context, r request, target string, body []byte
 	if r.IdempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", r.IdempotencyKey)
 	}
-	return c.http.Do(req)
+	client := *c.http
+	client.Transport = refuseRedirects{base: client.Transport, token: c.token}
+	return client.Do(req)
 }
 
 func (e *Error) remediation() string {
@@ -390,10 +475,7 @@ func retryable(method string, status int, code string, safe bool) bool {
 	case http.StatusConflict:
 		return code == "held"
 	case http.StatusServiceUnavailable:
-		if method == http.MethodPatch {
-			return code == "unavailable"
-		}
-		return safe
+		return safe || (method == http.MethodPatch && code == "unavailable")
 	case http.StatusRequestTimeout, http.StatusTooEarly:
 		return safe
 	case http.StatusNotImplemented, http.StatusHTTPVersionNotSupported:
@@ -403,25 +485,31 @@ func retryable(method string, status int, code string, safe bool) bool {
 	}
 }
 
-func retryAfter(h http.Header) time.Duration {
+// retryAfter parses Retry-After. A malformed header counts as absent, while
+// tooLong reports a valid delay that time.Duration cannot hold.
+func retryAfter(h http.Header) (floor time.Duration, tooLong bool) {
 	raw := strings.TrimSpace(h.Get("Retry-After"))
 	if raw == "" {
-		return 0
+		return 0, false
 	}
-	// RFC 9110 delay-seconds is a decimal integer. Check the duration
-	// range before converting, without float rounding at the boundary.
-	if secs, err := strconv.ParseUint(raw, 10, 64); err == nil {
-		if secs > math.MaxInt64/uint64(time.Second) {
-			return 0
+	// RFC 9110 delay-seconds is a decimal integer of any length. Check the
+	// duration range before converting, without float rounding at the boundary.
+	if strings.Trim(raw, "0123456789") == "" {
+		secs, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || secs > math.MaxInt64/uint64(time.Second) {
+			return 0, true
 		}
-		return time.Duration(secs) * time.Second
+		return time.Duration(secs) * time.Second, false
 	}
 	when, err := http.ParseTime(raw)
-	now := time.Now()
-	if err != nil || when.After(now.Add(math.MaxInt64)) {
-		return 0
+	if err != nil {
+		return 0, false
 	}
-	return max(0, when.Sub(now))
+	now := time.Now()
+	if when.After(now.Add(math.MaxInt64)) {
+		return 0, true
+	}
+	return max(0, when.Sub(now)), false
 }
 
 // wait sleeps an exponential, equal-jittered backoff of at least floor.
