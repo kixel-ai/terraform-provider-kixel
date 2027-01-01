@@ -2,11 +2,10 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
-	"github.com/ogen-go/ogen"
-	"github.com/ogen-go/ogen/gen"
 	"github.com/ogen-go/ogen/openapi"
 )
 
@@ -58,50 +57,50 @@ components:
         id: {type: string}
 `
 
-func parseFixture(t *testing.T, source string) (model, map[string]*openapi.Operation) {
+func parseFixture(source string) map[string]*openapi.Operation {
+	return parse([]byte(source), []string{"listThings", "createThing"})
+}
+
+// wantPanic runs f and checks the message it panics with.
+func wantPanic(t *testing.T, want string, f func()) {
 	t.Helper()
-	spec, err := ogen.Parse([]byte(source))
-	if err != nil {
-		t.Fatal(err)
-	}
-	g, err := gen.NewGenerator(spec, gen.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ops := map[string]*openapi.Operation{}
-	for _, op := range g.Operations() {
-		op.Spec.HTTPMethod = strings.ToUpper(op.Spec.HTTPMethod)
-		ops[op.Spec.OperationID] = op.Spec
-	}
-	return model{types: g.Types(), structs: map[string]structKind{}}, ops
+	defer func() {
+		t.Helper()
+		if got := recover(); got == nil || !strings.Contains(fmt.Sprint(got), want) {
+			t.Errorf("panic = %v, want %q", got, want)
+		}
+	}()
+	f()
 }
 
 func TestRender(t *testing.T) {
 	for _, tc := range []struct {
-		kind      structKind
+		kind      role
 		secondary string
 	}{
 		{response, "Secondary *Detail `json:\"secondary\"`"},
 		{request, "Secondary *Detail `json:\"secondary,omitzero\"`"},
 		{patch, "Secondary Patch[Detail] `json:\"secondary,omitzero\"`"},
 	} {
-		m, _ := parseFixture(t, fixture)
-		m.visit(m.types["Thing"], tc.kind)
-		var b bytes.Buffer
-		m.render(&b, "Thing")
+		m := model{}
+		page := success(parseFixture(fixture)["listThings"])
+		if typ, null := m.goType(page.Properties[0].Schema.Item, "", tc.kind); typ != "Thing" || null {
+			t.Fatalf("type = %s, null = %t", typ, null)
+		}
+		source := m["Thing"].source
 		for _, field := range []string{"Name string `json:\"name\"`", "Primary *Detail `json:\"primary\"`", tc.secondary} {
-			if !strings.Contains(b.String(), field) {
-				t.Errorf("missing %s in %s", field, b.String())
+			if !strings.Contains(source, field) {
+				t.Errorf("missing %s in %s", field, source)
 			}
 		}
-		if tc.kind == response && !strings.Contains(b.String(), "Parent *Thing `json:\"parent,omitzero\"`") {
-			t.Errorf("recursive reference in %s", b.String())
+		if tc.kind == response && !strings.Contains(source, "Parent *Thing `json:\"parent,omitzero\"`") {
+			t.Errorf("recursive reference in %s", source)
 		}
 	}
 }
 
 func TestMethod(t *testing.T) {
-	m, ops := parseFixture(t, fixture)
+	m, ops := model{}, parseFixture(fixture)
 	for id, want := range map[string]string{"listThings": "return list[Thing]", "createThing": "IdempotencyKey: newIdempotencyKey()"} {
 		var b bytes.Buffer
 		m.method(&b, ops[id])
@@ -123,14 +122,12 @@ func TestRejectUnsupportedContracts(t *testing.T) {
 		{"\"204\":", "\"201\": {description: Also created}\n        \"204\":", "expected one success response"},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
-			m, ops := parseFixture(t, strings.Replace(fixture, tc.from, tc.to, 1))
-			defer func() {
-				if got, ok := recover().(string); !ok || !strings.Contains(got, tc.want) {
-					t.Errorf("panic = %q, want %q", got, tc.want)
-				}
-			}()
-			m.method(&bytes.Buffer{}, ops["listThings"])
-			m.method(&bytes.Buffer{}, ops["createThing"])
+			ops := parseFixture(strings.Replace(fixture, tc.from, tc.to, 1))
+			wantPanic(t, tc.want, func() {
+				m := model{}
+				m.method(&bytes.Buffer{}, ops["listThings"])
+				m.method(&bytes.Buffer{}, ops["createThing"])
+			})
 		})
 	}
 }
