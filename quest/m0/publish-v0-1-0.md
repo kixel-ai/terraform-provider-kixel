@@ -55,8 +55,16 @@ Decided 2026-12-31 (maintainer, /quest-run):
   submitted to OpenTofu in
   [opentofu/registry#7681](https://github.com/opentofu/registry/issues/7681).
   Its user ID still names `moq-dev/terraform-provider-moq`, which does not
-  affect verification. The maintainer still pushes the tag. (Rejected:
-  replacing the key only to change its label.)
+  affect verification. (Rejected: replacing the key only to change its label.)
+
+Decided 2027-01-01 (maintainer, /quest-run):
+
+- ✅ Tag `v0.1.0` once production OpenAPI tracking and the three hardening
+  quests in `## Required` are on `main` with green `Tests`, so the first public
+  version ships without those known lifecycle, signing-key, and retry bugs. The
+  orchestrator may push the tag once every condition holds. (Rejected: tagging
+  as soon as production tracking lands and shipping the fixes in `0.1.x`, or
+  holding the tag for the maintainer.)
 
 Implementation (runs once `v0.1.0` is tagged and published):
 
@@ -88,7 +96,10 @@ the public registries with `version = "~> 0.1.0"`.
 ## Required
 
 - [Restore production OpenAPI tracking before tagging v0.1.0](/quest/m0/restore-prod-openapi-tracking.md) - restores `doc.kixel.ai` tracking and verifies `just ci` against production's OpenAPI 3.1 contract once `#7984`, `#8003`, and `#8035` deploy to production
+- [Harden resource lifecycles, plan modifiers, and input validators](/quest/m0/harden-resource-lifecycle-and-validators.md) - fixes wedged singletons and unbounded drains before the first public version
+- [Harden signing key scope, custody, and JWK handling](/quest/m0/harden-signing-key-scope-and-custody.md) - stops equivalent `scope` edits from replacing live signing keys
+- [Harden HTTP client retry policy, Retry-After handling, and diagnostic redaction](/quest/m0/harden-http-client-retries-and-redaction.md) - fixes retries and token redaction before the first public version
 
 ## Waiting
 
-- Maintainer (action): once [restore-prod-openapi-tracking.md](/quest/m0/restore-prod-openapi-tracking.md) has landed on `main` and the `Tests` workflow on `main` is green (`gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success` across `build`, `Acceptance: terraform`, and `Acceptance: tofu`), confirm the OpenTofu key submission [opentofu/registry#7681](https://github.com/opentofu/registry/issues/7681) was accepted, then push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
+- Maintainer (action): (the orchestrator may take it, as decided 2027-01-01) once every quest in `## Required` has landed on `main` and the `Tests` workflow on `main` is green (`gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success` across `build`, `Acceptance: terraform`, and `Acceptance: tofu`), push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.

@@ -54,7 +54,13 @@ possible:
     acceptance boundary, iterating with `just check` (avoiding double `just ci`
     before `git push`), `just fuzz`, and `templates/index.md.tmpl`.
 
-Implementation (once the prerequisites and `Maintainer:` decision clear):
+Decided 2027-01-01 (maintainer, /quest-run):
+
+- ✅ Replace `AGENTS.md` with the lean version below and prune the duplicated CI
+  environment names from `VISION.md`, once the prerequisites land. (Rejected:
+  pruning only `VISION.md`, or dropping the quest.)
+
+Implementation (once the prerequisites land):
 
 - **Replace `AGENTS.md` with the lean text below** (keeping the verbatim
   `Quests:` footer line). **Ordering note with `publish-v0-1-0.md`:** if
@@ -91,13 +97,6 @@ passes via `.githooks/pre-push` with zero drift.
 
 - [Convert recurring agent-context rules into mechanical schema and safety guards](/quest/m0/mechanical-schema-and-safety-guards.md) - enforces schema guards, `TestContractValidators` attribute coverage, non-empty `llmsgen` descriptions, and the fail-closed production acceptance guard before removing the corresponding prose
 - [Auto-enter Nix dev shell in remaining justfile recipes and sync README drift note](/quest/m0/auto-nix-justfile-and-readme-sync.md) - makes Nix dev-shell auto-entry universal across `just` recipes before removing the `nix develop` note
-
-## Waiting
-
-- Maintainer: Approve replacing `AGENTS.md` with the lean version in Plan (cutting it by >50% once its mechanical-guard prerequisites land, removing stateful CI plumbing, obsolete spec-patch text, and prose replaced by guards) and pruning duplicated CI environment names from `VISION.md`?
-  - Approve and strip `AGENTS.md` + `VISION.md` as drafted in Plan (Recommended) - cuts always-loaded context by >50%, eliminates the stateful CI prose that churned `AGENTS.md` 10 times in 6 days and held PRs #87/#94, and delegates enforceable checks to mechanical guards.
-  - Keep `AGENTS.md` unchanged and only prune `VISION.md` - avoids any rule edit, but leaves stateful CI names, obsolete spec-patch wording, and redundant prose in every session.
-  - Drop - leave `AGENTS.md` and `VISION.md` unchanged.
 
 ## Related
 
