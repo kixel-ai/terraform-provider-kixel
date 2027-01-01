@@ -1,3 +1,7 @@
+> This repository is the public release mirror for the Kixel Terraform and OpenTofu provider.
+> Source changes are developed alongside the Kixel `/v1` API and published here on each release tag.
+> Please open an issue here for bug reports or provider requests.
+
 # Terraform Provider for Kixel
 
 Manage [Kixel](https://kixel.ai) CDN resources with Terraform or OpenTofu using the `/v1` [management API](https://doc.kixel.ai/api).
@@ -88,7 +92,7 @@ just acc                # run real-API acceptance tests against KIXEL_ENDPOINT (
 just sweep              # delete leftover tfacc-* projects from failed acceptance runs
 ```
 
-The offline tests validate the fake API against [api/openapi.json](api/openapi.json). `TestOpenAPICoverage` fails until every `/v1` operation is classified as implemented, planned, deferred, or a non-goal. `TestLifecycleSimulation` drives every resource through random changes, drift, and faults from a fixed seed. Set `KIXEL_SIM_SEED` to replay a failure or explore other sequences. Run `go generate ./internal/client` after editing the generator. To refresh from staging or a local export, set `KIXEL_OPENAPI_URL` to an HTTPS or `file://` URL before running `just sync-spec`. Review and commit the snapshot and generated types together. [OpenAPI Drift](.github/workflows/openapi-drift.yml) runs daily. It fails if production has drifted from the snapshot, and runs `just check` against both the production and staging specs, skipping route coverage for staging.
+The offline tests validate the fake API against [api/openapi.json](api/openapi.json). `TestOpenAPICoverage` fails until every `/v1` operation is classified as implemented, planned, deferred, or a non-goal. `TestLifecycleSimulation` drives every resource through random changes, drift, and faults from a fixed seed. Set `KIXEL_SIM_SEED` to replay a failure or explore other sequences.
 
 Acceptance tests create and destroy real projects named `tfacc-*`. Before running `just acc` or `just sweep`, set `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and set `KIXEL_TOKEN` to a dedicated staging Organization token with `write:projects`. Both refuse to run without an explicit `KIXEL_ENDPOINT`, and refuse `api.kixel.ai` unless `KIXEL_ACC_ALLOW_PROD=1`. The API also requires `write:orgs/<org_id>/tokens` to mint a project token in `TestAccProjectToken`.
 
@@ -96,13 +100,11 @@ Use `KIXEL_ACC_ORG_TOKENS=1 just acc -run '^TestAcc(ProjectToken|OrgToken|OrgDat
 
 `TestAccOrgBillingSettings` changes the token's own organization, so it is opt-in locally. Run it with `KIXEL_ACC_ORG_BILLING=1 just acc -run '^TestAccOrgBillingSettings$'` and a token that also has `write:orgs/<org_id>/billing`. It restores the previous billing contact when it finishes.
 
-On pushes to `main` and manual runs on `main`, [Tests](.github/workflows/test.yml) runs project-scoped acceptance tests on staging with Terraform and OpenTofu using the least-privilege `acceptance` environment's `KIXEL_WTF_TOKEN`. The `acceptance-org` environment runs org- and token-scoped acceptance tests against an isolated CI-only staging organization with `KIXEL_WTF_ORG_TOKEN`, then sweeps it separately.
-
 ## Releasing
 
 Until `1.0`, bump the minor version if any schema break has landed since the last tag, and the patch version otherwise.
 
-Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which first requires the tagged commit to be on `main` with a green Tests run, then runs `just ci` and an unsigned GoReleaser snapshot. If Tests is still running, rerun the failed job once it passes. Only then does it run GoReleaser to build all target platforms, GPG-sign the checksums using the `release` environment, and publish a GitHub release with `terraform-registry-manifest.json` (Protocol 6.0).
+Each release snapshot and `v*` tag is pushed to `main` from the upstream API repository's release workflow. Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which verifies the tagged commit is on `main`, runs `just ci` and an unsigned GoReleaser snapshot, and then runs GoReleaser to build all target platforms, GPG-sign the checksums using the `release` environment, and publish the GitHub release with `terraform-registry-manifest.json` (Protocol 6.0).
 
 ## License
 
