@@ -6,12 +6,9 @@ Make `just docs`, `just sync-spec`, `just validate-examples`, `just install`,
 `just acc`, and `just sweep` automatically enter the pinned `flake.nix`
 development shell when required tools (`go`, `terraform`, `tofu`, `jq`) are
 missing from `PATH`—matching `just check`, `just ci`, and `just fuzz`—and
-reconcile `README.md` with both the expanded Nix auto-entry and the current
-staging-only `.github/workflows/openapi-drift.yml`.
+reconcile `README.md` with the expanded Nix auto-entry.
 
-Non-goals: editing `AGENTS.md` or `flake.lock`, changing provider Go code, or
-restoring production OpenAPI tracking (owned by
-[restore-prod-openapi-tracking.md](/quest/m0/restore-prod-openapi-tracking.md)).
+Non-goals: editing `AGENTS.md` or `flake.lock`, or changing provider Go code.
 
 ## Plan
 
@@ -70,6 +67,5 @@ succeed without nesting or argument splitting.
 
 ## Related
 
-- [Restore production OpenAPI tracking before tagging v0.1.0](/quest/m0/restore-prod-openapi-tracking.md) - restores the dual prod + staging drift workflow and updates the `OpenAPI Drift` note in `README.md` back to match
 - [Convert recurring agent-context rules into mechanical schema and safety guards](/quest/m0/mechanical-schema-and-safety-guards.md) - sibling `m0` mechanical-guard quest replacing prose rules in `AGENTS.md`
 - [Tighten AGENTS.md and remove CI-plumbing duplication from VISION.md](/quest/m0/tighten-agents-md-and-vision.md) - requires this quest before dropping the `nix develop` note from `AGENTS.md`

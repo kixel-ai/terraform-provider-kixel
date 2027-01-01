@@ -20,7 +20,7 @@ var plannedRoutes = map[string]string{}
 const (
 	orgLifecycle    = "creating an org needs an Account token, while provider tokens are pinned to one org"
 	orgMembers      = "members join only by accepting an invitation, so /v1 cannot create a membership declaratively"
-	transforms      = "kixel_transform resource tracked in kixel-ai/terraform-provider-kixel#"
+	transforms      = "kixel_transform resource tracked in kixel-ai/terraform-provider-kixel#105"
 	listing         = "listing: resources read by ID and never enumerate"
 	personalAccount = "a person's own account and credentials, not org or project topology"
 	interactiveAuth = "interactive OAuth, device, or session flow"
