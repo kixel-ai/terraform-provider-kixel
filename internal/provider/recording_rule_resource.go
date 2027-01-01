@@ -57,8 +57,11 @@ func (r *recordingRuleResource) Schema(_ context.Context, _ resource.SchemaReque
 			"project_id": projectIDAttribute(),
 			"id":         schema.StringAttribute{MarkdownDescription: "Rule ID.", Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"prefix": schema.StringAttribute{
-				MarkdownDescription: "Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `\"\"`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace,
-				Validators: []validator.String{stringvalidator.RegexMatches(regexp.MustCompile(`^$|^[^/](?:.*[^/])?$`), "must be empty or have no leading or trailing '/'")},
+				MarkdownDescription: "Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/` or whitespace). Defaults to `\"\"`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace,
+				Validators: []validator.String{
+					trimmedStringValidator{name: "prefix"},
+					stringvalidator.RegexMatches(regexp.MustCompile(`(?s)^$|^[^/](?:.*[^/])?$`), "must be empty or have no leading or trailing '/'"),
+				},
 			},
 			"name":           schema.StringAttribute{MarkdownDescription: "Optional name for the recording rule. Defaults to `\"\"`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), Validators: []validator.String{trimmedStringValidator{name: "name"}}},
 			"description":    schema.StringAttribute{MarkdownDescription: "Optional description for the recording rule. Defaults to `\"\"`.", Optional: true, Computed: true, Default: stringdefault.StaticString(""), Validators: []validator.String{trimmedStringValidator{name: "description"}}},
@@ -223,7 +226,15 @@ func (r *recordingRuleResource) Delete(ctx context.Context, req resource.DeleteR
 			addRuleAPIError(&resp.Diagnostics, "Disabling recording rule before force destroy", err, false)
 			return
 		}
-		for {
+		for batch := 0; ; batch++ {
+			if batch == maxDrainBatches {
+				resp.Diagnostics.AddError("Deleting recordings", ruleDisabled+fmt.Sprintf("The API still reported more recordings after %d batches. Check for a concurrent broadcast and re-run terraform destroy to continue.", maxDrainBatches))
+				return
+			}
+			if err := ctx.Err(); err != nil {
+				resp.Diagnostics.AddError("Deleting recordings", ruleDisabled+fmt.Sprintf("The operation stopped before every recording was deleted. Re-run terraform destroy to continue: %s", err))
+				return
+			}
 			var deleted client.DeletingRecordings
 			err = r.client.DeleteRuleRecordings(ctx, pid, id, &deleted)
 			if client.IsNotFound(err) {
@@ -291,6 +302,10 @@ func addRuleAPIError(diags *diag.Diagnostics, summary string, err error, transcr
 	}
 	diags.AddError(summary, err.Error())
 }
+
+// maxDrainBatches bounds a force destroy when the API never stops reporting
+// more recordings. At the API's 100 recordings per batch it covers 100,000.
+const maxDrainBatches = 1000
 
 const ruleDisabled = "The rule was disabled. Recording deletion may already be in progress. "
 

@@ -341,6 +341,55 @@ resource "kixel_webhook" "test" {
 	}
 }
 
+func TestAuthEndpointMissingCreateSecret(t *testing.T) {
+	const post, del = "POST /v1/projects/p1/auth/endpoint", "DELETE /v1/projects/p1/auth/endpoint"
+	for _, tc := range []struct {
+		name   string
+		secret *string
+		status int
+		want   string
+	}{
+		{"omitted", nil, http.StatusNoContent, `new auth\s+endpoint\s+has\s+been\s+removed`},
+		{"empty", new(""), http.StatusNoContent, `new auth\s+endpoint\s+has\s+been\s+removed`},
+		{"already removed", nil, http.StatusNotFound, `new auth\s+endpoint\s+has\s+been\s+removed`},
+		{"refused", nil, http.StatusForbidden, `Cleanup\s+failed.*"p1".*Delete\s+it\s+manually.*delete\s+denied`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock, server := newMockV1(t)
+			// The API commits the endpoint even though its response lacks the secret.
+			mock.auth = client.AuthEndpoint{Origin: new("https://auth.example.com"), TimeoutMs: new(int64(5000))}
+			reply := mock.auth
+			reply.Secret = tc.secret
+			mock.inject(post, jsonReply(201, reply))
+			switch tc.status {
+			case http.StatusNotFound:
+				mock.inject(del, failure(404, "not_found", "already gone"))
+			case http.StatusForbidden:
+				mock.inject(del, failure(403, "forbidden", "delete denied"))
+			}
+			config := fmt.Sprintf(`provider "kixel" {
+  endpoint = %q
+  token = "kixel_test"
+}
+resource "kixel_auth_endpoint" "test" {
+  project_id = "p1"
+  url = "https://auth.example.com"
+}`, server.URL+"/v1")
+			steps := []resource.TestStep{{Config: config, ExpectError: regexp.MustCompile(`(?s)omitted\s+the\s+one-time\s+auth\s+endpoint\s+secret.*` + tc.want)}}
+			want := []string{post, del}
+			if tc.status == http.StatusNoContent {
+				// The next apply must not hit the singleton conflict.
+				steps = append(steps, resource.TestStep{Config: config, Check: resource.TestCheckResourceAttr("kixel_auth_endpoint.test", "secret", "auth-1")})
+				want = append(want, post)
+			}
+			unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: steps})
+			if got := mock.routes(); len(got) < len(want) || !slices.Equal(got[:len(want)], want) || (tc.status != http.StatusNoContent && len(got) != len(want)) {
+				t.Fatalf("requests = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestAuthEndpointMissingDuringUpdate(t *testing.T) {
 	mock, server := newMockV1(t)
 	const patch = "PATCH /v1/projects/p1/auth/endpoint"

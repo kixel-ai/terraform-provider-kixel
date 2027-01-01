@@ -58,7 +58,3 @@ Implementation:
 
 Verification: `just ci` passes on both Terraform and OpenTofu with zero drift,
 and `just fuzz 15s` passes cleanly.
-
-## Related
-
-- [Harden resource lifecycles, plan modifiers, and input validators](/quest/m0/harden-resource-lifecycle-and-validators.md) - sibling `m0` hardening quest
