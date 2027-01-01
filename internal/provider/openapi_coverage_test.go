@@ -20,7 +20,6 @@ var plannedRoutes = map[string]string{}
 const (
 	orgLifecycle    = "creating an org needs an Account token, while provider tokens are pinned to one org"
 	orgMembers      = "members join only by accepting an invitation, so /v1 cannot create a membership declaratively"
-	transforms      = "kixel_transform resource tracked in kixel-ai/terraform-provider-kixel#105"
 	listing         = "listing: resources read by ID and never enumerate"
 	personalAccount = "a person's own account and credentials, not org or project topology"
 	interactiveAuth = "interactive OAuth, device, or session flow"
@@ -43,12 +42,6 @@ var deferredRoutes = map[string]string{
 	"GET /v1/orgs/{oid}/members/{accountId}":    orgMembers,
 	"PATCH /v1/orgs/{oid}/members/{accountId}":  orgMembers,
 	"DELETE /v1/orgs/{oid}/members/{accountId}": orgMembers,
-
-	"GET /v1/projects/{pid}/transforms":         transforms,
-	"POST /v1/projects/{pid}/transforms":        transforms,
-	"GET /v1/projects/{pid}/transforms/{id}":    transforms,
-	"PATCH /v1/projects/{pid}/transforms/{id}":  transforms,
-	"DELETE /v1/projects/{pid}/transforms/{id}": transforms,
 }
 
 // nonGoalRoutes maps operations Terraform should never own to the reason.
@@ -60,6 +53,7 @@ var nonGoalRoutes = map[string]string{
 	"GET /v1/projects/{pid}/keys":            listing,
 	"GET /v1/projects/{pid}/recording/rules": listing,
 	"GET /v1/projects/{pid}/stream-keys":     listing,
+	"GET /v1/projects/{pid}/transforms":      listing,
 	"GET /v1/projects/{pid}/tokens":          listing,
 	"GET /v1/projects/{pid}/webhooks":        listing,
 

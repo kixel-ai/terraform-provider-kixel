@@ -59,13 +59,14 @@ const (
 	simHook
 	simProjectToken
 	simOrgToken
+	simTransform
 	simKinds
 )
 
 var simTypes = [simKinds]string{
 	"kixel_project", "kixel_public_access", "kixel_session_limits", "kixel_org_billing_settings",
 	"kixel_auth_endpoint", "kixel_signing_key", "kixel_stream_key", "kixel_recording_rule", "kixel_webhook",
-	"kixel_project_token", "kixel_org_token",
+	"kixel_project_token", "kixel_org_token", "kixel_transform",
 }
 
 func (k simKind) addr() string    { return simTypes[k] + ".sim" }
@@ -98,6 +99,10 @@ type simWorld struct {
 	expiry                  [simKinds]string // stream keys and API tokens, empty is null
 	streamSecret            bool
 	apiTokens               [simKinds]simAPIToken
+
+	transformPrefix, language string
+	keyterms, dubTargets      []string
+	transformEnabled          bool
 
 	rulePrefix, ruleName, ruleDescription string
 	retention                             int64 // 0 is the default
@@ -284,6 +289,16 @@ func (w simWorld) render(endpoint string) string {
 			}
 			quoted("label", w.label)
 			set("enabled", w.keyEnabled)
+		case simTransform:
+			quoted("prefix", w.transformPrefix)
+			set("enabled", w.transformEnabled)
+			b.WriteString("  transcribe = {\n")
+			if w.language != "" {
+				quoted("language", w.language)
+			}
+			list("keyterms", w.keyterms)
+			list("dub_targets", w.dubTargets)
+			b.WriteString("  }\n")
 		case simRule:
 			quoted("prefix", w.rulePrefix)
 			quoted("name", w.ruleName)
@@ -325,6 +340,8 @@ func (w simWorld) importID(kind simKind) string {
 		return simID + "/" + w.streamID()
 	case simKey:
 		return simID + "/" + w.keyID()
+	case simTransform:
+		return simID + "/t"
 	case simRule:
 		return simID + "/r"
 	case simHook:
@@ -345,7 +362,7 @@ func (w simWorld) itemPath(kind simKind) string {
 	return simPath + map[simKind]string{
 		simProjectToken: "/tokens/" + w.tokenID(kind),
 		simPublic:       "/public-access", simLimits: "/limits", simAuth: "/auth/endpoint", simKey: "/keys/" + w.keyID(), simStream: "/stream-keys/" + w.streamID(),
-		simRule: "/recording/rules/r", simHook: "/webhooks/h1",
+		simTransform: "/transforms/t", simRule: "/recording/rules/r", simHook: "/webhooks/h1",
 	}[kind]
 }
 
@@ -426,6 +443,7 @@ func TestLifecycleSimulation(t *testing.T) {
 		func(s *simulator) { s.readopt([]simKind{simKey}, simAPIKey) },
 		(*simulator).respell,
 		(*simulator).drainRule,
+		(*simulator).changeTransform,
 		(*simulator).refuseForceDestroy,
 		(*simulator).refuseZeroOverlap,
 		(*simulator).wipe,
@@ -720,6 +738,16 @@ func (s *simulator) update(kind simKind) plancheck.ResourceActionType {
 		}
 		s.created(simKey)
 		return plancheck.ResourceActionReplace
+	case simTransform:
+		w.transformEnabled = !w.transformEnabled
+		w.transformPrefix = pickOther(s, []string{"", "captions", "events/live"}, w.transformPrefix)
+		if w.language == "" {
+			w.language = pick(s, []string{"en-us", "pt-BR"})
+			w.keyterms = []string{"MoQ", "Kixel"}
+			w.dubTargets = []string{"fr", "es"}
+		} else {
+			w.language, w.keyterms, w.dubTargets = "", nil, nil
+		}
 	case simRule:
 		switch s.rng.IntN(7) {
 		case 0:
@@ -796,6 +824,13 @@ func (s *simulator) drift(kind simKind) func() {
 				key.Enabled = !w.keyEnabled
 			}
 			m.keys[key.ID] = key
+		case simTransform:
+			transform := m.transforms[simID+"/t"]
+			transform.Prefix = "drift"
+			transform.Refusal = &client.TransformRefusal{Reason: "capacity", Since: createdAt}
+			m.revision++
+			transform.Revision = strconv.Itoa(m.revision)
+			m.transforms[simID+"/t"] = transform
 		case simRule:
 			rule := m.rules["r"]
 			if first {
@@ -834,6 +869,8 @@ func (s *simulator) lose(kind simKind) {
 				delete(s.mock.tokens, id)
 			}
 		}
+	case simTransform:
+		clear(s.mock.transforms)
 	case simRule:
 		clear(s.mock.rules)
 	case simHook:
@@ -1104,6 +1141,24 @@ func (s *simulator) refusePlan(name string, next simWorld, want string) {
 	s.unchanged("refused without writing", s.world, func() error { return s.checkReadOnly(calls) })
 }
 
+// Exercise both directions of the nested patch on every seed. Refresh must
+// pick up the external revision and ignore the worker refusal before retry.
+func (s *simulator) changeTransform() {
+	s.ensure("prepare captions", true, simTransform)
+	for range 2 {
+		actions := s.settle()
+		actions[simTransform] = s.update(simTransform)
+		drift := s.drift(simTransform)
+		route := s.world.updateRoute(simTransform)
+		s.converge("edit captions after drift and lose the PATCH response", s.world, actions, func() {
+			s.mock.mu.Lock()
+			defer s.mock.mu.Unlock()
+			drift()
+			s.mock.faults[route] = []mockReply{{truncate: true}}
+		})
+	}
+}
+
 // wipe deletes the project and everything in it out of band.
 func (s *simulator) wipe() {
 	actions := s.settle()
@@ -1262,6 +1317,16 @@ func (s *simulator) checkServer(w simWorld) error {
 		}
 	}
 
+	expect("number of transforms", len(m.transforms), count(w.on[simTransform]))
+	if tr := m.transforms[simID+"/t"]; w.on[simTransform] {
+		var language *string
+		if w.language != "" {
+			language = &w.language
+		}
+		expect("transform", []any{tr.Prefix, tr.Enabled, tr.Config.Language, sorted(true, tr.Config.Keyterms), sorted(true, tr.Config.DubTargets)},
+			[]any{w.transformPrefix, w.transformEnabled, language, sorted(true, w.keyterms), sorted(true, w.dubTargets)})
+	}
+
 	expect("number of rules", len(m.rules), count(w.on[simRule]))
 	if rule := m.rules["r"]; w.on[simRule] {
 		retention := new(int64(7))
@@ -1318,6 +1383,13 @@ func (s *simulator) checkState(w simWorld, state *terraform.State) error {
 			}
 		}
 		switch kind {
+		case simTransform:
+			expect(kind, "id", "t")
+			expect(kind, "kind", "transcribe")
+			expect(kind, "enabled", strconv.FormatBool(w.transformEnabled))
+			expect(kind, "transcribe.language", w.language)
+			expect(kind, "transcribe.keyterms.#", strconv.Itoa(len(w.keyterms)))
+			expect(kind, "transcribe.dub_targets.#", strconv.Itoa(len(w.dubTargets)))
 		case simAuth, simHook:
 			e, secret, expires := w.endpoint(kind), "", s.mock.auth.PreviousSecretExpiresAt
 			if e.secret {

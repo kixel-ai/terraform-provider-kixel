@@ -18,6 +18,7 @@ var OperationRoutes = map[string]string{
 	"DELETE /v1/projects/{pid}/recordings":           "deleteRuleRecordings",
 	"DELETE /v1/projects/{pid}/stream-keys/{id}":     "deleteStreamKey",
 	"DELETE /v1/projects/{pid}/tokens/{id}":          "revokeProjectToken",
+	"DELETE /v1/projects/{pid}/transforms/{id}":      "deleteTransform",
 	"DELETE /v1/projects/{pid}/webhooks/{id}":        "deleteWebhook",
 	"GET /v1/orgs/{oid}":                             "getOrg",
 	"GET /v1/orgs/{oid}/billing/settings":            "getOrgBillingSettings",
@@ -31,6 +32,7 @@ var OperationRoutes = map[string]string{
 	"GET /v1/projects/{pid}/recording/rules/{id}":    "getRecordingRule",
 	"GET /v1/projects/{pid}/stream-keys/{id}":        "getStreamKey",
 	"GET /v1/projects/{pid}/tokens/{id}":             "getProjectToken",
+	"GET /v1/projects/{pid}/transforms/{id}":         "getTransform",
 	"GET /v1/projects/{pid}/webhooks/{id}":           "getWebhook",
 	"GET /v1/security/tokens/current":                "getCurrentToken",
 	"PATCH /v1/orgs/{oid}/billing/settings":          "updateOrgBillingSettings",
@@ -39,6 +41,7 @@ var OperationRoutes = map[string]string{
 	"PATCH /v1/projects/{pid}/keys/{id}":             "updateKey",
 	"PATCH /v1/projects/{pid}/limits":                "setSessionLimits",
 	"PATCH /v1/projects/{pid}/recording/rules/{id}":  "updateRecordingRule",
+	"PATCH /v1/projects/{pid}/transforms/{id}":       "updateTransform",
 	"PATCH /v1/projects/{pid}/webhooks/{id}":         "updateWebhook",
 	"POST /v1/orgs/{oid}/tokens":                     "createOrgToken",
 	"POST /v1/projects":                              "createProject",
@@ -49,6 +52,7 @@ var OperationRoutes = map[string]string{
 	"POST /v1/projects/{pid}/recording/rules":        "createRecordingRule",
 	"POST /v1/projects/{pid}/stream-keys":            "createStreamKey",
 	"POST /v1/projects/{pid}/tokens":                 "createProjectToken",
+	"POST /v1/projects/{pid}/transforms":             "createTransform",
 	"POST /v1/projects/{pid}/webhooks":               "createWebhook",
 	"POST /v1/projects/{pid}/webhooks/{id}/rotate":   "rotateWebhook",
 	"PUT /v1/projects/{pid}/public-access":           "setPublicAccess",
@@ -358,6 +362,44 @@ func (c *Client) DeleteRuleRecordings(ctx context.Context, pid string, rule stri
 		Query:  q,
 		Safe:   true,
 	}, out)
+}
+
+// CreateTransform calls POST /v1/projects/{pid}/transforms.
+func (c *Client) CreateTransform(ctx context.Context, pid string, body TransformInput, out *Transform) error {
+	return call(ctx, c, request{
+		Method:         http.MethodPost,
+		Path:           "/projects/" + url.PathEscape(pid) + "/transforms",
+		Body:           body,
+		IdempotencyKey: newIdempotencyKey(),
+	}, out)
+}
+
+// GetTransform calls GET /v1/projects/{pid}/transforms/{id}.
+func (c *Client) GetTransform(ctx context.Context, pid string, id string, out *Transform) error {
+	return call(ctx, c, request{
+		Method: http.MethodGet,
+		Path:   "/projects/" + url.PathEscape(pid) + "/transforms/" + url.PathEscape(id),
+		Safe:   true,
+	}, out)
+}
+
+// UpdateTransform calls PATCH /v1/projects/{pid}/transforms/{id}.
+func (c *Client) UpdateTransform(ctx context.Context, pid string, id string, body TransformPatch, out *Transform) error {
+	return call(ctx, c, request{
+		Method: http.MethodPatch,
+		Path:   "/projects/" + url.PathEscape(pid) + "/transforms/" + url.PathEscape(id),
+		Body:   body,
+		Safe:   true,
+	}, out)
+}
+
+// DeleteTransform calls DELETE /v1/projects/{pid}/transforms/{id}.
+func (c *Client) DeleteTransform(ctx context.Context, pid string, id string) error {
+	return c.do(ctx, request{
+		Method: http.MethodDelete,
+		Path:   "/projects/" + url.PathEscape(pid) + "/transforms/" + url.PathEscape(id),
+		Safe:   true,
+	})
 }
 
 // CreateWebhook calls POST /v1/projects/{pid}/webhooks.

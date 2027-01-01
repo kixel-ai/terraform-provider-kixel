@@ -2,7 +2,10 @@
 
 package client
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"errors"
+)
 
 type ApiToken struct {
 	Audience    *string             `json:"audience"`
@@ -255,6 +258,175 @@ type StreamKeyInput struct {
 	ExpiresAt *string `json:"expiresAt,omitzero"`
 	Label     *string `json:"label,omitzero"`
 	Path      string  `json:"path"`
+}
+
+type TranscribeTransformConfig struct {
+	DetectEntities *bool    `json:"detectEntities,omitzero"`
+	Diarize        *bool    `json:"diarize,omitzero"`
+	DubTargets     []string `json:"dubTargets,omitzero"`
+	Keyterms       []string `json:"keyterms,omitzero"`
+	Language       *string  `json:"language,omitzero"`
+	Redact         *bool    `json:"redact,omitzero"`
+	Targets        []string `json:"targets,omitzero"`
+}
+
+type TranscribeTransformConfigResponse struct {
+	DetectEntities *bool    `json:"detectEntities,omitzero"`
+	Diarize        *bool    `json:"diarize,omitzero"`
+	DubTargets     []string `json:"dubTargets,omitzero"`
+	Keyterms       []string `json:"keyterms,omitzero"`
+	Language       *string  `json:"language"`
+	Redact         *bool    `json:"redact,omitzero"`
+	Targets        []string `json:"targets,omitzero"`
+}
+
+type Transform struct {
+	Kind       string
+	Transcribe *TransformTranscribe
+	Unknown    json.RawMessage
+}
+
+func (u Transform) MarshalJSON() ([]byte, error) {
+	var set []any
+	if u.Transcribe != nil {
+		set = append(set, struct {
+			Tag string `json:"kind"`
+			*TransformTranscribe
+		}{"transcribe", u.Transcribe})
+	}
+	if u.Unknown != nil {
+		set = append(set, u.Unknown)
+	}
+	if len(set) == 0 && u.Kind != "" {
+		set = append(set, map[string]string{"kind": u.Kind})
+	}
+	switch len(set) {
+	case 0:
+		return []byte("{}"), nil
+	case 1:
+		return json.Marshal(set[0])
+	}
+	return nil, errors.New("Transform: more than one variant is set")
+}
+
+func (u *Transform) UnmarshalJSON(data []byte) error {
+	var tag struct {
+		Value string `json:"kind"`
+	}
+	if err := json.Unmarshal(data, &tag); err != nil {
+		return err
+	}
+	*u = Transform{Kind: tag.Value}
+	switch tag.Value {
+	case "transcribe":
+		return json.Unmarshal(data, &u.Transcribe)
+	}
+	u.Unknown = append(json.RawMessage{}, data...)
+	return nil
+}
+
+type TransformConfig struct {
+	Variant0 *TransformConfig0
+}
+
+func (u TransformConfig) MarshalJSON() ([]byte, error) {
+	var set []any
+	if u.Variant0 != nil {
+		set = append(set, u.Variant0)
+	}
+	switch len(set) {
+	case 0:
+		return []byte("{}"), nil
+	case 1:
+		return json.Marshal(set[0])
+	}
+	return nil, errors.New("TransformConfig: more than one variant is set")
+}
+
+type TransformConfig0 struct {
+	DetectEntities Patch[bool]     `json:"detectEntities,omitzero"`
+	Diarize        Patch[bool]     `json:"diarize,omitzero"`
+	DubTargets     Patch[[]string] `json:"dubTargets,omitzero"`
+	Keyterms       Patch[[]string] `json:"keyterms,omitzero"`
+	Language       Patch[string]   `json:"language,omitzero"`
+	Redact         Patch[bool]     `json:"redact,omitzero"`
+	Targets        Patch[[]string] `json:"targets,omitzero"`
+}
+
+type TransformInput struct {
+	Transcribe *TransformInputTranscribe
+}
+
+func (u TransformInput) MarshalJSON() ([]byte, error) {
+	var set []any
+	if u.Transcribe != nil {
+		set = append(set, struct {
+			Tag string `json:"kind"`
+			*TransformInputTranscribe
+		}{"transcribe", u.Transcribe})
+	}
+	switch len(set) {
+	case 0:
+		return []byte("{}"), nil
+	case 1:
+		return json.Marshal(set[0])
+	}
+	return nil, errors.New("TransformInput: more than one variant is set")
+}
+
+func (u *TransformInput) UnmarshalJSON(data []byte) error {
+	var tag struct {
+		Value string `json:"kind"`
+	}
+	if err := json.Unmarshal(data, &tag); err != nil {
+		return err
+	}
+	*u = TransformInput{}
+	switch tag.Value {
+	case "transcribe":
+		return json.Unmarshal(data, &u.Transcribe)
+	}
+	return errors.New("TransformInput: unknown kind " + tag.Value)
+}
+
+type TransformInputTranscribe struct {
+	Config      TranscribeTransformConfig `json:"config"`
+	Description *string                   `json:"description,omitzero"`
+	Enabled     *bool                     `json:"enabled,omitzero"`
+	Kind        string                    `json:"kind"`
+	Name        *string                   `json:"name,omitzero"`
+	Prefix      *string                   `json:"prefix,omitzero"`
+	Trigger     *string                   `json:"trigger,omitzero"`
+}
+
+type TransformPatch struct {
+	Config      Patch[TransformConfig] `json:"config,omitzero"`
+	Description Patch[string]          `json:"description,omitzero"`
+	Enabled     Patch[bool]            `json:"enabled,omitzero"`
+	Name        Patch[string]          `json:"name,omitzero"`
+	Prefix      Patch[string]          `json:"prefix,omitzero"`
+	Revision    string                 `json:"revision"`
+	Trigger     Patch[string]          `json:"trigger,omitzero"`
+}
+
+type TransformRefusal struct {
+	Reason string `json:"reason"`
+	Since  string `json:"since"`
+}
+
+type TransformTranscribe struct {
+	Config      TranscribeTransformConfigResponse `json:"config"`
+	CreatedAt   string                            `json:"createdAt"`
+	Description string                            `json:"description"`
+	Enabled     bool                              `json:"enabled"`
+	ID          string                            `json:"id"`
+	Kind        string                            `json:"kind"`
+	Name        string                            `json:"name"`
+	Prefix      string                            `json:"prefix"`
+	Refusal     *TransformRefusal                 `json:"refusal,omitzero"`
+	Revision    string                            `json:"revision"`
+	Trigger     string                            `json:"trigger"`
+	UpdatedAt   string                            `json:"updatedAt"`
 }
 
 type Webhook struct {
