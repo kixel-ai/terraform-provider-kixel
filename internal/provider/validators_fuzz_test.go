@@ -138,6 +138,7 @@ func FuzzNormalizeSigningScope(f *testing.F) {
 	f.Add("**\nlive/**", "anything", uint64(2))
 	f.Add("a/**/**\n/**\n*/**", "a/b", uint64(3))
 	f.Add("b\na-b\na/b\na", "", uint64(4))
+	f.Add("/a\na/\na//b", "/a/b", uint64(5))
 	f.Fuzz(func(t *testing.T, lines, probe string, seed uint64) {
 		var in []string
 		if lines != "" {
@@ -175,7 +176,11 @@ func FuzzNormalizeSigningScope(f *testing.F) {
 		for _, prefix := range in {
 			if !strings.Contains(prefix, "*") {
 				plain = append(plain, prefix)
-				patterns = append(patterns, strings.TrimPrefix(prefix+"/**", "/"))
+				pattern := prefix + "/**"
+				if prefix == "" {
+					pattern = "**"
+				}
+				patterns = append(patterns, pattern)
 			}
 		}
 		if got, want := normalizeSigningScope(patterns), normalizeSigningScope(plain); !slices.Equal(got, want) {
