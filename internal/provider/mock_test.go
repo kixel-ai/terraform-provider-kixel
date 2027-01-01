@@ -575,7 +575,7 @@ func mockOrigin(raw string) string {
 			panic(err)
 		}
 	}
-	if port := u.Port(); port != "" && !(u.Scheme == "https" && port == "443") {
+	if port := u.Port(); port != "" && (u.Scheme != "https" || port != "443") {
 		host += ":" + port
 	}
 	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
