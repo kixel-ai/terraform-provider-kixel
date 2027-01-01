@@ -1,11 +1,19 @@
 package main
 
 import (
+	"context"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/provider"
+	providerschema "github.com/hashicorp/terraform-plugin-framework/provider/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
 
 	kixel "github.com/kixel-ai/terraform-provider-kixel/internal/provider"
 )
@@ -83,4 +91,84 @@ func TestSection(t *testing.T) {
 			t.Errorf("section %s: expected an error", heading)
 		}
 	}
+}
+
+// Blank one description at a time in an otherwise valid provider.
+func TestRenderRequiresDescriptions(t *testing.T) {
+	const template = "\n## Authentication\n\na\n\n## Secret Rotation\n\nb\n"
+	for want, blank := range map[string]string{
+		"":                                 "nothing",
+		"provider: MarkdownDescription":    "provider",
+		"provider: token: Markdown":        "provider.token",
+		"kixel_fake: MarkdownDescription":  "resource",
+		"kixel_fake: id: Markdown":         "resource.id",
+		"kixel_fake: scope: Markdown":      "resource.scope",
+		"kixel_fake: scope.path: Markdown": "resource.scope.path",
+		"data.kixel_fake: Markdown":        "data",
+		"data.kixel_fake: id: Markdown":    "data.id",
+	} {
+		t.Run(blank, func(t *testing.T) {
+			_, err := render(t.Context(), fakeProvider{Provider: kixel.New("docs")(), describe: func(name string) string {
+				if name == blank {
+					return " \n"
+				}
+				return name
+			}}, template, "EXAMPLE")
+			if want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Fatalf("error = %v, want prefix %q", err, want)
+			}
+		})
+	}
+}
+
+type fakeProvider struct {
+	provider.Provider
+	describe func(string) string
+}
+
+func (p fakeProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
+	resp.Schema = providerschema.Schema{MarkdownDescription: p.describe("provider"), Attributes: map[string]providerschema.Attribute{
+		"token": providerschema.StringAttribute{MarkdownDescription: p.describe("provider.token"), Optional: true},
+	}}
+}
+func (p fakeProvider) Resources(context.Context) []func() resource.Resource {
+	return []func() resource.Resource{func() resource.Resource { return fakeResource{describe: p.describe} }}
+}
+func (p fakeProvider) DataSources(context.Context) []func() datasource.DataSource {
+	return []func() datasource.DataSource{func() datasource.DataSource { return fakeDataSource{describe: p.describe} }}
+}
+
+type fakeResource struct {
+	resource.Resource
+	describe func(string) string
+}
+
+func (fakeResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_fake"
+}
+func (r fakeResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = resourceschema.Schema{MarkdownDescription: r.describe("resource"), Attributes: map[string]resourceschema.Attribute{
+		"id": resourceschema.StringAttribute{MarkdownDescription: r.describe("resource.id"), Computed: true},
+		"scope": resourceschema.SingleNestedAttribute{MarkdownDescription: r.describe("resource.scope"), Optional: true, Attributes: map[string]resourceschema.Attribute{
+			"path": resourceschema.StringAttribute{MarkdownDescription: r.describe("resource.scope.path"), Optional: true},
+		}},
+	}}
+}
+
+type fakeDataSource struct {
+	datasource.DataSource
+	describe func(string) string
+}
+
+func (fakeDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_fake"
+}
+func (d fakeDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = datasourceschema.Schema{MarkdownDescription: d.describe("data"), Attributes: map[string]datasourceschema.Attribute{
+		"id": datasourceschema.StringAttribute{MarkdownDescription: d.describe("data.id"), Required: true},
+	}}
 }
