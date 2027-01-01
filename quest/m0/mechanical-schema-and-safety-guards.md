@@ -113,10 +113,6 @@ Implementation:
 Verification: `just ci` passes on both Terraform and OpenTofu with zero drift
 on `docs/`, `llms.txt`, `examples/`, and `internal/client/*_gen.go`.
 
-## Required
-
-- [Harden resource lifecycles, plan modifiers, and input validators](/quest/m0/harden-resource-lifecycle-and-validators.md) - adds the `orgPermissionValidator` null/unknown guard and `jsonEquivalentPlanModifier` destroy guard that `TestSchemaGuards` enforces
-
 ## Related
 
 - [Tighten AGENTS.md and remove CI-plumbing duplication from VISION.md](/quest/m0/tighten-agents-md-and-vision.md) - deletes the prose rules replaced by these mechanical guards
