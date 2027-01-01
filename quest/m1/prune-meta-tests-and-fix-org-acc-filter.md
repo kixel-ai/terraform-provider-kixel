@@ -2,28 +2,31 @@
 
 ## Goal
 
-Remove low-leverage test-of-test scaffolding (`Test*FailClosed` meta-tests and
-the AST-based `TestLiveCoverage` walker added in `#106`) while preserving the
-real provider guards (`TestSchemaGuards`, `contractGaps`, and
+Remove low-leverage test-of-test scaffolding (the ~280 LOC of `Test*FailClosed`
+meta-tests added in `#106`) while keeping all real provider safety guards
+(`TestSchemaGuards`, `contractGaps`, `TestLiveCoverage`, and
 `acceptanceEndpoint`), and eliminate the hardcoded `acceptance_org` test regex
-in `.github/workflows/test.yml` using a `TestAccOrg*` naming convention.
+in `.github/workflows/test.yml` using an enforced `TestAccOrg*` naming
+convention.
 
 Non-goals: removing `TestSchemaGuards`, `TestContractValidators` /
-`contractGaps`, `TestLiveEndpoint`, or `TestLiveEndpointCallers`; changing
-provider runtime behavior or HCL schemas.
+`contractGaps`, `TestLiveCoverage`, `TestLiveEndpoint`, or
+`TestLiveEndpointCallers`; changing provider runtime behavior or HCL schemas.
 
 ## Plan
 
 Decided 2027-01-01 (`quest-plan`, maintainer):
 
-- ✅ Prune the ~250 LOC of `Test*FailClosed` meta-tests, drop the 145-LOC
-  `go/parser`+`go/types` `TestLiveCoverage` AST walker, and switch
-  `acceptance_org` in `.github/workflows/test.yml` from a hardcoded test-name
-  list to `-run '^TestAccOrg'` so new org-scoped acceptance tests cannot be
-  silently skipped in CI. Keep `TestSchemaGuards`, `contractGaps`, and
-  `acceptanceEndpoint` (`TestLiveEndpoint` + `TestLiveEndpointCallers`).
-  (Rejected: keeping all `#106` meta-tests and AST walker as-is, or leaving the
-  hardcoded `acceptance_org` regex unchanged.)
+- ✅ Prune the three `Test*FailClosed` meta-tests (`TestSchemaGuardsFailClosed`,
+  `TestContractGapsFailClosed`, `TestLiveCoverageFailsClosed`, ~280 LOC) while
+  keeping `TestSchemaGuards`, `contractGaps`, `TestLiveCoverage` (which
+  mechanically enforces `preCheck` and per-resource acceptance coverage after
+  `#108` removed those prose rules from `AGENTS.md`), and `acceptanceEndpoint`.
+  Switch `acceptance_org` in `.github/workflows/test.yml` from a hardcoded
+  test-name list to `-run '^TestAccOrg'`, paired with a runtime `TestAccOrg`
+  prefix assertion in the org-scoped test helper. (Rejected: deleting
+  `TestLiveCoverage` without replacing its `preCheck` and resource-coverage
+  gates, or keeping the ~280 LOC of meta-tests and hardcoded CI regex.)
 
 Implementation:
 
@@ -36,17 +39,20 @@ Implementation:
   - `internal/provider/contract_gaps_test.go`: remove
     `TestContractGapsFailClosed`, keeping `contractExemptions`, `contractGaps`,
     `contractLeaves`, and `contractEnums`.
-- **Remove AST `TestLiveCoverage` walker while keeping prod-endpoint tests:**
-  - `internal/provider/live_guards_test.go`: remove `TestLiveCoverage`,
-    `resourceBlock`, `acceptanceFailures`, `isTest`, `noImports`, and
-    `TestLiveCoverageFailsClosed` (and unused AST/types imports). Keep
-    `TestLiveEndpoint`, `TestLiveEndpointCallers`, `fakeEnv`, and
-    `fatalRecorder`.
-- **Switch `acceptance_org` to `TestAccOrg*`:**
+  - `internal/provider/live_guards_test.go`: remove `TestLiveCoverageFailsClosed`,
+    keeping `TestLiveCoverage` (and its helpers), `TestLiveEndpoint`,
+    `TestLiveEndpointCallers`, `fakeEnv`, and `fatalRecorder`.
+- **Switch `acceptance_org` to `TestAccOrg*` with runtime enforcement:**
   - Rename `TestAccProjectToken` in `internal/provider/resources_test.go` to
     `TestAccOrgProjectToken` (it requires the org-scoped `acceptance-org` token
     with `write:orgs/<org_id>/tokens` and `KIXEL_ACC_ORG_TOKENS=1`, matching
     `TestAccOrgToken`, `TestAccOrgDataSource`, and `TestAccOrgBillingSettings`).
+  - Add a shared org-acceptance gate helper (called by `TestAccOrgProjectToken`,
+    `TestAccOrgToken`, `TestAccOrgDataSource`, and `TestAccOrgBillingSettings`)
+    that asserts `strings.HasPrefix(t.Name(), "TestAccOrg")` before checking
+    its `KIXEL_ACC_ORG_*` opt-in env var, so any misnamed org-gated test fails
+    loudly during local or CI runs rather than being silently skipped by
+    `acceptance_org`.
   - Update `.github/workflows/test.yml` (`acceptance_org` job) to run
     `go test -v -timeout 15m -run '^TestAccOrg' ./internal/provider/` instead
     of `-run '^TestAcc(OrgBillingSettings|ProjectToken|OrgToken|OrgDataSource)$'`.

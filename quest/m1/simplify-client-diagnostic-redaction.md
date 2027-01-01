@@ -29,18 +29,8 @@ Implementation:
 
 - **`internal/client/client.go`:**
   - Delete `splitTokenLen` and `splitsToken`.
-  - Rewrite `sanitizeDiagnostic(message, token string) string` to:
-    1. Bound work on huge error bodies without slicing a literal token in half
-       at the cutoff (e.g. if `len(message) > maxDiagnosticBytes+len(token)`,
-       slice to `maxDiagnosticBytes + len(token)` before `scrubToken` — keeping
-       UTF-8 safe via `strings.ToValidUTF8` or rune scanning — so a 16 MiB
-       response body still scans only O(`maxDiagnosticBytes + len(token)`)
-       bytes and a literal token straddling byte 512 is still fully redacted).
-    2. Call `scrubToken` to replace literal occurrences of `token` with
-       `[REDACTED]`.
-    3. Map whitespace runes (`unicode.IsSpace`) to `' '` and non-printable
-       runes (`!unicode.IsPrint`) to `utf8.RuneError`, then truncate with
-       `truncateDiagnostic(..., maxDiagnosticBytes)`.
+  - Keep the existing output-bounded loop in `sanitizeDiagnostic(message, token string) string` (`for len(message) > 0 && b.Len() <= maxDiagnosticBytes`) and replace `if n := splitTokenLen(message, token); n > 0` with `if token != "" && strings.HasPrefix(message, token)` (writing `"[REDACTED]"` and advancing `message = message[len(token):]`). Never pre-slice `message` before redaction: earlier redactions shrink longer tokens to the 10-byte `"[REDACTED]"`, which would pull an unredacted partial token from a pre-slice boundary inside the 512-byte output window.
+  - Keep whitespace (`unicode.IsSpace` → `' '`), non-printable (`!unicode.IsPrint` → `utf8.RuneError`), and `truncateDiagnostic(b.String(), maxDiagnosticBytes)` unchanged.
   - Keep `refuseRedirects`, `redirectError` (including `url.PathUnescape`
     before `sanitizeDiagnostic`), `transportError`, `sanitizeBillingURL`,
     `retryable`, and `retryAfter` unchanged.
@@ -48,10 +38,12 @@ Implementation:
   - Remove the split-token test cases (`split by NUL`, `split by newlines and
     zero-width space`, `split by an invisible mark`, `split token` redirect
     case) and the split-token injection/rejoin check in `FuzzClientGuards`.
-  - Keep and verify tests for literal token redaction (including a token
-    straddling the `maxDiagnosticBytes` boundary), URL-escaped `Location`
-    redaction, unparseable `Location` refusal, huge multi-MB bodies, single-line
-    printable UTF-8 diagnostics, `Retry-After` overflow, and `TestRetryContract`.
+  - Keep and verify tests for literal token redaction—including a message with
+    repeated long tokens before byte 512 plus another copy straddling byte 512
+    (proving earlier redactions cannot pull an unredacted fragment into the
+    output)—URL-escaped `Location` redaction, unparseable `Location` refusal,
+    huge multi-MB bodies, single-line printable UTF-8 diagnostics, `Retry-After`
+    overflow, and `TestRetryContract`.
 
 Verification: `just ci` and `just fuzz 15s` pass cleanly on Terraform and
 OpenTofu.

@@ -31,7 +31,9 @@ Implementation:
     when non-zero), add an output `acceptance` (`"true"` or `"false"`):
     - Set `acceptance=true` unconditionally when
       `github.event_name == 'workflow_dispatch'`.
-    - On `push`, inspect `git diff --name-only "$BEFORE..$SHA"`. Fail closed
+    - On `push`, inspect `git diff --no-renames --name-only "$BEFORE..$SHA"`
+      (disabling rename detection so renaming a code file into `quest/` reports
+      both the removed source path and the destination path). Fail closed
       (`acceptance=true`) if `$BEFORE` is empty, all-zeros, or not present in
       history, or if `git diff` fails.
     - Set `acceptance=false` only when every changed path matches `^quest/` or
@@ -50,14 +52,16 @@ Implementation:
     run for `$GITHUB_SHA` (`gh api repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs`)
     and require both `Acceptance:` and `Acceptance org:` matrix jobs to exist
     and conclude `success` (never `skipped`).
-  - On mismatch, fail with an actionable message instructing the releaser to
-    trigger `Tests` via `workflow_dispatch` on `main` (which always runs live
-    acceptance) or tag a commit whose acceptance jobs passed.
+  - On mismatch, fail with an actionable message explaining that if the tagged
+    commit is still the tip of `main`, the releaser can trigger `Tests` via
+    `workflow_dispatch` on `main` (which always runs live acceptance) and rerun
+    `verify`; otherwise, because `release.yml` checks runs by the tagged commit
+    SHA, move or cut the tag on a commit on `main` whose acceptance jobs passed.
 - **Documentation (`README.md`):**
   - Note under Development/Releasing that `quest/`- and prose-only pushes to
-    `main` run offline `build` without live staging acceptance, and that
-    `workflow_dispatch` on `Tests` runs full acceptance when needed before
-    tagging.
+    `main` run offline `build` without live staging acceptance, and that before
+    tagging a docs/quest commit at the tip of `main` you must run `Tests` via
+    `workflow_dispatch` (or tag a commit whose acceptance jobs already passed).
 
 Verification: `just ci` passes locally, workflow YAML syntax and expressions
 are validated, and pushing this change (which touches `.github/workflows/`)
