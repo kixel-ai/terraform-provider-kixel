@@ -128,6 +128,9 @@ func (v orgPermissionValidator) MarkdownDescription(ctx context.Context) string 
 	return v.Description(ctx)
 }
 func (orgPermissionValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
 	pattern := req.ConfigValue.ValueString()
 	if pattern == "orgs/*" || strings.HasPrefix(pattern, "orgs/*/") {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid organization permission", "The API replaces orgs/* with the organization ID, which would cause repeated replacement. Use orgs/${org_id}/... with the explicit organization ID.")

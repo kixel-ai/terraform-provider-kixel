@@ -1,16 +1,20 @@
 package provider
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"maps"
 	"net/url"
+	"path"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -180,6 +184,75 @@ func FuzzEquivalentPublicJWK(f *testing.F) {
 		}
 		if other != alg {
 			symmetric(specified, encode(material, map[string]any{"alg": other}), false)
+		}
+	})
+}
+
+// An accepted part must stay its own segment when path.Clean normalizes the
+// request path, the way a server or proxy would.
+func FuzzImportParts(f *testing.F) {
+	for _, id := range []string{"", "p", ".", "..", "...", "p/k", "./k", "../k", "p/.", "p/..", "p/", "/k", "//", "p/k/x", "p/.k", "p/%2e%2e"} {
+		f.Add(id)
+	}
+	f.Fuzz(func(t *testing.T, id string) {
+		for _, names := range [][]string{{"project_id"}, {"project_id", "id"}} {
+			raw := strings.Split(id, "/")
+			want := len(raw) == len(names)
+			for _, part := range raw {
+				want = want && path.Clean("/scope/"+part) == "/scope/"+part
+			}
+			parts, err := importParts(id, names...)
+			if (err == nil) != want {
+				t.Fatalf("importParts(%q, %v) = %q, %v; want accepted = %t", id, names, parts, err, want)
+			}
+			if err != nil {
+				if parts != nil {
+					t.Fatalf("importParts(%q) returned rejected parts %q", id, parts)
+				}
+			} else if strings.Join(parts, "/") != id {
+				t.Fatalf("importParts(%q) = %q does not round trip", id, parts)
+			}
+			if len(names) == 1 && singlePathSegment(id) != want {
+				t.Fatalf("singlePathSegment(%q) disagrees with importParts", id)
+			}
+		}
+	})
+}
+
+func FuzzCanonicalEmail(f *testing.F) {
+	for _, seed := range [][2]string{{"ops", "example.com"}, {"Ops", "example.com"}, {"ops", "EXAMPLE.com"}, {"bücher", "example.com"}, {"ops", "bücher.example"}, {"a@bücher", "example.com"}, {"", ""}, {"ß", "ß"}} {
+		f.Add(seed[0], seed[1])
+	}
+	validate := func(value types.String) int {
+		var resp validator.StringResponse
+		canonicalEmailValidator{}.ValidateString(context.Background(), validator.StringRequest{ConfigValue: value}, &resp)
+		return resp.Diagnostics.ErrorsCount()
+	}
+	f.Fuzz(func(t *testing.T, local, domain string) {
+		if !utf8.ValidString(local) || !utf8.ValidString(domain) {
+			t.Skip("Terraform strings are valid UTF-8")
+		}
+		if validate(types.StringNull()) != 0 || validate(types.StringUnknown()) != 0 {
+			t.Fatal("rejected a null or unknown address")
+		}
+		domain = strings.ReplaceAll(domain, "@", "")
+		local = strings.ToLower(local)
+		ascii := len(domain) == utf8.RuneCountInString(domain)
+		lower := strings.ToLower(domain)
+
+		// Only the part after the last @ is a domain. The API judges the rest.
+		want := 0
+		if domain != lower {
+			want++
+		}
+		if !ascii {
+			want++
+		}
+		if got := validate(types.StringValue(local + "@" + domain)); got != want {
+			t.Fatalf("%q@%q gave %d errors, want %d", local, domain, got, want)
+		}
+		if got := validate(types.StringValue(strings.ReplaceAll(local, "@", "") + lower)); got != 0 {
+			t.Fatalf("%q%q has no domain but gave %d errors", local, lower, got)
 		}
 	})
 }

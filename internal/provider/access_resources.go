@@ -3,10 +3,8 @@ package provider
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
@@ -136,11 +134,7 @@ func (r *publicAccessResource) Delete(ctx context.Context, req resource.DeleteRe
 }
 
 func (r *publicAccessResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	if req.ID == "" || strings.Contains(req.ID, "/") {
-		resp.Diagnostics.AddError("Invalid import ID", "A public access import ID must be a non-empty project ID without '/'.")
-		return
-	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), req.ID)...)
+	importSingleID(ctx, "project_id", projectIDValidator, req, resp)
 }
 
 func publicAccessBody(ctx context.Context, m *publicAccessModel, diags *diag.Diagnostics) client.PublicAccess {
@@ -260,11 +254,7 @@ func (r *sessionLimitsResource) Delete(ctx context.Context, req resource.DeleteR
 }
 
 func (r *sessionLimitsResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	if req.ID == "" || strings.Contains(req.ID, "/") {
-		resp.Diagnostics.AddError("Invalid import ID", "A session limits import ID must be a non-empty project ID without '/'.")
-		return
-	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), req.ID)...)
+	importSingleID(ctx, "project_id", projectIDValidator, req, resp)
 }
 
 func (r *sessionLimitsResource) write(ctx context.Context, plan, prior *sessionLimitsModel) (*client.SessionLimits, error) {
@@ -370,7 +360,15 @@ func (r *authEndpointResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 	if endpoint.Secret == nil || *endpoint.Secret == "" {
-		resp.Diagnostics.AddError("Creating auth endpoint", "The API response omitted the one-time auth endpoint secret. Refusing to record an unusable endpoint in state.")
+		const missing = "The API response omitted the one-time auth endpoint secret. "
+		// A project holds one endpoint, so leaving it behind would fail every
+		// retry with a conflict.
+		err := r.client.DeleteAuthEndpoint(ctx, pid)
+		if err != nil && !client.IsNotFound(err) {
+			resp.Diagnostics.AddError("Creating auth endpoint", missing+fmt.Sprintf("Cleanup failed for the auth endpoint of project %q. Delete it manually before retrying. API error: %s", pid, err))
+			return
+		}
+		resp.Diagnostics.AddError("Creating auth endpoint", missing+"The new auth endpoint has been removed. Retry creation.")
 		return
 	}
 	authEndpointState(&plan, &endpoint)
@@ -459,11 +457,7 @@ func (r *authEndpointResource) Delete(ctx context.Context, req resource.DeleteRe
 }
 
 func (r *authEndpointResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	if req.ID == "" || strings.Contains(req.ID, "/") {
-		resp.Diagnostics.AddError("Invalid import ID", "An auth endpoint import ID must be a non-empty project ID without '/'.")
-		return
-	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), req.ID)...)
+	importSingleID(ctx, "project_id", projectIDValidator, req, resp)
 }
 
 func authEndpointBody(m *authEndpointModel) client.AuthEndpointInput {

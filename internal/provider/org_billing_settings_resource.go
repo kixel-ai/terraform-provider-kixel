@@ -3,11 +3,9 @@ package provider
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -128,11 +126,7 @@ func (r *orgBillingSettingsResource) Delete(ctx context.Context, req resource.De
 }
 
 func (r *orgBillingSettingsResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	if req.ID == "" || strings.Contains(req.ID, "/") {
-		resp.Diagnostics.AddError("Invalid import ID", "An organization billing settings import ID must be a non-empty organization ID without '/'.")
-		return
-	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("org_id"), req.ID)...)
+	importSingleID(ctx, "org_id", orgIDValidator, req, resp)
 }
 
 // patch sets the contact. A null contact is sent as an explicit JSON null,
