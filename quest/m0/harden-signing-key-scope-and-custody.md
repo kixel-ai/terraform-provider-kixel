@@ -79,4 +79,3 @@ and `just fuzz 15s` passes cleanly.
 ## Related
 
 - [Strengthen lifecycle simulator, mock fidelity, and generator proofs](/quest/m1/strengthen-sim-and-codegen-proofs.md) - adds `custody = "client"`, `scope`, and `missSecret(simKey)` simulation coverage
-- [Harden resource lifecycles, plan modifiers, and input validators](/quest/m0/harden-resource-lifecycle-and-validators.md) - sibling `m0` provider hardening quest

@@ -18,9 +18,7 @@ Decided 2026-12-27 (`quest-plan`, maintainer), refined 2026-12-29
   align-signing-keys-pre-freeze.md)
   and restore production contract tracking (`https://doc.kixel.ai/api.json`
   plus the staging compatibility leg in `.github/workflows/openapi-drift.yml`)
-  in pre-tag prerequisite
-  [restore-prod-openapi-tracking.md](/quest/m0/restore-prod-openapi-tracking.md)
-  once production deploys `#7984`, `#8003`, and `#8035`, so `v0.1.0` is never
+  before tagging, once production deploys `#7984`, `#8003`, and `#8035`, so `v0.1.0` is never
   tagged from an unverified staging snapshot. (Rejected: staying blocked on
   production while staging acceptance fails on `main`, or restoring production
   tracking only after tagging `v0.1.0`.)
@@ -85,10 +83,6 @@ Verification: `just ci` passes with zero `docs/` or `examples/` drift, and both
 `terraform init` and `tofu init` resolve `kixel-ai/kixel` `0.1.0` cleanly from
 the public registries with `version = "~> 0.1.0"`.
 
-## Required
-
-- [Restore production OpenAPI tracking before tagging v0.1.0](/quest/m0/restore-prod-openapi-tracking.md) - restores `doc.kixel.ai` tracking and verifies `just ci` against production's OpenAPI 3.1 contract once `#7984`, `#8003`, and `#8035` deploy to production
-
 ## Waiting
 
-- Maintainer (action): once [restore-prod-openapi-tracking.md](/quest/m0/restore-prod-openapi-tracking.md) has landed on `main` and the `Tests` workflow on `main` is green (`gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success` across `build`, `Acceptance: terraform`, and `Acceptance: tofu`), confirm the OpenTofu key submission [opentofu/registry#7681](https://github.com/opentofu/registry/issues/7681) was accepted, then push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
+- Maintainer (action): once the `Tests` workflow on `main` is green (`gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success` across `build`, `Acceptance: terraform`, and `Acceptance: tofu`), confirm the OpenTofu key submission [opentofu/registry#7681](https://github.com/opentofu/registry/issues/7681) was accepted, then push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` and wire the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.

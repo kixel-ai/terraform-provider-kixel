@@ -72,7 +72,7 @@ provider_installation {
 
 ## Development
 
-Install Go and [just](https://just.systems). Offline checks and example validation require both Terraform and OpenTofu. When any of Go, Terraform or OpenTofu is missing from `PATH`, `just check` and `just ci` enter the pinned [Nix](https://nixos.org) development shell defined in `flake.nix`. Documentation generation uses Terraform.
+Install Go and [just](https://just.systems). Offline checks and example validation require both Terraform and OpenTofu. When a tool a `just` recipe needs (`go`, `terraform`, `tofu`, or `jq`) is missing from `PATH`, the recipe enters the pinned [Nix](https://nixos.org) development shell defined in `flake.nix` automatically. Documentation generation uses Terraform.
 
 ```sh
 just check              # build, vet, race tests, lint and validate examples on both CLIs
@@ -86,7 +86,7 @@ just acc                # run real-API acceptance tests against KIXEL_ENDPOINT (
 just sweep              # delete leftover tfacc-* projects from failed acceptance runs
 ```
 
-The offline tests validate the fake API against [api/openapi.json](api/openapi.json). `TestOpenAPICoverage` fails until every `/v1` operation is classified as implemented, planned, deferred, or a non-goal. `TestLifecycleSimulation` drives every resource through random changes, drift, and faults from a fixed seed. Set `KIXEL_SIM_SEED` to replay a failure or explore other sequences. Run `go generate ./internal/client` after editing the generator. To refresh from staging or a local export, set `KIXEL_OPENAPI_URL` to an HTTPS or `file://` URL before running `just sync-spec`. Review and commit the snapshot and generated types together. [OpenAPI Drift](.github/workflows/openapi-drift.yml) runs daily. It fails if production has drifted from the snapshot, and runs `just check` against both the production and staging specs.
+The offline tests validate the fake API against [api/openapi.json](api/openapi.json). `TestOpenAPICoverage` fails until every `/v1` operation is classified as implemented, planned, deferred, or a non-goal. `TestLifecycleSimulation` drives every resource through random changes, drift, and faults from a fixed seed. Set `KIXEL_SIM_SEED` to replay a failure or explore other sequences. Run `go generate ./internal/client` after editing the generator. To refresh from staging or a local export, set `KIXEL_OPENAPI_URL` to an HTTPS or `file://` URL before running `just sync-spec`. Review and commit the snapshot and generated types together. [OpenAPI Drift](.github/workflows/openapi-drift.yml) runs daily. It fails if production has drifted from the snapshot, and runs `just check` against both the production and staging specs, skipping route coverage for staging.
 
 Acceptance tests create and destroy real projects named `tfacc-*`. Before running `just acc` or `just sweep`, set `KIXEL_ENDPOINT=https://api.kixel.wtf/v1` and set `KIXEL_TOKEN` to a dedicated staging Organization token with `write:projects`. The API also requires `write:orgs/<org_id>/tokens` to mint a project token in `TestAccProjectToken`.
 
