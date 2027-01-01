@@ -33,6 +33,7 @@ func FuzzClientGuards(f *testing.F) {
 		{DefaultEndpoint, "kixel_secret", "9223372037", "/%zz", "kixel_se\x00cret", 512},
 		{DefaultEndpoint, "kixel_secret", "", "https://kixel.ai/kixel%5Fse%00cret", "kixel_se\u200b\ncret" + strings.Repeat("é", 300), 512},
 		{DefaultEndpoint, "kixel_secret", "", "", "kixel_se\xcfcret", 512},
+		{DefaultEndpoint, "/r", "", "", "", 512},
 		{"https://api.kixel.ai/v1?", "", "Mon, 01 Jan 0001 00:00:00 GMT", "https://kixel.ai:99999/", "x", 100},
 	} {
 		f.Add(seed.endpoint, seed.token, seed.header, seed.billing, seed.message, seed.limit)
@@ -112,13 +113,16 @@ func checkErrors(t *testing.T, raw, token string) {
 		if res.StatusCode == http.StatusFound && apiErr.Code != "redirect" {
 			t.Fatalf("Location %q: %v", raw, err)
 		}
-		for _, field := range []string{apiErr.Code, apiErr.Message} {
-			if len(field) > maxDiagnosticBytes+len("redirect to  refused; fix the endpoint") || !utf8.ValidString(field) || strings.ContainsFunc(field, unprintable) {
+		// Check only what the server supplied, not the client's own words.
+		message := strings.TrimPrefix(apiErr.Message, "redirect to ")
+		message = strings.TrimSuffix(message, " refused; fix the endpoint")
+		for _, field := range []string{apiErr.Code, message} {
+			if len(field) > maxDiagnosticBytes || !utf8.ValidString(field) || strings.ContainsFunc(field, unprintable) {
 				t.Fatalf("unsafe diagnostic %q from %q", field, raw)
 			}
 			// Rejoin whatever an unprintable character or space split.
 			joined := strings.NewReplacer("\uFFFD", "", " ", "").Replace(field)
-			if strings.Contains(joined, token) && !strings.Contains("redirecttorefused;fixtheendpoint(missingLocation)(invalidLocation)unknownhttps://kixel.ai/", token) {
+			if strings.Contains(joined, token) && !strings.Contains("redirect (missingLocation) (invalidLocation) unknown https://kixel.ai/", token) {
 				t.Fatalf("token %q leaked in %q from %q", token, field, raw)
 			}
 		}

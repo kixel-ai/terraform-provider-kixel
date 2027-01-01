@@ -233,7 +233,7 @@ func (c *Client) do(ctx context.Context, r request) error {
 			// A dropped response can follow a committed write. Reuse exactly
 			// the same body and key, and respect any headers already received.
 			if ctx.Err() != nil || !safe || last || tooLong {
-				return err
+				return transportError{err, sanitizeDiagnostic(err.Error(), c.token)}
 			}
 		case res.StatusCode < 300:
 			if r.Out == nil {
@@ -267,6 +267,16 @@ func (c *Client) do(ctx context.Context, r request) error {
 		}
 	}
 }
+
+// transportError sanitizes the text of a net/http error, which can quote a
+// malformed response, while keeping its chain.
+type transportError struct {
+	cause error
+	text  string
+}
+
+func (e transportError) Error() string { return e.text }
+func (e transportError) Unwrap() error { return e.cause }
 
 func sanitizeBillingURL(raw, token string) string {
 	if raw == "" || len(raw) > 512 {
@@ -319,7 +329,7 @@ func redirectError(res *http.Response, token string) error {
 			u.RawQuery = ""
 			u.Fragment = ""
 			location = u.String()
-			// Decode first, so that escaping cannot disguise the token.
+			// Decode first, so that URL escaping does not disguise the token.
 			if decoded, err := url.PathUnescape(location); err == nil {
 				location = decoded
 			}
@@ -342,7 +352,7 @@ func scrubToken(message, token string) string {
 
 // sanitizeDiagnostic makes untrusted text safe to print: one line of printable
 // UTF-8, at most maxDiagnosticBytes long, with every copy of the token redacted
-// even when unprintable characters or spaces split it.
+// even when unprintable characters, combining marks or spaces split it.
 func sanitizeDiagnostic(message, token string) string {
 	var b strings.Builder
 	// Anything past the limit is cut, so a huge body costs no more to scan.
@@ -366,7 +376,7 @@ func sanitizeDiagnostic(message, token string) string {
 }
 
 // splitTokenLen returns how many bytes of message spell the token, ignoring
-// unprintable characters and spaces inside it, or 0 if message does not start
+// characters that splitsToken accepts inside it, or 0 if message does not start
 // with the token.
 func splitTokenLen(message, token string) int {
 	rest := message
@@ -390,9 +400,10 @@ func splitTokenLen(message, token string) int {
 	return len(message) - len(rest)
 }
 
-// Invalid UTF-8 decodes to U+FFFD, which Unicode classes as printable.
+// Invalid UTF-8 decodes to U+FFFD, and some marks, such as U+FE0F, are
+// invisible. Unicode classes both as printable.
 func splitsToken(r rune) bool {
-	return r == utf8.RuneError || unicode.IsSpace(r) || !unicode.IsPrint(r)
+	return r == utf8.RuneError || unicode.IsMark(r) || unicode.IsSpace(r) || !unicode.IsPrint(r)
 }
 
 func truncateDiagnostic(message string, limit int) string {

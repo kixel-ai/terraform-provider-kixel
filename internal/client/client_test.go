@@ -394,6 +394,7 @@ func TestErrorEnvelopeIsSanitized(t *testing.T) {
 		{"token", "a " + token + " b", "a [REDACTED] b"},
 		{"split by NUL", "kixel_se\x00cret", "[REDACTED]"},
 		{"split by newlines and zero-width space", "kixel_\r\nsec\u200bret", "[REDACTED]"},
+		{"split by an invisible mark", "kixel_se\ufe0fcret", "[REDACTED]"},
 		{"control characters", "a\x1b[31m\nb", "a\uFFFD[31m b"},
 		{"oversized", huge, huge[:508] + "…"},
 	} {
@@ -417,6 +418,27 @@ func TestErrorEnvelopeIsSanitized(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// net/http quotes a malformed header line in its error.
+func TestTransportErrorIsSanitized(t *testing.T) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nbad %s\r\n\r\n", r.Header.Get("Authorization"))
+		_ = conn.Close()
+	}))
+	c.attempts = 1
+	err := c.do(t.Context(), request{Method: http.MethodGet, Path: "/projects"})
+	if err == nil || !strings.Contains(err.Error(), "bad Bearer [REDACTED]") || strings.Contains(err.Error(), "kixel_test") {
+		t.Fatalf("err = %v, want a redacted transport error", err)
+	}
+	if _, ok := errors.AsType[*url.Error](err); !ok {
+		t.Fatalf("err = %#v, want the *url.Error kept in its chain", err)
 	}
 }
 
