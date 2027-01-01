@@ -74,5 +74,4 @@ passes in both root and `tools/`, and `TestLifecycleSimulation` passes across
 
 ## Required
 
-- [Harden resource lifecycles, plan modifiers, and input validators](/quest/m0/harden-resource-lifecycle-and-validators.md) - adds `kixel_auth_endpoint` missing-secret cleanup required for post-commit `missSecret(simAuth)` to pass
 - [Harden signing key scope, custody, and JWK handling](/quest/m0/harden-signing-key-scope-and-custody.md) - adds semantic `scope` equivalence and `public_key` whitespace trimming required for `simKey` scope respelling and `custody = "client"` simulation to pass
