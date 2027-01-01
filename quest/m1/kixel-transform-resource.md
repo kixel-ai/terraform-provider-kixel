@@ -260,10 +260,6 @@ generated client/docs/examples/`llms.txt`, `TestLifecycleSimulation` passes
 across `KIXEL_SIM_SEED=1`, `2`, and `3`, and `Tests` on `main` passes live
 staging `TestAccTransform` on Terraform and OpenTofu.
 
-## Required
-
-- [Support tagged oneOf unions and nested merge patches in tools/wire](/quest/m1/wire-unions-and-nested-patches.md) - generates `Transform`, `TransformInput`, and `TransformPatch`/`TransformConfig` wire bindings from `api/openapi.json`
-
 ## Closes
 
 - [#105](https://github.com/kixel-ai/terraform-provider-kixel/issues/105)
