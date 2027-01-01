@@ -293,15 +293,65 @@ func typeName(t tftypes.Type) string {
 // replaces runs the attribute's own plan modifiers over a changed value, so
 // custom modifiers count too.
 func replaces(ctx context.Context, s resourceschema.Schema, a attribute) (bool, error) {
-	var modifiers []planmodifier.String
-	unsupported := 0
+	raw := emptyObject(ctx, s)
+	state := tfsdk.State{Schema: s, Raw: raw}
+	plan := tfsdk.Plan{Schema: s, Raw: raw}
+	config := tfsdk.Config{Schema: s, Raw: raw}
 	switch a := a.(type) {
 	case resourceschema.StringAttribute:
-		modifiers = a.PlanModifiers
+		req := planmodifier.StringRequest{
+			State: state, Plan: plan, Config: config,
+			StateValue: types.StringValue("https://old.example.com"),
+			PlanValue:  types.StringValue("https://new.example.com"),
+		}
+		req.ConfigValue = req.PlanValue
+		for _, m := range a.PlanModifiers {
+			resp := planmodifier.StringResponse{PlanValue: req.PlanValue}
+			m.PlanModifyString(ctx, req, &resp)
+			if err := failed(resp.Diagnostics); err != nil {
+				return false, err
+			}
+			if resp.RequiresReplace {
+				return true, nil
+			}
+			req.PlanValue = resp.PlanValue
+		}
 	case resourceschema.BoolAttribute:
-		// Bool plan modifiers do not imply replacement.
+		req := planmodifier.BoolRequest{
+			State: state, Plan: plan, Config: config,
+			StateValue: types.BoolValue(false),
+			PlanValue:  types.BoolValue(true),
+		}
+		req.ConfigValue = req.PlanValue
+		for _, m := range a.PlanModifiers {
+			resp := planmodifier.BoolResponse{PlanValue: req.PlanValue}
+			m.PlanModifyBool(ctx, req, &resp)
+			if err := failed(resp.Diagnostics); err != nil {
+				return false, err
+			}
+			if resp.RequiresReplace {
+				return true, nil
+			}
+			req.PlanValue = resp.PlanValue
+		}
 	case resourceschema.Int64Attribute:
-		unsupported = len(a.PlanModifiers)
+		req := planmodifier.Int64Request{
+			State: state, Plan: plan, Config: config,
+			StateValue: types.Int64Value(1),
+			PlanValue:  types.Int64Value(2),
+		}
+		req.ConfigValue = req.PlanValue
+		for _, m := range a.PlanModifiers {
+			resp := planmodifier.Int64Response{PlanValue: req.PlanValue}
+			m.PlanModifyInt64(ctx, req, &resp)
+			if err := failed(resp.Diagnostics); err != nil {
+				return false, err
+			}
+			if resp.RequiresReplace {
+				return true, nil
+			}
+			req.PlanValue = resp.PlanValue
+		}
 	case resourceschema.SetAttribute:
 		if len(a.PlanModifiers) == 0 {
 			return false, nil
@@ -309,11 +359,8 @@ func replaces(ctx context.Context, s resourceschema.Schema, a attribute) (bool, 
 		if !a.ElementType.Equal(types.StringType) {
 			return false, fmt.Errorf("add plan modifier support for sets of %s", a.ElementType)
 		}
-		raw := emptyObject(ctx, s)
 		req := planmodifier.SetRequest{
-			State:      tfsdk.State{Schema: s, Raw: raw},
-			Plan:       tfsdk.Plan{Schema: s, Raw: raw},
-			Config:     tfsdk.Config{Schema: s, Raw: raw},
+			State: state, Plan: plan, Config: config,
 			StateValue: types.SetValueMust(types.StringType, []attr.Value{types.StringValue("old")}),
 			PlanValue:  types.SetValueMust(types.StringType, []attr.Value{types.StringValue("new")}),
 		}
@@ -329,36 +376,45 @@ func replaces(ctx context.Context, s resourceschema.Schema, a attribute) (bool, 
 			}
 			req.PlanValue = resp.PlanValue
 		}
-		return false, nil
 	case resourceschema.SingleNestedAttribute:
-		if len(a.PlanModifiers) > 0 {
-			return true, nil
+		if len(a.PlanModifiers) == 0 {
+			return false, nil
+		}
+		// Add the object to an existing resource. Give each child its
+		// schema's typed null so the probe works for any nested shape.
+		fields := make(map[string]attr.Type, len(a.Attributes))
+		values := make(map[string]attr.Value, len(a.Attributes))
+		for name, child := range a.Attributes {
+			typ := child.GetType()
+			v, err := typ.ValueFromTerraform(ctx, tftypes.NewValue(typ.TerraformType(ctx), nil))
+			if err != nil {
+				return false, err
+			}
+			fields[name], values[name] = typ, v
+		}
+		value, diags := types.ObjectValue(fields, values)
+		if err := failed(diags); err != nil {
+			return false, err
+		}
+		req := planmodifier.ObjectRequest{
+			State: state, Plan: plan, Config: config,
+			StateValue: types.ObjectNull(fields),
+			PlanValue:  value,
+		}
+		req.ConfigValue = req.PlanValue
+		for _, m := range a.PlanModifiers {
+			resp := planmodifier.ObjectResponse{PlanValue: req.PlanValue}
+			m.PlanModifyObject(ctx, req, &resp)
+			if err := failed(resp.Diagnostics); err != nil {
+				return false, err
+			}
+			if resp.RequiresReplace {
+				return true, nil
+			}
+			req.PlanValue = resp.PlanValue
 		}
 	default:
 		return false, fmt.Errorf("add plan modifier support for %T", a)
-	}
-	if unsupported > 0 {
-		return false, fmt.Errorf("add plan modifier support for %T", a)
-	}
-
-	raw := emptyObject(ctx, s)
-	req := planmodifier.StringRequest{
-		State:      tfsdk.State{Schema: s, Raw: raw},
-		Plan:       tfsdk.Plan{Schema: s, Raw: raw},
-		Config:     tfsdk.Config{Schema: s, Raw: raw},
-		StateValue: types.StringValue("https://old.example.com"),
-	}
-	req.PlanValue = types.StringValue("https://new.example.com")
-	req.ConfigValue = req.PlanValue
-	for _, m := range modifiers {
-		resp := planmodifier.StringResponse{PlanValue: req.PlanValue}
-		m.PlanModifyString(ctx, req, &resp)
-		if err := failed(resp.Diagnostics); err != nil {
-			return false, err
-		}
-		if resp.RequiresReplace {
-			return true, nil
-		}
 	}
 	return false, nil
 }

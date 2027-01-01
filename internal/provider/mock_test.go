@@ -3,8 +3,8 @@ package provider
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,12 +18,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"golang.org/x/net/idna"
 
 	"github.com/kixel-ai/terraform-provider-kixel/internal/client"
 )
@@ -34,8 +36,8 @@ const (
 	expiresAt = "2026-12-31T12:00:00Z"
 )
 
-// Each test owns one project and its resources. Requests may arrive in
-// parallel from Terraform.
+// Each test manages one project and its resources. A separate project can
+// be seeded for data source reads. Requests may arrive in parallel.
 type mockV1 struct {
 	t           *testing.T
 	mu          sync.Mutex
@@ -58,7 +60,10 @@ type mockV1 struct {
 	secrets     map[string]string // latest signing secret by resource
 	rotations   int
 	authCreates int
+	clientKeys  int
 	streams     int
+
+	lookupProject client.Project
 }
 
 type mockCall struct{ route, body, key string }
@@ -66,15 +71,15 @@ type mockCall struct{ route, body, key string }
 type mockReply struct {
 	status             int
 	body               string
-	skipBodyValidation bool // only for an intentionally malformed response
-	truncate           bool // commit the operation and cut its response short
+	skipBodyValidation bool   // only for an intentionally malformed response
+	truncate           bool   // commit the operation and cut its response short
+	emptySecret        string // commit the creation but return this secret field empty
 }
 
 func newMockV1(t *testing.T) (*mockV1, *httptest.Server) {
 	t.Helper()
 	m := &mockV1{
 		t:           t,
-		project:     client.Project{ID: "demo-project", Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: createdAt},
 		public:      client.PublicAccessResponse{Publish: []string{}, Subscribe: []string{}},
 		keys:        make(map[string]client.SigningKey),
 		streamKeys:  make(map[string]client.StreamKey),
@@ -207,6 +212,18 @@ func (m *mockV1) respond(op string, params map[string]string, call mockCall) moc
 		}
 	}
 	reply := m.handle(op, params, call.body)
+	if field := fault.emptySecret; field != "" {
+		var fields map[string]json.RawMessage
+		var secret string
+		if reply.status != http.StatusCreated || json.Unmarshal([]byte(reply.body), &fields) != nil ||
+			json.Unmarshal(fields[field], &secret) != nil || secret == "" {
+			m.t.Errorf("%s: expected creation with a nonempty %s", op, field)
+			return reply
+		}
+		// Some secrets are required strings. Keep the response schema-valid.
+		fields[field] = json.RawMessage(`""`)
+		reply = jsonReply(reply.status, fields)
+	}
 	if call.key != "" && reply.status < 300 {
 		m.replay[call.key] = reply
 	}
@@ -226,13 +243,18 @@ func (m *mockV1) handle(op string, params map[string]string, body string) mockRe
 	missing := failure(404, "not_found", "resource not found")
 	switch op {
 	case "createProject":
-		if m.project.ID == "" {
-			m.project = client.Project{ID: "p123generated", Name: "Project", Org: "org-test", Role: "owner", CreatedAt: createdAt}
+		project := client.Project{ID: "p123generated", Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: createdAt}
+		decode(&project)
+		if project.ID == m.project.ID || project.ID == m.lookupProject.ID {
+			return failure(409, "already_exists", "project ID already exists")
 		}
-		decode(&m.project)
+		m.project = project
 		return jsonReply(201, m.project)
 	case "updateProject", "getProject":
-		if m.project.ID == "" {
+		if op == "getProject" && pid == m.lookupProject.ID {
+			return jsonReply(200, m.lookupProject)
+		}
+		if pid != m.project.ID {
 			return missing
 		}
 		if op == "updateProject" {
@@ -240,6 +262,9 @@ func (m *mockV1) handle(op string, params map[string]string, body string) mockRe
 		}
 		return jsonReply(200, m.project)
 	case "deleteProject":
+		if pid != m.project.ID {
+			return missing
+		}
 		m.project = client.Project{}
 	case "getOrg":
 		if m.org.ID == "" || oid != m.org.ID {
@@ -366,22 +391,22 @@ func (m *mockV1) handle(op string, params map[string]string, body string) mockRe
 		}
 		publicJSON := []byte(fmt.Sprintf(`{"kty":"%s","alg":"%s","kid":"%s"}`, kty, input.Algorithm, id))
 		if input.Scope != nil {
-			input.Scope.Publish = normalizeSigningScope(input.Scope.Publish)
-			input.Scope.Subscribe = normalizeSigningScope(input.Scope.Subscribe)
-			public, _ := json.Marshal(map[string]any{"kty": kty, "alg": input.Algorithm, "kid": id, "scope": input.Scope})
+			scope := map[string]any{"root": pid, "put": mockGlobs(input.Scope.Publish), "get": mockGlobs(input.Scope.Subscribe)}
+			public, _ := json.Marshal(map[string]any{"kty": kty, "alg": input.Algorithm, "kid": id, "scope": scope})
 			publicJSON = public
 		}
 		key := client.SigningKey{ID: id, Label: *input.Label, Algorithm: input.Algorithm, CanSign: input.Custody == "api", Enabled: true, CreatedAt: createdAt, PublicKey: publicJSON}
 		m.keys[key.ID] = key
 		if input.Custody == "client" {
-			key.PrivateKey = new(m.issued + "generated")
+			m.clientKeys++
+			key.PrivateKey = new(fmt.Sprintf("%sgenerated-%d", m.issued, m.clientKeys))
 		}
 		return jsonReply(201, key)
 	case "importKey":
 		input := client.ImportInput{Label: new(string)}
 		decode(&input)
 		public := []byte(input.Jwk)
-		if decoded, err := base64.RawURLEncoding.DecodeString(input.Jwk); err == nil {
+		if decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(input.Jwk)); err == nil {
 			public = decoded
 		}
 		id := "k2"
@@ -528,12 +553,75 @@ func freeID[T any](prefix string, used map[string]T) string {
 	}
 }
 
+// JWK permissions are subtree globs, unlike the prefix lists on KeyInput.
+func mockGlobs(prefixes []string) []string {
+	globs := make([]string, len(prefixes))
+	for i, prefix := range prefixes {
+		switch {
+		case prefix == "":
+			globs[i] = "**"
+		case strings.Contains(prefix, "*"):
+			globs[i] = prefix
+		default:
+			globs[i] = prefix + "/**"
+		}
+	}
+	return globs
+}
+
 func mockOrigin(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		panic(err)
 	}
-	return u.Scheme + "://" + u.Host
+	host := strings.ToLower(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	} else {
+		host, err = idna.Lookup.ToASCII(host)
+		if err != nil {
+			panic(err)
+		}
+	}
+	if port := u.Port(); port != "" && (u.Scheme != "https" || port != "443") {
+		host += ":" + port
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
+}
+
+func TestMockOrigin(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://BÜCHER.example:443/hook?key=x": "https://xn--bcher-kva.example",
+		"https://A.example:8443/path":           "https://a.example:8443",
+		"https://[::1]:443/path":                "https://[::1]",
+	} {
+		if got := mockOrigin(raw); got != want {
+			t.Errorf("mockOrigin(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestMockDuplicateProject(t *testing.T) {
+	mock, server := newMockV1(t)
+	c, err := client.New(server.URL+"/v1", "kixel_test", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := client.ProjectInput{ID: new("demo-project"), Name: new("First")}
+	if err := c.CreateProject(t.Context(), input, nil); err != nil {
+		t.Fatal(err)
+	}
+	input.Name = new("Duplicate")
+	err = c.CreateProject(t.Context(), input, nil)
+	var apiErr *client.Error
+	if !errors.As(err, &apiErr) || apiErr.Status != 409 || apiErr.Code != "already_exists" {
+		t.Fatalf("duplicate project: %v", err)
+	}
+	mock.mu.Lock()
+	defer mock.mu.Unlock()
+	if mock.project.Name != "First" {
+		t.Errorf("duplicate overwrote project: %+v", mock.project)
+	}
 }
 
 func TestMockV1Resources(t *testing.T) {
@@ -654,7 +742,9 @@ resource "kixel_project" "test" {
 			{
 				ResourceName: "kixel_project.test",
 				PreConfig: func() {
-					mock.inject("GET /v1/projects/demo-project", failure(http.StatusNotFound, "not_found", "gone"))
+					mock.mu.Lock()
+					mock.project = client.Project{}
+					mock.mu.Unlock()
 				},
 				RefreshState:       true,
 				ExpectNonEmptyPlan: true,
@@ -976,8 +1066,11 @@ func TestProjectOmittedName(t *testing.T) {
 resource "kixel_project" "test" {}`, server.URL+"/v1")
 			empty := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
 			start := resource.TestStep{Config: config, Check: resource.TestCheckResourceAttr(addr, "name", "Demo")}
+			id := "p123generated"
 			if imported {
-				start = resource.TestStep{Config: config, ResourceName: addr, ImportState: true, ImportStatePersist: true, ImportStateId: "demo-project"}
+				id = "demo-project"
+				mock.project = client.Project{ID: id, Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: createdAt}
+				start = resource.TestStep{Config: config, ResourceName: addr, ImportState: true, ImportStatePersist: true, ImportStateId: id}
 			}
 			unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 				start,
@@ -989,7 +1082,7 @@ resource "kixel_project" "test" {}`, server.URL+"/v1")
 					mock.project.Name = "Dashboard rename"
 				}, Check: resource.TestCheckResourceAttr(addr, "name", "Dashboard rename")},
 			}})
-			mock.checkBodies("PATCH /v1/projects/demo-project")
+			mock.checkBodies("PATCH /v1/projects/" + id)
 		})
 	}
 }
