@@ -36,8 +36,8 @@ const (
 	expiresAt = "2026-12-31T12:00:00Z"
 )
 
-// Each test owns one project and its resources. Requests may arrive in
-// parallel from Terraform.
+// Each test manages one project and its resources. A separate project can
+// be seeded for data source reads. Requests may arrive in parallel.
 type mockV1 struct {
 	t           *testing.T
 	mu          sync.Mutex
@@ -62,6 +62,8 @@ type mockV1 struct {
 	authCreates int
 	clientKeys  int
 	streams     int
+
+	lookupProject client.Project
 }
 
 type mockCall struct{ route, body, key string }
@@ -243,13 +245,16 @@ func (m *mockV1) handle(op string, params map[string]string, body string) mockRe
 	case "createProject":
 		project := client.Project{ID: "p123generated", Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: createdAt}
 		decode(&project)
-		if project.ID == m.project.ID {
+		if project.ID == m.project.ID || project.ID == m.lookupProject.ID {
 			return failure(409, "already_exists", "project ID already exists")
 		}
 		m.project = project
 		return jsonReply(201, m.project)
 	case "updateProject", "getProject":
-		if m.project.ID == "" {
+		if op == "getProject" && pid == m.lookupProject.ID {
+			return jsonReply(200, m.lookupProject)
+		}
+		if pid != m.project.ID {
 			return missing
 		}
 		if op == "updateProject" {
@@ -257,6 +262,9 @@ func (m *mockV1) handle(op string, params map[string]string, body string) mockRe
 		}
 		return jsonReply(200, m.project)
 	case "deleteProject":
+		if pid != m.project.ID {
+			return missing
+		}
 		m.project = client.Project{}
 	case "getOrg":
 		if m.org.ID == "" || oid != m.org.ID {
@@ -1058,9 +1066,11 @@ func TestProjectOmittedName(t *testing.T) {
 resource "kixel_project" "test" {}`, server.URL+"/v1")
 			empty := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
 			start := resource.TestStep{Config: config, Check: resource.TestCheckResourceAttr(addr, "name", "Demo")}
+			id := "p123generated"
 			if imported {
-				mock.project = client.Project{ID: "demo-project", Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: createdAt}
-				start = resource.TestStep{Config: config, ResourceName: addr, ImportState: true, ImportStatePersist: true, ImportStateId: "demo-project"}
+				id = "demo-project"
+				mock.project = client.Project{ID: id, Name: "Demo", Org: "org-test", Role: "owner", CreatedAt: createdAt}
+				start = resource.TestStep{Config: config, ResourceName: addr, ImportState: true, ImportStatePersist: true, ImportStateId: id}
 			}
 			unitParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 				start,
@@ -1072,7 +1082,7 @@ resource "kixel_project" "test" {}`, server.URL+"/v1")
 					mock.project.Name = "Dashboard rename"
 				}, Check: resource.TestCheckResourceAttr(addr, "name", "Dashboard rename")},
 			}})
-			mock.checkBodies("PATCH /v1/projects/demo-project")
+			mock.checkBodies("PATCH /v1/projects/" + id)
 		})
 	}
 }

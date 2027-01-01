@@ -484,6 +484,17 @@ func pickOther[T any](s *simulator, options []T, current T) T {
 }
 
 func (s *simulator) step(name string, step resource.TestStep) {
+	// A local-only change (e.g. force_destroy) may leave a write fault
+	// unused. Faults belong only to the step that scheduled them.
+	before := step.PreConfig
+	step.PreConfig = func() {
+		s.mock.mu.Lock()
+		clear(s.mock.faults)
+		s.mock.mu.Unlock()
+		if before != nil {
+			before()
+		}
+	}
 	s.trace = append(s.trace, fmt.Sprintf("step %d: %s", len(s.steps)+1, name))
 	s.steps = append(s.steps, step)
 }
@@ -615,7 +626,6 @@ func (s *simulator) randomStep() {
 	s.converge(strings.Join(names, ", "), s.world, actions, func() {
 		s.mock.mu.Lock()
 		defer s.mock.mu.Unlock()
-		clear(s.mock.faults)
 		for route, fault := range faults {
 			s.mock.faults[route] = []mockReply{fault}
 		}
@@ -690,7 +700,11 @@ func (s *simulator) update(kind simKind) plancheck.ResourceActionType {
 			w.encoding = pickOther(s, []int{0, 1, 2}, w.encoding)
 			return plancheck.ResourceActionNoop
 		case n == 0:
-			w.algorithm = pickOther(s, []string{"ES256", "ES384"}, w.algorithm)
+			algorithms := []string{"ES256", "ES384"}
+			if w.custody == "api" {
+				algorithms = append(algorithms, "HS256")
+			}
+			w.algorithm = pickOther(s, algorithms, w.algorithm)
 		case n == 1 && w.algorithm == "":
 			w.material++
 		case n == 1:
@@ -1320,6 +1334,11 @@ func (s *simulator) checkState(w simWorld, state *terraform.State) error {
 			}
 			expect(kind, "previous_secret_expires_at", *expires)
 		case simKey:
+			keyType := "asymmetric"
+			if w.algorithm == "HS256" {
+				keyType = "symmetric"
+			}
+			expect(kind, "key_type", keyType)
 			expect(kind, "custody", w.custody)
 			expect(kind, "private_key", w.privateKey)
 		case simStream:
