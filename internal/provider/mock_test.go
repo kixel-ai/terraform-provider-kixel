@@ -775,19 +775,31 @@ func TestContractValidators(t *testing.T) {
 	}
 
 	// Future server enums and expanded limits must work without a provider release.
-	for kind, fields := range map[string]map[string]any{
-		"project":              {},
-		"project_token":        {"name": strings.Repeat("x", 101)},
-		"org_token":            {"name": strings.Repeat("x", 101)},
-		"public_access":        {},
-		"session_limits":       {"token": 1_000_001},
-		"auth_endpoint":        {"url": "https://auth.example.com", "timeout_ms": 10_001, "secret_rotation_version": "v1", "secret_rotation_overlap_seconds": 604_801},
-		"signing_key":          {"algorithm": "FUTURE", "custody": "api"},
+	future := []tftypes.Value{tftypes.NewValue(tftypes.String, "future/*")}
+	forward := map[string]map[string]any{
+		"project":        {"name": strings.Repeat("x", 101)},
+		"project_token":  {"name": strings.Repeat("x", 101), "read": future, "write": future, "expires_at": "2000-01-01T00:00:00Z"},
+		"org_token":      {"name": strings.Repeat("x", 101), "read": future, "write": future, "expires_at": "2000-01-01T00:00:00Z"},
+		"public_access":  {"publish": future, "subscribe": future},
+		"session_limits": {"token": 1_000_001, "remote": 1_000_001},
+		"auth_endpoint":  {"url": "https://auth.example.com", "timeout_ms": 10_001, "secret_rotation_version": "v1", "secret_rotation_overlap_seconds": 604_801},
+		"signing_key": {"algorithm": "FUTURE", "custody": "future", "label": strings.Repeat("l", 101), "scope": map[string]tftypes.Value{
+			"publish":   tftypes.NewValue(tftypes.Set{ElementType: tftypes.String}, future),
+			"subscribe": tftypes.NewValue(tftypes.Set{ElementType: tftypes.String}, future),
+		}},
 		"stream_key":           {"path": "live/demo", "label": strings.Repeat("l", 101), "expires_at": "2000-01-01T00:00:00.123456+01:00"},
-		"webhook":              {"url": "https://hooks.example.com", "events": []tftypes.Value{tftypes.NewValue(tftypes.String, "future.event")}},
+		"webhook":              {"url": "https://hooks.example.com", "events": []tftypes.Value{tftypes.NewValue(tftypes.String, "future.event")}, "secret_rotation_version": "v1", "secret_rotation_overlap_seconds": 604_801},
 		"org_billing_settings": {"billing_contact": "not-an-email"},
-		"recording_rule":       {"retention_days": 3651, "name": strings.Repeat("n", 101), "description": strings.Repeat("d", 501)},
-	} {
+		"recording_rule":       {"prefix": strings.Repeat("p", 201), "retention_days": 3651, "name": strings.Repeat("n", 101), "description": strings.Repeat("d", 501)},
+	}
+	enums, err := contractEnums()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gap := range contractGaps(schemas.ResourceSchemas, forward, contractExemptions, enums) {
+		t.Error(gap)
+	}
+	for kind, fields := range forward {
 		t.Run(kind, func(t *testing.T) {
 			id, name := "project_id", "project ID"
 			switch kind {
@@ -853,16 +865,43 @@ func TestContractValidators(t *testing.T) {
 					fields["prefix"] = prefix
 					validate(t, kind, fields, "no leading or trailing '/'")
 				}
-				for _, prefix := range []string{"", "a", "live/demo", strings.Repeat("p", 201)} {
+				for _, prefix := range []string{" live", "live ", "live\n", "\t", " "} {
+					fields["prefix"] = prefix
+					validate(t, kind, fields, "Invalid prefix")
+				}
+				for _, prefix := range []string{"", "a", "live/demo", "live\ndemo", strings.Repeat("p", 201)} {
 					fields["prefix"] = prefix
 					validate(t, kind, fields, "")
 				}
 			}
-			for _, invalid := range []string{"", "a/b"} {
+			for _, invalid := range []string{"", "a/b", ".", ".."} {
 				fields[id] = invalid
 				validate(t, kind, fields, "Invalid "+name)
 			}
+			fields[id] = "..."
+			validate(t, kind, fields, "")
 		})
+	}
+	for kind, name := range map[string]string{"project": "project ID", "org": "organization ID"} {
+		for id, want := range map[string]string{"p": "", "": "Invalid " + name, "a/b": "Invalid " + name, ".": "Invalid " + name, "..": "Invalid " + name} {
+			s := schemas.DataSourceSchemas["kixel_"+kind]
+			values := map[string]tftypes.Value{}
+			for _, a := range s.Block.Attributes {
+				values[a.Name] = tftypes.NewValue(a.ValueType(), nil)
+			}
+			values["id"] = tftypes.NewValue(tftypes.String, id)
+			config, err := tfprotov6.NewDynamicValue(s.ValueType(), tftypes.NewValue(s.ValueType(), values))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := server.ValidateDataResourceConfig(t.Context(), &tfprotov6.ValidateDataResourceConfigRequest{TypeName: "kixel_" + kind, Config: &config})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(resp.Diagnostics); (want == "") != (got == 0) || (got > 0 && resp.Diagnostics[0].Summary != want) {
+				t.Errorf("data kixel_%s id %q: want %q, got %v", kind, id, want, resp.Diagnostics)
+			}
+		}
 	}
 	validate(t, "project", map[string]any{"name": ""}, "length must be at least 1")
 	for _, name := range []string{"   ", " project", "project "} {
@@ -872,11 +911,56 @@ func TestContractValidators(t *testing.T) {
 		"": "length must be at least 1", " ops@example.com": "Invalid billing contact",
 		"Ops@example.com": "must be lowercase", "ops@EXAMPLE.com": "must be lowercase",
 		"ops@bücher.example": "ASCII (punycode)", "ops@xn--bcher-kva.example": "",
+		"bücher": "", "bücher@example.com": "", "a@bücher@example.com": "",
 	} {
 		validate(t, "org_billing_settings", map[string]any{"org_id": "o", "billing_contact": contact}, want)
 	}
 	validate(t, "signing_key", map[string]any{"project_id": "p", "algorithm": "ES256", "custody": "api", "label": "key "}, "Invalid label")
 	validate(t, "signing_key", map[string]any{"project_id": "p", "public_key": `{"kty":"EC","d":"secret"}`}, "Invalid public key")
+}
+
+// Import through the provider protocol without configuring an API client, so a
+// resource added later is covered too.
+func TestImportIDs(t *testing.T) {
+	server, err := factories["kixel"]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.GetProviderSchema(t.Context(), &tfprotov6.GetProviderSchemaRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	importErrors := func(t *testing.T, kind, id string) []*tfprotov6.Diagnostic {
+		t.Helper()
+		resp, err := server.ImportResourceState(t.Context(), &tfprotov6.ImportResourceStateRequest{TypeName: kind, ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(resp.Diagnostics) == 0 && len(resp.ImportedResources) != 1 {
+			t.Fatalf("import %q returned %d resources", id, len(resp.ImportedResources))
+		}
+		return resp.Diagnostics
+	}
+	singles := []string{"kixel_project", "kixel_public_access", "kixel_session_limits", "kixel_auth_endpoint", "kixel_org_billing_settings"}
+	for _, kind := range managedTypes(t) {
+		t.Run(kind, func(t *testing.T) {
+			valid := []string{"p/k", ".../.k"}
+			invalid := []string{"", "p", "p/", "/k", "./k", "../k", "p/.", "p/..", "p/k/x"}
+			if slices.Contains(singles, kind) {
+				valid = []string{"p", "..."}
+				invalid = []string{"", ".", "..", "/", "p/k", "../k"}
+			}
+			for _, id := range valid {
+				if diags := importErrors(t, kind, id); len(diags) != 0 {
+					t.Errorf("import %q: %v", id, diags[0])
+				}
+			}
+			for _, id := range invalid {
+				if diags := importErrors(t, kind, id); len(diags) != 1 || diags[0].Summary != "Invalid import ID" {
+					t.Errorf("import %q was not refused: %v", id, diags)
+				}
+			}
+		})
+	}
 }
 
 func TestProjectOmittedName(t *testing.T) {

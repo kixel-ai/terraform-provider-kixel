@@ -161,15 +161,7 @@ func TestAccOrgBillingSettings(t *testing.T) {
 	if os.Getenv(resource.EnvTfAcc) == "" || os.Getenv("KIXEL_ACC_ORG_BILLING") != "1" {
 		t.Skip("set TF_ACC=1 and KIXEL_ACC_ORG_BILLING=1 to change the token's organization billing contact")
 	}
-	preCheck(t)
-	endpoint := os.Getenv("KIXEL_ENDPOINT")
-	if endpoint == "" {
-		endpoint = client.DefaultEndpoint
-	}
-	c, err := client.New(endpoint, os.Getenv("KIXEL_TOKEN"), "terraform-provider-kixel/test")
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := acceptanceClient(t)
 	var token client.ApiToken
 	if err := c.GetCurrentToken(t.Context(), &token); err != nil {
 		t.Fatal(err)

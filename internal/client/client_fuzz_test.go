@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -29,6 +30,10 @@ func FuzzClientGuards(f *testing.F) {
 		{DefaultEndpoint, "kixel_b", "", "javascript:alert(1)", "", 3},
 		{DefaultEndpoint, "kixel_c", "", "https://kixel.ai/a\u0080b", "", 3},
 		{DefaultEndpoint, "kixel_d", "", "https://kixel.ai:99999/", "", 3},
+		{DefaultEndpoint, "kixel_secret", "9223372037", "/%zz", "kixel_se\x00cret", 512},
+		{DefaultEndpoint, "kixel_secret", "", "https://kixel.ai/kixel%5Fse%00cret", "kixel_se\u200b\ncret" + strings.Repeat("é", 300), 512},
+		{DefaultEndpoint, "kixel_secret", "", "", "kixel_se\xcfcret", 512},
+		{DefaultEndpoint, "/r", "", "", "", 512},
 		{"https://api.kixel.ai/v1?", "", "Mon, 01 Jan 0001 00:00:00 GMT", "https://kixel.ai:99999/", "x", 100},
 	} {
 		f.Add(seed.endpoint, seed.token, seed.header, seed.billing, seed.message, seed.limit)
@@ -43,8 +48,8 @@ func FuzzClientGuards(f *testing.F) {
 			t.Fatalf("ValidateToken(%q) accepted = %t, want %t", token, tokenOK, want)
 		}
 
-		if d := retryAfter(http.Header{"Retry-After": {header}}); d < 0 {
-			t.Fatalf("retryAfter(%q) = %s", header, d)
+		if d, tooLong := retryAfter(http.Header{"Retry-After": {header}}); d < 0 || tooLong && d != 0 {
+			t.Fatalf("retryAfter(%q) = %s, %t", header, d, tooLong)
 		}
 
 		limit := max(int(rawLimit), len("…"))
@@ -69,6 +74,10 @@ func FuzzClientGuards(f *testing.F) {
 				t.Fatalf("token %q leaked in %q", token, out)
 			}
 		}
+		split := token[:len(token)/2] + "\x00" + token[len(token)/2:]
+		for _, raw := range []string{message, message + token, token + message, message + split, split + message} {
+			checkErrors(t, raw, token)
+		}
 		for _, raw := range []string{billing, billing + token, "https://kixel.ai/?t=" + token} {
 			if out := sanitizeBillingURL(raw, token); out != "" {
 				checkBillingURL(t, raw, out, token)
@@ -76,6 +85,51 @@ func FuzzClientGuards(f *testing.F) {
 		}
 	})
 }
+
+// Send raw through every field and header an untrusted server controls.
+func checkErrors(t *testing.T, raw, token string) {
+	t.Helper()
+	c, err := New(DefaultEndpoint, token, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.attempts = 1
+	envelope, err := json.Marshal(map[string]string{"code": raw, "message": raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, res := range []*http.Response{
+		{StatusCode: http.StatusBadRequest, Body: io.NopCloser(bytes.NewReader(envelope))},
+		{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader(raw))},
+		{StatusCode: http.StatusFound, Header: http.Header{"Location": {raw}}, Body: http.NoBody},
+		{StatusCode: http.StatusFound, Header: http.Header{"Location": {"https://kixel.ai/" + url.PathEscape(raw)}}, Body: http.NoBody},
+	} {
+		c.http.Transport = transport(func(*http.Request) (*http.Response, error) { return res, nil })
+		err := c.do(t.Context(), request{Method: http.MethodGet, Path: "/projects"})
+		apiErr, ok := errors.AsType[*Error](err)
+		if !ok {
+			t.Fatalf("%d response with %q: %v", res.StatusCode, raw, err)
+		}
+		if res.StatusCode == http.StatusFound && apiErr.Code != "redirect" {
+			t.Fatalf("Location %q: %v", raw, err)
+		}
+		// Check only what the server supplied, not the client's own words.
+		message := strings.TrimPrefix(apiErr.Message, "redirect to ")
+		message = strings.TrimSuffix(message, " refused; fix the endpoint")
+		for _, field := range []string{apiErr.Code, message} {
+			if len(field) > maxDiagnosticBytes || !utf8.ValidString(field) || strings.ContainsFunc(field, unprintable) {
+				t.Fatalf("unsafe diagnostic %q from %q", field, raw)
+			}
+			// Rejoin whatever an unprintable character or space split.
+			joined := strings.NewReplacer("\uFFFD", "", " ", "").Replace(field)
+			if strings.Contains(joined, token) && !strings.Contains("redirect (missingLocation) (invalidLocation) unknown https://kixel.ai/", token) {
+				t.Fatalf("token %q leaked in %q from %q", token, field, raw)
+			}
+		}
+	}
+}
+
+func unprintable(r rune) bool { return r != utf8.RuneError && !unicode.IsPrint(r) }
 
 func spaceOrControl(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
 

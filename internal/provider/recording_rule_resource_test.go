@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"regexp"
 	"slices"
@@ -213,6 +215,86 @@ func TestOfflineRecordingRuleForceDestroyBatchesAndDisablesFirst(t *testing.T) {
 	mock.checkBodies("PATCH /v1/projects/p/recording/rules/r", `{"enabled":false}`)
 	if calls := mock.routes(); !reflect.DeepEqual(calls, []string{"PATCH /v1/projects/p/recording/rules/r", drain, drain, "DELETE /v1/projects/p/recording/rules/r"}) {
 		t.Fatalf("calls = %v", calls)
+	}
+}
+
+func TestOfflineRecordingRuleForceDestroyStops(t *testing.T) {
+	const drain = "DELETE /v1/projects/p/recordings?rule=r"
+	const remove = "DELETE /v1/projects/p/recording/rules/r"
+	more := jsonReply(202, client.DeletingRecordings{Status: "deleting", Pending: 100, More: new(true)})
+	for _, tc := range []struct {
+		name        string
+		more        int // replies that report more recordings
+		cancelAfter int // drain requests before the operation is canceled
+		drains      int
+		want        string
+	}{
+		{"last batch completes", maxDrainBatches - 1, 0, maxDrainBatches, ""},
+		{"never completes", maxDrainBatches + 1, 0, maxDrainBatches, "still reported more recordings after 1000 batches"},
+		{"canceled", maxDrainBatches, 2, 2, "context canceled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mock, _ := newMockV1(t)
+			mock.rules["r"] = existingRule()
+			mock.inject(drain, slices.Repeat([]mockReply{more}, tc.more)...)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			drains := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mock.ServeHTTP(w, r)
+				if r.Method+" "+r.URL.RequestURI() == drain {
+					if drains++; drains == tc.cancelAfter {
+						cancel()
+					}
+				}
+			}))
+			defer server.Close()
+			c, err := client.New(server.URL+"/v1", "token", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := &recordingRuleResource{client: c}
+			state := nullResourceState(t, resourceSchema(t, r))
+			model := recordingRuleModel{ProjectID: types.StringValue("p"), ID: types.StringValue("r"), ForceDestroy: types.BoolValue(true)}
+			if diags := state.Set(t.Context(), &model); diags.HasError() {
+				t.Fatal(diags)
+			}
+			var resp frameworkresource.DeleteResponse
+			r.Delete(ctx, frameworkresource.DeleteRequest{State: state}, &resp)
+			if tc.want == "" {
+				if resp.Diagnostics.HasError() {
+					t.Fatal(resp.Diagnostics)
+				}
+			} else if !resp.Diagnostics.HasError() || !strings.Contains(resp.Diagnostics[0].Detail(), ruleDisabled) || !strings.Contains(resp.Diagnostics[0].Detail(), tc.want) {
+				t.Fatalf("want %q, got %v", tc.want, resp.Diagnostics)
+			}
+			want := append([]string{"PATCH /v1/projects/p/recording/rules/r"}, slices.Repeat([]string{drain}, tc.drains)...)
+			if tc.want == "" {
+				want = append(want, remove)
+			}
+			if got := mock.routes(); !slices.Equal(got, want) {
+				t.Fatalf("made %d requests ending in %q, want %d ending in %q", len(got), got[len(got)-1], len(want), want[len(want)-1])
+			}
+		})
+	}
+}
+
+func TestRecordingRuleDrainChecksContext(t *testing.T) {
+	mock, server := newMockV1(t)
+	c, err := client.New(server.URL+"/v1", "token", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var diags diag.Diagnostics
+	r := &recordingRuleResource{client: c}
+	if r.drain(ctx, "p", "r", &diags) || !diags.HasError() || !strings.Contains(diags[0].Detail(), ruleDisabled+"The operation stopped before every recording was deleted") {
+		t.Fatalf("diagnostics = %v", diags)
+	}
+	if calls := mock.routes(); len(calls) != 0 {
+		t.Fatalf("a canceled drain still called %v", calls)
 	}
 }
 

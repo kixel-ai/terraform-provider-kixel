@@ -59,7 +59,7 @@ Creation atomically fails when the project already has an auth endpoint. Import 
 
 ### Signing keys
 
-Changing `algorithm`, `custody`, `scope`, or `public_key` on `kixel_signing_key` replaces the key and immediately invalidates tokens it signed. To rotate without downtime, keep two `kixel_signing_key` resources overlapping. Add the new key, move token signers to it, wait for existing tokens to expire, then remove the old key in a second apply. Never use a single-resource `create_before_destroy` rotation.
+Changing `algorithm`, `custody`, `public_key`, or what `scope` grants on `kixel_signing_key` replaces the key and immediately invalidates tokens it signed. To rotate without downtime, keep two `kixel_signing_key` resources overlapping. Add the new key, move token signers to it, wait for existing tokens to expire, then remove the old key in a second apply. Never use a single-resource `create_before_destroy` rotation.
 
 ### Stream keys
 
@@ -143,7 +143,7 @@ Import: `terraform import kixel_auth_endpoint.<name> <project_id>`
 
 A key that signs the media tokens publishers and viewers present to the relay.
 
-Generate a key with `algorithm`, `custody`, and optional `scope`, or register your own asymmetric key with `public_key` and sign tokens yourself. Changing `algorithm`, `custody`, `scope`, or replacing a configured `public_key` replaces the key and invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
+Generate a key with `algorithm`, `custody`, and optional `scope`, or register your own asymmetric key with `public_key` and sign tokens yourself. Changing `algorithm`, `custody`, or what `scope` grants, or replacing a configured `public_key`, replaces the key and invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.
 
 Docs: [docs/resources/signing_key.md](docs/resources/signing_key.md)
 
@@ -156,8 +156,8 @@ Import: `terraform import kixel_signing_key.<name> <project_id>/<id>`
 | `custody` | string | optional, replaces | Private-key custody for generated keys. `api` keeps the private key on Kixel and `client` returns it once for local signing. Changing this replaces the key. |
 | `enabled` | bool | optional, computed | Whether the relay accepts tokens signed by this key. Defaults to `true`. Disabling a signing key permanently deletes all stream keys created by its media tokens, even if re-enabled later. |
 | `label` | string | optional, computed | Human-readable label (trimmed, at most 100 characters). Defaults to `""`. |
-| `public_key` | string | optional, replaces | Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Switching from a generated key replaces it. After import, only a JWK matching the existing asymmetric key can be adopted in place. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while semantically equivalent JSON or base64url formatting avoids replacement. |
-| `scope` | object | optional, replaces | Optional project-relative publish and subscribe prefixes for generated keys. Changing this replaces the key. |
+| `public_key` | string | optional, replaces | Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Switching from a generated key replaces it. After import, only a JWK matching the existing asymmetric key and its `scope` can be adopted in place. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while equivalent JSON, base64url, or `scope` spelling avoids replacement. |
+| `scope` | object | optional, replaces | Optional project-relative publish and subscribe prefixes for generated keys. Changing what it grants replaces the key, while an equivalent edit, such as removing `live/cam` beside `live`, does not. |
 | `scope.publish` | set(string) | optional, computed | Prefixes the key may publish to. An empty string covers the whole project. An omitted direction grants nothing. |
 | `scope.subscribe` | set(string) | optional, computed | Prefixes the key may subscribe to. An empty string covers the whole project. An omitted direction grants nothing. |
 | `can_sign` | bool | computed | Whether the key can sign tokens. |
@@ -207,7 +207,7 @@ Import: `terraform import kixel_recording_rule.<name> <project_id>/<id>`
 | `enabled` | bool | optional, computed | Whether the rule records new broadcasts. Defaults to `true`. |
 | `force_destroy` | bool | optional, computed | On destroy or replacement, disable the rule and delete all recordings before deleting it. Defaults to `false`, which refuses while recordings remain. Changing this flag in the same apply as a `prefix` or `project_id` replacement is refused at plan time. Apply the flag alone first. Destroy and other forms of replacement still use the value from prior state. With a Project token, requires both `write:recording` and `write:recordings`. |
 | `name` | string | optional, computed | Optional name for the recording rule. Defaults to `""`. |
-| `prefix` | string | optional, computed, replaces | Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/`). Defaults to `""`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`. |
+| `prefix` | string | optional, computed, replaces | Broadcast path prefix relative to the project (up to 200 bytes, no leading or trailing `/` or whitespace). Defaults to `""`, matching every path. Changing this replaces the rule and deletes its recordings when `force_destroy = true`. |
 | `retention_days` | number | optional, computed | Days to keep recordings in managed archive storage. Accepts `1`, `7`, `30`, `90`, `180`, or `365`. Defaults to `7`. |
 | `transcribe` | bool | optional, computed | Batch-transcribe completed recordings. Defaults to `false`. |
 | `created_at` | string | computed | Creation time, RFC 3339. |

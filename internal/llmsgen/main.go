@@ -73,6 +73,10 @@ func render(ctx context.Context, p provider.Provider, template, example string) 
 		return "", err
 	}
 
+	if err := described(schema.Schema.MarkdownDescription); err != nil {
+		return "", fmt.Errorf("provider: %w", err)
+	}
+
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Kixel Terraform and OpenTofu provider\n\n> %s\n\n", schema.Schema.MarkdownDescription)
 	b.WriteString("Generated from the provider schema by `just docs`. Do not edit.\n\n")
@@ -82,7 +86,7 @@ func render(ctx context.Context, p provider.Provider, template, example string) 
 	}
 	rows, err := attributeRows(schema.Schema.Attributes, "", nil)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("provider: %w", err)
 	}
 	writeTable(&b, rows)
 
@@ -121,15 +125,26 @@ func render(ctx context.Context, p provider.Provider, template, example string) 
 		if len(s.Schema.Blocks) > 0 {
 			return "", fmt.Errorf("data.%s: schema blocks are not supported", meta2.TypeName)
 		}
+		if err := described(s.Schema.MarkdownDescription); err != nil {
+			return "", fmt.Errorf("data.%s: %w", meta2.TypeName, err)
+		}
 		rows, err := attributeRows(s.Schema.Attributes, "", nil)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("data.%s: %w", meta2.TypeName, err)
 		}
 		writeHeading(&b, "data."+meta2.TypeName, s.Schema.MarkdownDescription, docLink("data-sources", meta.TypeName, meta2.TypeName))
 		b.WriteString("\n")
 		writeTable(&b, rows)
 	}
 	return b.String(), nil
+}
+
+// described refuses a schema the registry and agents could not understand.
+func described(markdown string) error {
+	if strings.TrimSpace(markdown) == "" {
+		return errors.New("MarkdownDescription is empty")
+	}
+	return nil
 }
 
 func writeResource(ctx context.Context, b *strings.Builder, providerName string, r resource.Resource) (string, error) {
@@ -142,6 +157,9 @@ func writeResource(ctx context.Context, b *strings.Builder, providerName string,
 	}
 	if len(s.Schema.Blocks) > 0 {
 		return meta.TypeName, errors.New("schema blocks are not supported")
+	}
+	if err := described(s.Schema.MarkdownDescription); err != nil {
+		return meta.TypeName, err
 	}
 	rows, err := attributeRows(s.Schema.Attributes, "", func(a attribute) (bool, error) {
 		return replaces(ctx, s.Schema, a)
@@ -223,6 +241,9 @@ func attributeRows[A attribute](attrs map[string]A, prefix string, replaces func
 	var rows []row
 	for _, name := range names {
 		r := row{name: prefix + name, attribute: attrs[name]}
+		if err := described(r.GetMarkdownDescription()); err != nil {
+			return nil, fmt.Errorf("%s: %w", r.name, err)
+		}
 		if replaces != nil {
 			var err error
 			if r.replaces, err = replaces(r.attribute); err != nil {

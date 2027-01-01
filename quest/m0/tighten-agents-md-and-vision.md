@@ -18,25 +18,19 @@ Grounded in a cross-host audit of 235 sessions (`azure-arm`, `mini`, `fedora`,
 maintainer direction to replace prose rules with mechanical guards wherever
 possible:
 
-- **What moves from prose to mechanical guards (prerequisites in `## Required`):**
+- **What moves from prose to mechanical guards:**
   - Null/unknown/destroy guards in validators, `ModifyPlan`, and plan modifiers
-    → `TestSchemaGuards` in
-    [mechanical-schema-and-safety-guards.md](/quest/m0/mechanical-schema-and-safety-guards.md).
+    → `TestSchemaGuards` (landed).
   - Mandatory attribute coverage in `TestContractValidators` → reflective
-    schema check in
-    [mechanical-schema-and-safety-guards.md](/quest/m0/mechanical-schema-and-safety-guards.md).
+    schema check (landed).
   - Complete schema `Description`s for cold-start agents → fail-closed check in
-    `internal/llmsgen` in
-    [mechanical-schema-and-safety-guards.md](/quest/m0/mechanical-schema-and-safety-guards.md).
+    `internal/llmsgen` (landed).
   - Live `TestAcc*` acceptance coverage for every registered resource → AST
-    check across `internal/provider/*_test.go` in
-    [mechanical-schema-and-safety-guards.md](/quest/m0/mechanical-schema-and-safety-guards.md).
+    check across `internal/provider/*_test.go` (landed).
   - Production-default safety warning for `just acc` / `just sweep` →
-    fail-closed endpoint guard in `provider_test.go` in
-    [mechanical-schema-and-safety-guards.md](/quest/m0/mechanical-schema-and-safety-guards.md).
+    fail-closed endpoint guard in `provider_test.go` (landed).
   - Missing-tool `nix develop` caveats across `just` recipes → automatic Nix
-    shell entry in `justfile` in
-    [auto-nix-justfile-and-readme-sync.md](/quest/m0/auto-nix-justfile-and-readme-sync.md).
+    shell entry in `justfile` (landed).
   - Post-commit secret cleanup, independent `mockV1` normalizers, and semantic
     equality under respelling → `TestLifecycleSimulation` +
     [strengthen-sim-and-codegen-proofs.md](/quest/m1/strengthen-sim-and-codegen-proofs.md).
@@ -57,10 +51,10 @@ possible:
 Decided 2027-01-01 (maintainer, /quest-run):
 
 - ✅ Replace `AGENTS.md` with the lean version below and prune the duplicated CI
-  environment names from `VISION.md`, once the prerequisites land. (Rejected:
-  pruning only `VISION.md`, or dropping the quest.)
+  environment names from `VISION.md`. (Rejected: pruning only `VISION.md`, or
+  dropping the quest.)
 
-Implementation (once the prerequisites land):
+Implementation:
 
 - **Replace `AGENTS.md` with the lean text below** (keeping the verbatim
   `Quests:` footer line). **Ordering note with `publish-v0-1-0.md`:** if
@@ -92,11 +86,6 @@ Quests: before any work, run `quest context` and follow it, or read https://gith
 
 Verification: `quest check` passes, `git diff --check` is clean, and `just ci`
 passes via `.githooks/pre-push` with zero drift.
-
-## Required
-
-- [Convert recurring agent-context rules into mechanical schema and safety guards](/quest/m0/mechanical-schema-and-safety-guards.md) - enforces schema guards, `TestContractValidators` attribute coverage, non-empty `llmsgen` descriptions, and the fail-closed production acceptance guard before removing the corresponding prose
-- [Auto-enter Nix dev shell in remaining justfile recipes and sync README drift note](/quest/m0/auto-nix-justfile-and-readme-sync.md) - makes Nix dev-shell auto-entry universal across `just` recipes before removing the `nix develop` note
 
 ## Related
 

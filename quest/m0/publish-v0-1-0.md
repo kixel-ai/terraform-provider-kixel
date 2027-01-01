@@ -18,9 +18,7 @@ Decided 2026-12-27 (`quest-plan`, maintainer), refined 2026-12-29
   align-signing-keys-pre-freeze.md)
   and restore production contract tracking (`https://doc.kixel.ai/api.json`
   plus the staging compatibility leg in `.github/workflows/openapi-drift.yml`)
-  in pre-tag prerequisite
-  [restore-prod-openapi-tracking.md](/quest/m0/restore-prod-openapi-tracking.md)
-  once production deploys `#7984`, `#8003`, and `#8035`, so `v0.1.0` is never
+  before tagging, once production deploys `#7984`, `#8003`, and `#8035`, so `v0.1.0` is never
   tagged from an unverified staging snapshot. (Rejected: staying blocked on
   production while staging acceptance fails on `main`, or restoring production
   tracking only after tagging `v0.1.0`.)
@@ -59,13 +57,16 @@ Decided 2026-12-31 (maintainer, /quest-run):
 
 Decided 2027-01-01 (maintainer, /quest-run):
 
-- ✅ Tag `v0.1.0` once production OpenAPI tracking and the three hardening
-  quests in `## Required` are on `main` with green `Tests`, so the first public
-  version ships without those known lifecycle, signing-key, and retry bugs. The
-  orchestrator may push the tag once every condition holds; registry account
-  setup stays with the maintainer. (Rejected: tagging as soon as production
-  tracking lands and shipping the fixes in `0.1.x`, or holding the tag for the
-  maintainer.)
+- ✅ Tag `v0.1.0` once production OpenAPI tracking
+  ([#103](https://github.com/kixel-ai/terraform-provider-kixel/pull/103)) and the
+  lifecycle ([#99](https://github.com/kixel-ai/terraform-provider-kixel/pull/99)),
+  signing-key ([#101](https://github.com/kixel-ai/terraform-provider-kixel/pull/101)),
+  and retry ([#102](https://github.com/kixel-ai/terraform-provider-kixel/pull/102))
+  hardening are on `main` with green `Tests`, so the first public version ships
+  without those known bugs. The orchestrator may push the tag once every
+  condition holds; registry account setup stays with the maintainer. (Rejected:
+  tagging as soon as production tracking lands and shipping the fixes in
+  `0.1.x`, or holding the tag for the maintainer.)
 
 Implementation (runs once `v0.1.0` is tagged and published):
 
@@ -94,13 +95,6 @@ Verification: `just ci` passes with zero `docs/` or `examples/` drift, and both
 `terraform init` and `tofu init` resolve `kixel-ai/kixel` `0.1.0` cleanly from
 the public registries with `version = "~> 0.1.0"`.
 
-## Required
-
-- [Restore production OpenAPI tracking before tagging v0.1.0](/quest/m0/restore-prod-openapi-tracking.md) - restores `doc.kixel.ai` tracking and verifies `just ci` against production's OpenAPI 3.1 contract once `#7984`, `#8003`, and `#8035` deploy to production
-- [Harden resource lifecycles, plan modifiers, and input validators](/quest/m0/harden-resource-lifecycle-and-validators.md) - fixes wedged singletons and unbounded drains before the first public version
-- [Harden signing key scope, custody, and JWK handling](/quest/m0/harden-signing-key-scope-and-custody.md) - stops equivalent `scope` edits from replacing live signing keys
-- [Harden HTTP client retry policy, Retry-After handling, and diagnostic redaction](/quest/m0/harden-http-client-retries-and-redaction.md) - fixes retries and token redaction before the first public version
-
 ## Waiting
 
-- Maintainer (action): once every quest in `## Required` has landed on `main` and the `Tests` workflow on `main` is green (`gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success` across `build`, `Acceptance: terraform`, and `Acceptance: tofu`), push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` (the orchestrator may push the tag, as decided 2027-01-01). Then the maintainer wires the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
+- Maintainer (action): once the `Tests` workflow on `main` is green (`gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success` across `build`, `Acceptance: terraform`, and `Acceptance: tofu`), push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` (the orchestrator may push the tag, as decided 2027-01-01). Then the maintainer wires the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
