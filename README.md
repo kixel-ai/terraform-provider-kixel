@@ -22,7 +22,7 @@ resource "kixel_signing_key" "publish" {
 }
 ```
 
-Not yet published to the Terraform or OpenTofu registries (pre-1.0). See [docs/index.md](docs/index.md) for authentication, behavior, secret rotation, and provider configuration. Agents can read the whole schema in [llms.txt](llms.txt).
+Published on the [Terraform Registry](https://registry.terraform.io/providers/kixel-ai/kixel/latest). While the provider is `0.x`, only minor releases can break schemas, so pin `~> 0.1.0`. See [docs/index.md](docs/index.md) for authentication, behavior, secret rotation, and provider configuration. Agents can read the whole schema in [llms.txt](llms.txt).
 
 ## Resources and Data Sources
 

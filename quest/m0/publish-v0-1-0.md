@@ -68,33 +68,27 @@ Decided 2027-01-01 (maintainer, /quest-run):
   tagging as soon as production tracking lands and shipping the fixes in
   `0.1.x`, or holding the tag for the maintainer.)
 
-Implementation (runs once `v0.1.0` is tagged and published):
+Done 2027-01-01:
 
-- **Registry install & staging dogfood check:**
-  - Verify `gh release view v0.1.0` contains all OS/arch zips from
-    `.goreleaser.yml`, `_manifest.json`, `_SHA256SUMS`, and `_SHA256SUMS.sig`.
-  - In a throwaway directory (`.tmp/smoke-v0-1-0`, removed before commit) with
-    no `dev_overrides`, run `terraform init` and `tofu init` against
-    `kixel-ai/kixel` `version = "~> 0.1.0"` to confirm both registries resolve
-    `0.1.0`.
-  - Apply `examples/quickstart/main.tf` against `https://api.kixel.wtf/v1`,
-    confirm a follow-up `plan` reports zero diff, and destroy cleanly.
-- **Post-publish repository updates (`README.md`, `AGENTS.md`):**
-  - Remove the "Not yet published to the registries" note from `README.md`
-    (the `version = "~> 0.1.0"` example constraints and regenerated `docs/`
-    landed in PR #58).
-  - Update `AGENTS.md`'s pre-1.0 rule to reflect the published `0.x` lifecycle:
-    keep `0.1.x` patch releases backwards-compatible and reserve breaking
-    schema changes for `0.x` minor bumps until `1.0`, while still forbidding
-    legacy compatibility shims.
-  - File a lightweight follow-up GitHub issue to link the published provider
-    from `doc.kixel.ai` and track real-world dogfooding feedback for future
-    resources.
+- ✅ `v0.1.0` is tagged and released with signed checksums, and the Terraform
+  Registry lists it with its release webhook active.
+- ✅ `terraform init` with no `dev_overrides` installs `0.1.0` from the public
+  registry. `examples/quickstart/main.tf` applied against staging, planned no
+  changes, and destroyed cleanly.
+- ✅ `README.md` and `AGENTS.md` describe the published `0.x` lifecycle.
 
-Verification: `just ci` passes with zero `docs/` or `examples/` drift, and both
-`terraform init` and `tofu init` resolve `kixel-ai/kixel` `0.1.0` cleanly from
-the public registries with `version = "~> 0.1.0"`.
+Implementation (once OpenTofu merges
+[opentofu/registry#7697](https://github.com/opentofu/registry/pull/7697)):
+
+- In a throwaway `.tmp/` directory with no `dev_overrides`, run `tofu init`
+  against `kixel-ai/kixel` `version = "~> 0.1.0"`. Then apply
+  `examples/quickstart/main.tf` against `https://api.kixel.wtf/v1`, confirm a
+  follow-up `plan` reports no changes, and destroy.
+- Add the OpenTofu Registry beside the Terraform Registry link in `README.md`.
+
+Verification: `tofu init` resolves `kixel-ai/kixel` `0.1.0` from the public
+registry, and `just ci` passes with zero `docs/` or `examples/` drift.
 
 ## Waiting
 
-- Maintainer (action): once the `Tests` workflow on `main` is green (`gh run list --branch main --workflow Tests --limit 1 --json conclusion --jq '.[0].conclusion'` prints `success` across `build`, `Acceptance: terraform`, and `Acceptance: tofu`), push an annotated `v0.1.0` tag on `main` to trigger `.github/workflows/release.yml` (the orchestrator may push the tag, as decided 2027-01-01). Then the maintainer wires the Terraform Registry webhook / OpenTofu provider entry. Verify: `gh release view v0.1.0` lists the signed checksums and both registries resolve `kixel-ai/kixel` `0.1.0`.
+- opentofu/registry: its maintainers merge [opentofu/registry#7697](https://github.com/opentofu/registry/pull/7697). Verify: `curl -fsS https://registry.opentofu.org/v1/providers/kixel-ai/kixel/versions` lists `0.1.0`.
