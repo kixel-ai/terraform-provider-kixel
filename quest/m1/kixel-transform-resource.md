@@ -20,16 +20,17 @@ Decided 2027-01-01 (`quest-import`, orchestrator):
 - ✅ Model `/v1/projects/{pid}/transforms` as a single `kixel_transform`
   resource using kind-as-nested-attribute (`transcribe = { ... }`
   `SingleNestedAttribute` with `ExactlyOneOf` ready for future kinds; switching
-  kinds requires replacement) and read-only computed `kind`
-  (`UseStateForUnknown`). This makes kind/config mismatches unrepresentable,
-  avoids null-vs-empty-object drift when future kinds ship, avoids a
-  `contractExemptions` carve-out in `TestContractValidators`, and matches
-  `kixel_signing_key`'s precedent (`internal/provider/signing_key_resource.go:80-83`).
-  (Rejected: one resource per kind such as `kixel_transcribe_transform`, which
-  contradicts `moq-dev/moq.pro#8079`'s unified `/transforms` envelope/ID
-  namespace and duplicates 9 common attributes, revision CAS, simulator, and
-  acceptance harnesses per kind; flat `config = { ... }` with required `kind`,
-  which degrades into an untyped bag of mutually exclusive fields once
+  kinds will require replacement once a second kind ships) and read-only
+  computed `kind` (`UseStateForUnknown`). This makes kind/config mismatches
+  unrepresentable, avoids null-vs-empty-object drift when future kinds ship,
+  avoids a `contractExemptions` carve-out in `TestContractValidators`, and
+  matches `kixel_signing_key`'s precedent
+  (`internal/provider/signing_key_resource.go:80-83`). (Rejected: one resource
+  per kind such as `kixel_transcribe_transform`, which contradicts
+  `moq-dev/moq.pro#8079`'s unified `/transforms` envelope/ID namespace and
+  duplicates 9 common attributes, revision CAS, simulator, and acceptance
+  harnesses per kind; flat `config = { ... }` with required `kind`, which
+  degrades into an untyped bag of mutually exclusive fields once
   `transcode`/other kinds land.)
 - ✅ Store `revision` in Plugin Framework Private State
   (`resp.Private.SetKey` / `req.Private.GetKey` with JSON-encoded string under
@@ -89,14 +90,18 @@ Implementation:
     - `enabled`: Optional, Computed Bool, Default `true`.
     - `transcribe`: Optional `SingleNestedAttribute` with
       `objectvalidator.ExactlyOneOf(path.MatchRoot("transcribe"))` (ready for
-      sibling kind attributes) and a custom `planmodifier.Object` that sets
-      `resp.RequiresReplace = true` **only** when presence flips between null
-      and non-null (guarding destroy `req.Plan.Raw.IsNull()` so
-      `TestSchemaGuards` passes, patching in-place updates inside `transcribe`
-      without replacing, and matching `internal/llmsgen/main.go:379-415`'s
-      null-to-object `replaces()` probe):
+      sibling kind attributes). Do **not** attach a `RequiresReplace` plan
+      modifier yet: while `transcribe` is the only kind, every change inside
+      `transcribe` is an in-place `PATCH` and adding a null-to-object replace
+      modifier would cause `internal/llmsgen/main.go:379-415` to falsely mark
+      `transcribe` as `replaces` in `llms.txt`; add the presence-flip replace
+      modifier when a second kind lands:
       - `language`: Optional String (nullable — omit or `null` to auto-detect;
-        no client BCP 47 validator).
+        no client BCP 47 validator). Verify against staging / `moq-dev/moq.pro`
+        whether `/v1` stores BCP 47 case verbatim or canonicalizes it (and
+        whether `keyterms`/`dub_targets` are trimmed or deduplicated); add a
+        drift-trap validator only if `/v1` silently rewrites inputs, otherwise
+        document verbatim storage and prove it in `TestAccTransform`.
       - `diarize`: Optional, Computed Bool, Default `false`.
       - `redact`: Optional, Computed Bool, Default `false`.
       - `detect_entities`: Optional, Computed Bool, Default `false`.
@@ -125,15 +130,16 @@ Implementation:
       `Update`.
     - `Create`: send `POST /v1/projects/{pid}/transforms` with `Idempotency-Key`.
       If the `201` response carries an unexpected/unknown `kind`
-      (`out.Transcribe == nil`) or omits `revision`/`id`, fail closed and
-      attempt `DELETE /v1/projects/{pid}/transforms/{id}` cleanup (extracting
-      `id` from `out.Transcribe.ID` or from `out.Unknown` JSON when kind is
-      unknown, matching `internal/provider/recording_rule_resource.go:126-139`
-      and `internal/provider/signing_key_resource.go:174-187`) without writing
+      (`out.Transcribe == nil`) or omits `out.Transcribe.Revision` /
+      `out.Transcribe.ID`, fail closed and attempt
+      `DELETE /v1/projects/{pid}/transforms/{id}` cleanup (extracting `id` from
+      `out.Transcribe.ID` or from `out.Unknown` JSON when kind is unknown,
+      matching `internal/provider/recording_rule_resource.go:126-139` and
+      `internal/provider/signing_key_resource.go:174-187`) without writing
       state.
     - `Read`: `GET /v1/projects/{pid}/transforms/{id}`; treat `404` as
       `RemoveResource`. If `out.Transcribe == nil` (unknown additive kind) or
-      `out.Revision == ""`, fail closed with recovery guidance
+      `out.Transcribe.Revision == ""`, fail closed with recovery guidance
       (`terraform state rm <resource-address>` or upgrade the provider) without
       mutating `resp.State` or `resp.Private`. Ignore `refusal`.
     - `Update`: read `"revision"` from `req.Private` (fail closed with refresh
@@ -143,12 +149,26 @@ Implementation:
       `Language: client.SetPtr[string](nil)` when `language` transitions from
       non-null to null so RFC 7396 clears it without touching other config
       fields, and `client.Set([]string{})` when `keyterms`/`dub_targets` clear
-      to `[]`). Skip `PATCH` if nothing changed. On `200`, if
-      `out.Transcribe == nil` or `out.Revision == ""`, return an error stating
-      that the API accepted the update while leaving prior state and private
-      state unchanged (matching
-      `internal/provider/recording_rule_resource.go:206-209`). Otherwise update
-      `resp.State` and `resp.Private`.
+      to `[]`). Skip `PATCH` if nothing changed.
+      - **Dropped-commit retry reconciliation on `409 invalid_state`:** because
+        `UpdateTransform` keeps `Safe: true`, a dropped/truncated response
+        after the server commits the `PATCH` (exercised by
+        `internal/provider/lifecycle_sim_test.go:617-623`'s `truncate: true`
+        fault) retries with the old `revision` and receives `409 invalid_state`.
+        When `UpdateTransform` returns `client.HasCode(err, "invalid_state")`,
+        call `GetTransform` once. If that `GET` succeeds with
+        `out.Transcribe != nil`, non-empty `out.Transcribe.Revision`, and
+        **every managed attribute** of the normalized response already equals
+        `plan` (not just the patched subset, so a concurrent writer's edit to
+        any other field is never silently overwritten), adopt `out` and its new
+        `out.Transcribe.Revision` as success; otherwise return the actionable
+        stale-revision concurrency error below while leaving prior state and
+        private state unchanged.
+      - On `200`, if `out.Transcribe == nil` or `out.Transcribe.Revision == ""`,
+        return an error stating that the API accepted the update while leaving
+        prior state and private state unchanged (matching
+        `internal/provider/recording_rule_resource.go:206-209`). Otherwise
+        update `resp.State` and `resp.Private`.
     - `Delete`: `DELETE /v1/projects/{pid}/transforms/{id}`, treating `404` as
       success.
     - `ImportState`: `<project_id>/<id>` via `importParts(req.ID, "project_id", "id")`;
@@ -186,9 +206,12 @@ Implementation:
       updates, `language` set/change/clear to `null`, `diarize`/`redact`/`detect_entities`
       toggles, `keyterms`/`dub_targets` set and clear to `[]`,
       `ImportStateVerify: true`, no-op `updated_at` stability, and destroy.
-    - Stale-revision `409 invalid_state` on `Update` (concurrent revision bump
-      between refresh and patch) returning actionable refresh guidance while
-      preserving prior state.
+    - Stale-revision `409 invalid_state` on `Update`: (a) genuine concurrent
+      edit (another writer bumps revision and diverges a managed field) returns
+      actionable refresh guidance while preserving prior state; (b) dropped
+      response after commit (`truncate: true` retry hitting `409 invalid_state`
+      when `GET` matches every planned attribute) reconciles cleanly and updates
+      private `"revision"`.
     - `409 already_exists`, `402 payment_required`, and `501 not_implemented`
       diagnostics.
     - Unknown additive `kind` (e.g., `"transcode"`) on `Create` (with `DELETE`

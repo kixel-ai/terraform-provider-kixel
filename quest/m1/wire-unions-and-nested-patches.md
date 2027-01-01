@@ -113,7 +113,13 @@ Implementation:
     `TransformPatch{Revision: "1", Config: client.Set(TransformConfig{...})}`
     with `Language: client.SetPtr[string](nil)` marshals
     `{"config":{"language":null},"revision":"1"}` (clearing `language` via
-    RFC 7396 merge patch while omitted keys stay untouched).
+    RFC 7396 merge patch while omitted keys stay untouched). Name `$ref`
+    branches in `anyOf` after their referenced schema name, and name inline
+    (non-`$ref`) branches deterministically by position (`<UnionName>0`,
+    `<UnionName>1`, ... with wrapper fields `Variant0`, `Variant1`, ...); when
+    `/v1` adds a second transform kind to `TransformConfig.anyOf`, emit each
+    branch as a named `$ref` upstream in `moq-dev/moq.pro` (per `AGENTS.md`) so
+    branch names stay semantic rather than positional.
   - Panic on unsupported `oneOf`/`anyOf` shapes (untagged non-null `oneOf`,
     multiple catch-all branches, duplicate tag values, non-object `anyOf`
     branches, or a schema used in both `patch` and non-`patch` roles).
@@ -125,9 +131,10 @@ Implementation:
     `oneOf`, 1-branch and 2-branch nested `anyOf` merge-patch configs, and
     rejection panics for unsupported unions.
   - Add an end-to-end generator test that parses the committed
-    `../api/openapi.json` with `createTransform`, `getTransform`,
-    `updateTransform`, and `deleteTransform` selected in memory, compiles and
-    runs generated tests in a temp package, and proves:
+    `../../api/openapi.json` (relative to `tools/wire` under `go -C tools test`)
+    with `createTransform`, `getTransform`, `updateTransform`, and
+    `deleteTransform` selected in memory, compiles and runs generated tests in a
+    temp package, and proves:
     - `TransformInput` marshals zero `{}` and populated `transcribe` payloads
       (with `"kind":"transcribe"` enforced).
     - `Transform` unmarshals `transcribe`, unknown additive kinds
