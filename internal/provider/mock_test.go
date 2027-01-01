@@ -775,19 +775,31 @@ func TestContractValidators(t *testing.T) {
 	}
 
 	// Future server enums and expanded limits must work without a provider release.
-	for kind, fields := range map[string]map[string]any{
-		"project":              {},
-		"project_token":        {"name": strings.Repeat("x", 101)},
-		"org_token":            {"name": strings.Repeat("x", 101)},
-		"public_access":        {},
-		"session_limits":       {"token": 1_000_001},
-		"auth_endpoint":        {"url": "https://auth.example.com", "timeout_ms": 10_001, "secret_rotation_version": "v1", "secret_rotation_overlap_seconds": 604_801},
-		"signing_key":          {"algorithm": "FUTURE", "custody": "api"},
+	future := []tftypes.Value{tftypes.NewValue(tftypes.String, "future/*")}
+	forward := map[string]map[string]any{
+		"project":        {"name": strings.Repeat("x", 101)},
+		"project_token":  {"name": strings.Repeat("x", 101), "read": future, "write": future, "expires_at": "2000-01-01T00:00:00Z"},
+		"org_token":      {"name": strings.Repeat("x", 101), "read": future, "write": future, "expires_at": "2000-01-01T00:00:00Z"},
+		"public_access":  {"publish": future, "subscribe": future},
+		"session_limits": {"token": 1_000_001, "remote": 1_000_001},
+		"auth_endpoint":  {"url": "https://auth.example.com", "timeout_ms": 10_001, "secret_rotation_version": "v1", "secret_rotation_overlap_seconds": 604_801},
+		"signing_key": {"algorithm": "FUTURE", "custody": "future", "label": strings.Repeat("l", 101), "scope": map[string]tftypes.Value{
+			"publish":   tftypes.NewValue(tftypes.Set{ElementType: tftypes.String}, future),
+			"subscribe": tftypes.NewValue(tftypes.Set{ElementType: tftypes.String}, future),
+		}},
 		"stream_key":           {"path": "live/demo", "label": strings.Repeat("l", 101), "expires_at": "2000-01-01T00:00:00.123456+01:00"},
-		"webhook":              {"url": "https://hooks.example.com", "events": []tftypes.Value{tftypes.NewValue(tftypes.String, "future.event")}},
+		"webhook":              {"url": "https://hooks.example.com", "events": []tftypes.Value{tftypes.NewValue(tftypes.String, "future.event")}, "secret_rotation_version": "v1", "secret_rotation_overlap_seconds": 604_801},
 		"org_billing_settings": {"billing_contact": "not-an-email"},
-		"recording_rule":       {"retention_days": 3651, "name": strings.Repeat("n", 101), "description": strings.Repeat("d", 501)},
-	} {
+		"recording_rule":       {"prefix": strings.Repeat("p", 201), "retention_days": 3651, "name": strings.Repeat("n", 101), "description": strings.Repeat("d", 501)},
+	}
+	enums, err := contractEnums()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gap := range contractGaps(schemas.ResourceSchemas, forward, contractExemptions, enums) {
+		t.Error(gap)
+	}
+	for kind, fields := range forward {
 		t.Run(kind, func(t *testing.T) {
 			id, name := "project_id", "project ID"
 			switch kind {
