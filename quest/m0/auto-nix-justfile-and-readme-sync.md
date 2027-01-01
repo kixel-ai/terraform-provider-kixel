@@ -59,10 +59,6 @@ Implementation:
     that `just` recipes enter the pinned Nix development shell automatically
     when their required tools (`go`, `terraform`, `tofu`, or `jq`) are missing
     from `PATH`.
-  - Update the `OpenAPI Drift` sentence under `## Development` so it accurately
-    describes the current staging-only `.github/workflows/openapi-drift.yml`
-    (`https://doc.kixel.wtf/api.json`), noting that production tracking
-    (`https://doc.kixel.ai/api.json`) is restored ahead of `v0.1.0`.
 
 Verification: `just ci` passes on both Terraform and OpenTofu with zero drift.
 Under a restricted `PATH` containing `nix`, `just`, and standard system tools

@@ -464,7 +464,7 @@
         "description": "Where the org's invoices and receipts reach.",
         "properties": {
           "billingContact": {
-            "description": "The explicit billing address, or `null` for the org's first owner.",
+            "description": "The explicit billing address in its canonical form, or `null` for the\norg's first owner. The API trims whitespace, lowercases the address, and\npunycode-encodes its domain.",
             "type": [
               "string",
               "null"
@@ -485,7 +485,7 @@
         "description": "A JSON merge patch: any subset of the fields; `null` clears an optional one.",
         "properties": {
           "billingContact": {
-            "description": "Where Stripe sends the org's invoices and receipts; `null` sends them to\nits first owner.",
+            "description": "Where Stripe sends the org's invoices and receipts; `null` sends them to\nits first owner. The API trims whitespace, lowercases a supplied address,\nand punycode-encodes its domain before storing and returning it.",
             "type": [
               "string",
               "null"
@@ -2541,7 +2541,7 @@
                 "type": "boolean"
               },
               "token": {
-                "description": "Subscribes to the source prefix, including live and other epochs.",
+                "description": "Subscribes only to this recording's pinned archive epoch.",
                 "type": "string"
               },
               "url": {
@@ -3312,7 +3312,6 @@
         "description": "A JSON merge patch: any subset of the fields; `null` clears an optional one.",
         "properties": {
           "bucketId": {
-            "description": "A BYOB bucket of this project, which records only `hls`; omit to record\nto managed storage.",
             "type": [
               "string",
               "null"
@@ -3352,15 +3351,7 @@
               "null"
             ]
           },
-          "prefix": {
-            "description": "The broadcast path prefix to record, relative to the project.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "retentionDays": {
-            "description": "Days kept after a recording ends. Managed storage keeps one of 1, 7,\n30, 90, 180, or 365, 7 when omitted, aging out each object this many\ndays after its upload, so a recording live longer keeps a rolling\nwindow of its newest media, plus each track's newest object, which the\nrecorder keeps refreshed while it runs. With a bucket, 1 to 3650; omit to keep\nrecordings until deleted.",
             "format": "int32",
             "maximum": 3650,
             "minimum": 1,
@@ -3370,7 +3361,6 @@
             ]
           },
           "transcribe": {
-            "description": "Transcribe new recordings after they finish. Defaults to false.",
             "type": [
               "boolean",
               "null"
@@ -3847,7 +3837,7 @@
             "type": "string"
           },
           "managed": {
-            "description": "Whether it is the project's Dashboard previews key, which the API holds\nand uses for live previews and managed archive playback. It can be\ndisabled, relabeled, and rotated (`rotateKey`), but not deleted, and\ntakes none of the project's key slots.",
+            "description": "Whether it is the project's Dashboard previews key, which the API holds\nand uses for live previews. Managed archive playback uses the platform\nplayback key and is unaffected by this key. It can be\ndisabled, relabeled, and rotated (`rotateKey`), but not deleted, and\ntakes none of the project's key slots.",
             "type": "boolean"
           },
           "privateKey": {
@@ -4371,6 +4361,22 @@
           "pipelines": {
             "$ref": "#/components/schemas/TrafficPipelines"
           },
+          "playback": {
+            "description": "Recordings viewers played over MoQ, in payload bytes as decimal strings. The bytes\nare part of the `delivery` that `getProjectUsage` returns. What played over HTTP is\nits `recording_delivery` instead, and is not included.",
+            "properties": {
+              "bytesOut": {
+                "description": "Sent to viewers. A recording two viewers play counts twice.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "bytesOut"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "start": {
             "description": "The bucket's start, in UTC.",
             "format": "date-time",
@@ -4380,7 +4386,8 @@
         "required": [
           "start",
           "ingress",
-          "pipelines"
+          "pipelines",
+          "playback"
         ],
         "type": "object"
       },
@@ -4436,108 +4443,10 @@
         ],
         "type": "object"
       },
-      "TranscribeOptions": {
-        "description": "Recognition settings and live-only translation targets.",
-        "properties": {
-          "detectEntities": {
-            "default": false,
-            "description": "Label spans of recognized entities.",
-            "type": "boolean"
-          },
-          "diarize": {
-            "default": false,
-            "description": "Label speaker changes.",
-            "type": "boolean"
-          },
-          "keyterms": {
-            "default": [],
-            "description": "Prompt Nova-3 with domain vocabulary. Any nonempty list counts once.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "language": {
-            "default": null,
-            "description": "BCP 47 hint. English is required for PII and entity recognition.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "redact": {
-            "default": false,
-            "description": "Redact personally identifying information.",
-            "type": "boolean"
-          },
-          "targets": {
-            "default": [],
-            "description": "One on-demand live rendition per distinct target.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "type": "object"
-      },
-      "TranscribeRule": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/TranscribeOptions"
-          },
-          {
-            "properties": {
-              "createdAt": {
-                "format": "date-time",
-                "type": "string"
-              },
-              "description": {
-                "description": "What it's for.",
-                "type": "string"
-              },
-              "enabled": {
-                "type": "boolean"
-              },
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "description": "What people call it, or empty for a rule nobody named.",
-                "type": "string"
-              },
-              "prefix": {
-                "description": "The broadcast path prefix it transcribes, relative to the project.",
-                "type": "string"
-              },
-              "updatedAt": {
-                "format": "date-time",
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "name",
-              "description",
-              "prefix",
-              "enabled",
-              "createdAt",
-              "updatedAt"
-            ],
-            "type": "object"
-          }
-        ],
-        "description": "A transcribe rule: live captions for each matching broadcast's audio."
-      },
-      "TranscribeRuleInput": {
+      "TranscribeTransformConfig": {
         "additionalProperties": false,
-        "description": "A transcribe rule to save. Enabling one needs a payment method.",
+        "description": "The configuration specific to a transcribe transform.",
         "properties": {
-          "description": {
-            "description": "What it's for, up to 500 characters.",
-            "maxLength": 500,
-            "type": "string"
-          },
           "detectEntities": {
             "description": "Label entity spans (English only).",
             "type": "boolean"
@@ -4546,8 +4455,12 @@
             "description": "Label speaker changes.",
             "type": "boolean"
           },
-          "enabled": {
-            "type": "boolean"
+          "dubTargets": {
+            "description": "Reserved for live audio dubbing. Nonempty lists require the dubbing feature.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "keyterms": {
             "description": "Domain vocabulary. A nonempty list counts as one add-on.",
@@ -4566,14 +4479,6 @@
               "null"
             ]
           },
-          "name": {
-            "description": "What people call it, up to 100 characters.",
-            "maxLength": 100,
-            "type": "string"
-          },
-          "prefix": {
-            "type": "string"
-          },
           "redact": {
             "description": "Redact personally identifying information (English only).",
             "type": "boolean"
@@ -4588,72 +4493,30 @@
         },
         "type": "object"
       },
-      "TranscribeRulePage": {
-        "description": "A page of transcribe rules.",
+      "TranscribeTransformConfigResponse": {
+        "description": "The configuration specific to a transcribe transform.",
         "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/TranscribeRule"
-            },
-            "type": "array"
-          },
-          "nextCursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "type": "object"
-      },
-      "TranscribeRulePatch": {
-        "additionalProperties": false,
-        "description": "A JSON merge patch: any subset of the fields; `null` clears an optional one.",
-        "properties": {
-          "description": {
-            "description": "What it's for, up to 500 characters.",
-            "maxLength": 500,
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "detectEntities": {
             "description": "Label entity spans (English only).",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": "boolean"
           },
           "diarize": {
             "description": "Label speaker changes.",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": "boolean"
           },
-          "enabled": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+          "dubTargets": {
+            "description": "Reserved for live audio dubbing. Nonempty lists require the dubbing feature.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "keyterms": {
-            "oneOf": [
-              {
-                "description": "Domain vocabulary. A nonempty list counts as one add-on.",
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "description": "Domain vocabulary. A nonempty list counts as one add-on.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "language": {
             "description": "A BCP 47 language tag such as `en` or `pt-BR`. Omit to detect it.",
@@ -4665,40 +4528,16 @@
               "null"
             ]
           },
-          "name": {
-            "description": "What people call it, up to 100 characters.",
-            "maxLength": 100,
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "prefix": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "redact": {
             "description": "Redact personally identifying information (English only).",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": "boolean"
           },
           "targets": {
-            "oneOf": [
-              {
-                "description": "Reserved for live caption translation. Nonempty lists are refused until launch.",
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "description": "Reserved for live caption translation. Nonempty lists are refused until launch.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -4733,6 +4572,277 @@
           "pending",
           "ready",
           "failed"
+        ]
+      },
+      "Transform": {
+        "description": "A broadcast transform, tagged by its kind.",
+        "oneOf": [
+          {
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/TranscribeTransformConfigResponse"
+              },
+              "createdAt": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "transcribe",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "refusal": {
+                "$ref": "#/components/schemas/TransformRefusal"
+              },
+              "revision": {
+                "description": "The revision a writer must send back when changing this transform.",
+                "type": "string"
+              },
+              "trigger": {
+                "$ref": "#/components/schemas/TransformTriggerResponse"
+              },
+              "updatedAt": {
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "description",
+              "prefix",
+              "trigger",
+              "enabled",
+              "config",
+              "revision",
+              "createdAt",
+              "updatedAt",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": true,
+            "description": "A variant added after this version of the contract. Skip it or handle it generically.",
+            "properties": {
+              "kind": {
+                "description": "Any tag outside the known variants.",
+                "not": {
+                  "enum": [
+                    "transcribe"
+                  ]
+                },
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TransformConfig": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "description": "The configuration specific to a transcribe transform.",
+            "properties": {
+              "detectEntities": {
+                "description": "Label entity spans (English only).",
+                "type": "boolean"
+              },
+              "diarize": {
+                "description": "Label speaker changes.",
+                "type": "boolean"
+              },
+              "dubTargets": {
+                "description": "Reserved for live audio dubbing. Nonempty lists require the dubbing feature.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "keyterms": {
+                "description": "Domain vocabulary. A nonempty list counts as one add-on.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "language": {
+                "description": "A BCP 47 language tag such as `en` or `pt-BR`. Omit to detect it.",
+                "maxLength": 35,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9]{1,8}(-[A-Za-z0-9]{1,8})*$",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "redact": {
+                "description": "Redact personally identifying information (English only).",
+                "type": "boolean"
+              },
+              "targets": {
+                "description": "Reserved for live caption translation. Nonempty lists are refused until launch.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "TransformInput": {
+        "description": "A new transform.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/TranscribeTransformConfig"
+              },
+              "description": {
+                "maxLength": 500,
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "transcribe"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 100,
+                "type": "string"
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "trigger": {
+                "$ref": "#/components/schemas/TransformTrigger"
+              }
+            },
+            "required": [
+              "config",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TransformKind": {
+        "description": "The kind of a broadcast transform. New kinds are additive to responses.",
+        "enum": [
+          "transcribe"
+        ],
+        "type": "string"
+      },
+      "TransformPage": {
+        "description": "A page of transforms from all served kinds.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Transform"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "TransformPatch": {
+        "additionalProperties": false,
+        "description": "A JSON merge patch over the transform. `revision` must match the state read by the writer.",
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/TransformConfig"
+          },
+          "description": {
+            "description": "What it's for, up to 500 characters.",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "description": "What people call it, up to 100 characters.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/TransformTrigger"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "TransformRefusal": {
+        "description": "A transform's current refusal, when its worker cannot run it.",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "since"
+        ],
+        "type": "object"
+      },
+      "TransformTrigger": {
+        "description": "When a transform starts work on a matching broadcast.",
+        "enum": [
+          "on_subscribe"
+        ],
+        "type": "string"
+      },
+      "TransformTriggerResponse": {
+        "description": "When a transform starts work on a matching broadcast. Known values: \"on_subscribe\". Additional values may appear.",
+        "type": "string",
+        "x-extensible-enum": [
+          "on_subscribe"
         ]
       },
       "Usage": {
@@ -9833,7 +9943,7 @@
         "x-role": "read"
       },
       "post": {
-        "description": "Once a project's enabled signing keys hold 256 revoked tokens, another answers\n409 `limit_reached`; each counts until it would have expired. A token without\nan expiry, or one expiring more than 366 days ahead, answers 400. Either way,\ndisabling its signing key refuses every token that key signed, and frees the\nplaces they held. No project key signs an HLS recording's playback token, so\nits place frees only when it expires, within an hour.",
+        "description": "Once a project's enabled signing keys hold 256 revoked tokens, another answers\n409 `limit_reached`; each counts until it would have expired. A token without\nan expiry, or one expiring more than 366 days ahead, answers 400. Either way,\ndisabling its signing key refuses every token that key signed, and frees the\nplaces they held. No project key signs a `playRecording` token, so its\nplace frees only when it expires, within 10 minutes for an archive or an\nhour for HLS.",
         "operationId": "revokeMediaToken",
         "parameters": [
           {
@@ -10985,7 +11095,7 @@
             "session": []
           }
         ],
-        "summary": "Locate and authorize playback until expiresAt. Call again for a fresh token.\nManaged archives use MoQ. Their subscribe token also reads the live source,\nits other epochs and descendants. HLS tokens read only the named recording.\nFor managed archives, API tokens need a preview grant or the request returns\n403. Project-token grants are relative to the project.\nReturns 409 for a bucket without delivery or an archive without stored media\nor an enabled Dashboard previews key. For an archive, returns 402 while the\norg needs a payment method or has an overdue balance, and 403 while the\nproject is banned.",
+        "summary": "Locate and authorize playback until expiresAt. Call again for a fresh token.\nManaged archives use MoQ and their subscribe token reads only the named\nrecording's pinned epoch. HLS tokens read only the named recording. Any\ncaller with `read:recordings` (or `read:projects`) may play a managed\narchive. Playback ends when the caller loses access or the token is revoked.\nProject-token grants are relative to the project. Returns 409 for a bucket\nwithout delivery or an archive without stored media. For an archive, returns\n402 while the org needs a payment method or has an overdue balance, and 403\nwhile the project is banned.",
         "tags": [
           "recordings"
         ],
@@ -11915,7 +12025,7 @@
             "session": []
           }
         ],
-        "summary": "The bytes published into a project, by protocol, and what its live pipelines\nread and wrote. None of it is charged: `getProjectUsage` has what is.",
+        "summary": "The bytes published into a project, by protocol, what its live pipelines read\nand wrote, and how much of its delivery played recordings. It carries no\ncharge: `getProjectUsage` has what is charged.",
         "tags": [
           "usage"
         ],
@@ -11923,9 +12033,9 @@
         "x-role": "read"
       }
     },
-    "/v1/projects/{pid}/transcribe/rules": {
+    "/v1/projects/{pid}/transforms": {
       "get": {
-        "operationId": "listTranscribeRules",
+        "operationId": "listTransforms",
         "parameters": [
           {
             "description": "The project's ID.",
@@ -11934,6 +12044,14 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TransformKind"
             }
           },
           {
@@ -11963,7 +12081,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TranscribeRulePage"
+                  "$ref": "#/components/schemas/TransformPage"
                 }
               }
             }
@@ -11987,7 +12105,7 @@
             "session": []
           }
         ],
-        "summary": "A project's transcribe rules.",
+        "summary": "A project's transforms, merged across the kinds this deployment serves.",
         "tags": [
           "media"
         ],
@@ -11995,8 +12113,7 @@
         "x-role": "read"
       },
       "post": {
-        "description": "Send an `Idempotency-Key` to get the same rule back on a retry.",
-        "operationId": "createTranscribeRule",
+        "operationId": "createTransform",
         "parameters": [
           {
             "description": "The project's ID.",
@@ -12027,7 +12144,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TranscribeRuleInput"
+                "$ref": "#/components/schemas/TransformInput"
               }
             }
           },
@@ -12038,7 +12155,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TranscribeRule"
+                  "$ref": "#/components/schemas/Transform"
                 }
               }
             },
@@ -12070,7 +12187,7 @@
             "session": []
           }
         ],
-        "summary": "Transcribe broadcasts matching a prefix. Enabling one needs a payment\nmethod.",
+        "summary": "Create a transform. Send an `Idempotency-Key` to replay a retry.",
         "tags": [
           "media"
         ],
@@ -12078,9 +12195,9 @@
         "x-role": "write"
       }
     },
-    "/v1/projects/{pid}/transcribe/rules/{id}": {
+    "/v1/projects/{pid}/transforms/{id}": {
       "delete": {
-        "operationId": "deleteTranscribeRule",
+        "operationId": "deleteTransform",
         "parameters": [
           {
             "description": "The project's ID.",
@@ -12092,7 +12209,7 @@
             }
           },
           {
-            "description": "The rule's ID.",
+            "description": "The transform's ID.",
             "in": "path",
             "name": "id",
             "required": true,
@@ -12131,7 +12248,7 @@
             "session": []
           }
         ],
-        "summary": "Delete a transcribe rule.",
+        "summary": "Delete a transform.",
         "tags": [
           "media"
         ],
@@ -12139,7 +12256,7 @@
         "x-role": "write"
       },
       "get": {
-        "operationId": "getTranscribeRule",
+        "operationId": "getTransform",
         "parameters": [
           {
             "description": "The project's ID.",
@@ -12151,7 +12268,7 @@
             }
           },
           {
-            "description": "The rule's ID.",
+            "description": "The transform's ID.",
             "in": "path",
             "name": "id",
             "required": true,
@@ -12165,7 +12282,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TranscribeRule"
+                  "$ref": "#/components/schemas/Transform"
                 }
               }
             }
@@ -12189,7 +12306,7 @@
             "session": []
           }
         ],
-        "summary": "A transcribe rule.",
+        "summary": "Read a transform.",
         "tags": [
           "media"
         ],
@@ -12197,7 +12314,7 @@
         "x-role": "read"
       },
       "patch": {
-        "operationId": "updateTranscribeRule",
+        "operationId": "updateTransform",
         "parameters": [
           {
             "description": "The project's ID.",
@@ -12209,7 +12326,7 @@
             }
           },
           {
-            "description": "The rule's ID.",
+            "description": "The transform's ID.",
             "in": "path",
             "name": "id",
             "required": true,
@@ -12222,7 +12339,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TranscribeRulePatch"
+                "$ref": "#/components/schemas/TransformPatch"
               }
             }
           },
@@ -12233,7 +12350,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TranscribeRule"
+                  "$ref": "#/components/schemas/Transform"
                 }
               }
             },
@@ -12265,7 +12382,7 @@
             "session": []
           }
         ],
-        "summary": "Change a transcribe rule. Enabling one needs a payment method.",
+        "summary": "Change a transform. The revision must match the one read by the writer.",
         "tags": [
           "media"
         ],
@@ -13665,7 +13782,7 @@
   },
   "servers": [
     {
-      "url": "https://api.kixel.wtf"
+      "url": "https://api.kixel.ai"
     }
   ],
   "tags": [
@@ -13710,7 +13827,7 @@
       "name": "billing"
     },
     {
-      "description": "What an org's projects were metered and charged, and the traffic that is free.",
+      "description": "What an org's projects were metered and charged, and the traffic behind it.",
       "name": "usage"
     }
   ],

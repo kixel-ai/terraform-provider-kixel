@@ -20,7 +20,7 @@ var plannedRoutes = map[string]string{}
 const (
 	orgLifecycle    = "creating an org needs an Account token, while provider tokens are pinned to one org"
 	orgMembers      = "members join only by accepting an invitation, so /v1 cannot create a membership declaratively"
-	pipelinesSpike  = "moq-dev/moq.pro#8046 quest/m2/pipelines-spike.md must settle the /v1 transforms route shape first"
+	transforms      = "kixel_transform resource tracked in kixel-ai/terraform-provider-kixel#"
 	listing         = "listing: resources read by ID and never enumerate"
 	personalAccount = "a person's own account and credentials, not org or project topology"
 	interactiveAuth = "interactive OAuth, device, or session flow"
@@ -33,8 +33,8 @@ const (
 	retiredStorage  = "retiring before the /v1 freeze (moq-dev/moq.pro#8031)"
 )
 
-// deferredRoutes maps static surfaces the provider should own to what /v1 has
-// to settle first.
+// deferredRoutes maps static surfaces the provider should own to why it does not
+// own them yet.
 var deferredRoutes = map[string]string{
 	"POST /v1/orgs":         orgLifecycle,
 	"PATCH /v1/orgs/{oid}":  orgLifecycle,
@@ -44,11 +44,11 @@ var deferredRoutes = map[string]string{
 	"PATCH /v1/orgs/{oid}/members/{accountId}":  orgMembers,
 	"DELETE /v1/orgs/{oid}/members/{accountId}": orgMembers,
 
-	"GET /v1/projects/{pid}/transcribe/rules":         pipelinesSpike,
-	"POST /v1/projects/{pid}/transcribe/rules":        pipelinesSpike,
-	"GET /v1/projects/{pid}/transcribe/rules/{id}":    pipelinesSpike,
-	"PATCH /v1/projects/{pid}/transcribe/rules/{id}":  pipelinesSpike,
-	"DELETE /v1/projects/{pid}/transcribe/rules/{id}": pipelinesSpike,
+	"GET /v1/projects/{pid}/transforms":         transforms,
+	"POST /v1/projects/{pid}/transforms":        transforms,
+	"GET /v1/projects/{pid}/transforms/{id}":    transforms,
+	"PATCH /v1/projects/{pid}/transforms/{id}":  transforms,
+	"DELETE /v1/projects/{pid}/transforms/{id}": transforms,
 }
 
 // nonGoalRoutes maps operations Terraform should never own to the reason.
@@ -146,7 +146,7 @@ var nonGoalRoutes = map[string]string{
 // Every /v1 operation belongs to exactly one category. Generated client
 // routes count as implemented except for the two acceptance helpers.
 func TestOpenAPICoverage(t *testing.T) {
-	// The maps classify the committed staging spec.
+	// The maps classify the committed production spec.
 	if os.Getenv("KIXEL_SKIP_OPENAPI_COVERAGE") == "1" {
 		t.Skip("KIXEL_SKIP_OPENAPI_COVERAGE=1")
 	}
