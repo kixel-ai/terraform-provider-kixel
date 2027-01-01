@@ -54,8 +54,8 @@ resource "kixel_signing_key" "byo" {
 - `custody` (String) Private-key custody for generated keys. `api` keeps the private key on Kixel and `client` returns it once for local signing. Changing this replaces the key.
 - `enabled` (Boolean) Whether the relay accepts tokens signed by this key. Defaults to `true`. Disabling a signing key permanently deletes all stream keys created by its media tokens, even if re-enabled later.
 - `label` (String) Human-readable label (trimmed, at most 100 characters). Defaults to `""`.
-- `public_key` (String) Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Switching from a generated key replaces it. After import, only a JWK matching the existing asymmetric key can be adopted in place. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while semantically equivalent JSON or base64url formatting avoids replacement.
-- `scope` (Attributes) Optional project-relative publish and subscribe prefixes for generated keys. Changing this replaces the key. (see [below for nested schema](#nestedatt--scope))
+- `public_key` (String) Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Switching from a generated key replaces it. After import, only a JWK matching the existing asymmetric key and its `scope` can be adopted in place. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while semantically equivalent JSON or base64url formatting avoids replacement.
+- `scope` (Attributes) Optional project-relative publish and subscribe prefixes for generated keys. Changing what it grants replaces the key, while an equivalent edit, such as removing `live/cam` beside `live`, does not. (see [below for nested schema](#nestedatt--scope))
 
 ### Read-Only
 
