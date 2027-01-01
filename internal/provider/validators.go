@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"unicode"
@@ -177,7 +178,18 @@ func duplicateMember(object string) (string, bool) {
 	return "", false
 }
 
-// jsonEquivalentPlanModifier preserves state formatting when JSON semantics are unchanged.
+// equivalentJWK reports whether two JWKs differ at most in how they spell one scope.
+func equivalentJWK(a, b map[string]any) bool {
+	if !equivalentJWKScope(a["scope"], b["scope"]) {
+		return false
+	}
+	a, b = maps.Clone(a), maps.Clone(b)
+	delete(a, "scope")
+	delete(b, "scope")
+	return reflect.DeepEqual(a, b)
+}
+
+// jsonEquivalentPlanModifier preserves state formatting when the JWK's meaning is unchanged.
 type jsonEquivalentPlanModifier struct{}
 
 func (jsonEquivalentPlanModifier) Description(context.Context) string {
@@ -196,7 +208,7 @@ func (jsonEquivalentPlanModifier) PlanModifyString(_ context.Context, req planmo
 	}
 	state, stateErr := parsePublicJWK(req.StateValue.ValueString())
 	plan, planErr := parsePublicJWK(req.PlanValue.ValueString())
-	if stateErr == nil && planErr == nil && reflect.DeepEqual(state, plan) {
+	if stateErr == nil && planErr == nil && equivalentJWK(state, plan) {
 		resp.PlanValue = req.StateValue
 		return
 	}

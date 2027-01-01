@@ -429,6 +429,7 @@ func TestSigningKeyScopeRequiresReplace(t *testing.T) {
 		{"unknown subscribe", scope(live, none), scope(live, unknownSet), true},
 		{"unknown publish element", scope(all, none), scope(unknownElement, none), true},
 		{"unknown subscribe element", scope(none, all), scope(none, unknownElement), true},
+		{"null element", scope(all, none), scope(set(types.StringNull()), none), true},
 		{"unknown covered element", scope(all, none), scope(set(types.StringValue(""), types.StringUnknown()), none), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -543,6 +544,8 @@ func TestSigningKeyScopedAdoption(t *testing.T) {
 				}
 			}
 		}},
+		{Config: config(`,"scope":{"root":"p1","publish":["live"]}`), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+		{Config: config(""), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: replace},
 	}})
 }
 

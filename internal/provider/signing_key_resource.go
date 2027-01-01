@@ -63,7 +63,7 @@ func (r *signingKeyResource) Metadata(_ context.Context, req resource.MetadataRe
 
 func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "A key that signs the media tokens publishers and viewers present to the relay.\n\nGenerate a key with `algorithm`, `custody`, and optional `scope`, or register your own asymmetric key with `public_key` and sign tokens yourself. Changing `algorithm`, `custody`, `scope`, or replacing a configured `public_key` replaces the key and invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.",
+		MarkdownDescription: "A key that signs the media tokens publishers and viewers present to the relay.\n\nGenerate a key with `algorithm`, `custody`, and optional `scope`, or register your own asymmetric key with `public_key` and sign tokens yourself. Changing `algorithm`, `custody`, or what `scope` grants, or replacing a configured `public_key`, replaces the key and invalidates tokens it signed. To rotate without downtime, add a second `kixel_signing_key` resource, switch signers, wait for existing tokens to expire, then remove the old key. The managed Dashboard previews signing key cannot be deleted.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": projectIDAttribute(),
 			"id": schema.StringAttribute{
@@ -82,7 +82,7 @@ func (r *signingKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				"subscribe": schema.SetAttribute{MarkdownDescription: "Prefixes the key may subscribe to. An empty string covers the whole project. An omitted direction grants nothing.", ElementType: types.StringType, Optional: true, Computed: true, Default: setdefault.StaticValue(stringSet(nil))},
 			}},
 			"public_key": schema.StringAttribute{
-				MarkdownDescription: "Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Switching from a generated key replaces it. After import, only a JWK matching the existing asymmetric key and its `scope` can be adopted in place. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while semantically equivalent JSON or base64url formatting avoids replacement.",
+				MarkdownDescription: "Public key to register as a JWK JSON object or base64url-encoded JWK (private parameters and symmetric keys are refused). Exactly one of `algorithm` and `public_key` is required. Switching from a generated key replaces it. After import, only a JWK matching the existing asymmetric key and its `scope` can be adopted in place. Once set in state, changing to a different JWK or removing `public_key` replaces the key, while equivalent JSON, base64url, or `scope` spelling avoids replacement.",
 				Optional:            true,
 				PlanModifiers:       []planmodifier.String{jsonEquivalentPlanModifier{}},
 				Validators:          []validator.String{publicJWKValidator{}, stringvalidator.ExactlyOneOf(path.MatchRoot("algorithm"))},
@@ -409,15 +409,15 @@ func (signingKeyScopeRequiresReplace) PlanModifyObject(_ context.Context, req pl
 	resp.RequiresReplace = true
 }
 
-// signingKeyScopeKnown reports whether every prefix is known. An unknown set or
-// element would otherwise read as no prefixes or as the whole project.
+// signingKeyScopeKnown reports whether every prefix is known and not null. Such a
+// set or element would otherwise read as no prefixes or as the whole project.
 func signingKeyScopeKnown(scope types.Object) bool {
 	if scope.IsUnknown() {
 		return false
 	}
 	for _, value := range scope.Attributes() {
 		set, ok := value.(types.Set)
-		if !ok || set.IsUnknown() || slices.ContainsFunc(set.Elements(), attr.Value.IsUnknown) {
+		if !ok || set.IsUnknown() || slices.ContainsFunc(set.Elements(), func(v attr.Value) bool { return v.IsUnknown() || v.IsNull() }) {
 			return false
 		}
 	}
