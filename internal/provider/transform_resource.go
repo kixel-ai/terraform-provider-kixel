@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -164,9 +165,15 @@ func (r *transformResource) cleanup(ctx context.Context, pid string, out client.
 		return "The API omitted a usable transform ID. Remove the new transform manually."
 	}
 	if err := r.client.DeleteTransform(ctx, pid, identity.ID); err != nil && !client.IsNotFound(err) {
-		return fmt.Sprintf("Cleanup failed for transform %q. Delete it manually before retrying. API error: %s", identity.ID, err)
+		// Neither the returned ID nor an error containing its request path
+		// is safe to echo. Only API refusal envelopes have sanitized text.
+		const detail = "Cleanup failed. Delete the new transform manually before retrying."
+		if apiErr, ok := errors.AsType[*client.Error](err); ok {
+			return detail + " " + apiErr.Error()
+		}
+		return detail
 	}
-	return fmt.Sprintf("Transform %q was removed during cleanup.", identity.ID)
+	return "The new transform was removed during cleanup."
 }
 
 const transformRecovery = " Upgrade the provider or remove this resource from state with terraform state rm <resource-address>."
@@ -318,7 +325,7 @@ func transformSet(values []string) types.Set {
 func (m *transformModel) load(ctx context.Context, out client.Transform) error {
 	t := out.Transcribe
 	if t == nil {
-		return fmt.Errorf("unsupported transform kind %q", out.Kind)
+		return errors.New("unsupported transform kind")
 	}
 	if !singlePathSegment(t.ID) || (!m.ID.IsUnknown() && !m.ID.Equal(types.StringValue(t.ID))) {
 		return fmt.Errorf("missing or unexpected transform ID")
@@ -366,7 +373,8 @@ func addTransformError(diags *diag.Diagnostics, summary string, err error) {
 	var hint string
 	switch {
 	case client.HasCode(err, "already_exists"):
-		hint = "Choose another prefix or import the existing transform. "
+		diags.AddError(summary, "A transform already uses this prefix. Choose another prefix or import the existing transform.")
+		return
 	case client.HasCode(err, "payment_required"):
 		hint = "Setting enabled = false skips billing checks. "
 	case client.HasCode(err, "not_implemented"):

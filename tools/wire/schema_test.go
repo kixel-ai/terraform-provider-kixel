@@ -6,14 +6,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
 
-// Compile bindings for the committed contract's transforms, which operations
-// does not list yet, and for unions.yaml into the real client, then run
-// testdata/unions_test.go and the provider's check of every client method.
+// Compile the production bindings and unions.yaml into the real client, then
+// run testdata/unions_test.go and the provider's check of every client method.
 func TestGeneratedUnions(t *testing.T) {
 	contract, err := os.ReadFile("../../api/openapi.json")
 	if err != nil {
@@ -23,13 +21,7 @@ func TestGeneratedUnions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := slices.Clone(operations)
-	for _, id := range []string{"createTransform", "getTransform", "updateTransform", "deleteTransform"} {
-		if !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
-	ops, types := generate(contract, ids)
+	ops, types := generate(contract, operations)
 	_, unions := generate(fixture, []string{"putOne", "patchOne", "putTwo", "patchTwo"})
 
 	// An overlay replaces files for one build without touching the checkout.

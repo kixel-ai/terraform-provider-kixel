@@ -238,12 +238,27 @@ func TestTransformCreateErrors(t *testing.T) {
 	t.Run("conflict", func(t *testing.T) {
 		r := newTransformRPC(t)
 		r.apply(r.plan(nil, "first"), "")
-		r.apply(r.plan(nil, "second"), "another prefix or import")
+		resp := r.apply(r.plan(nil, "second"), "another prefix or import")
+		if strings.Contains(errorText(resp.Diagnostics), "different name") {
+			t.Fatal("prefix conflict suggested a rename")
+		}
 	})
 }
 
+func TestTransformCleanupDiagnostics(t *testing.T) {
+	for _, reply := range []mockReply{{status: 204}, failure(403, "forbidden", "denied kixel_test")} {
+		r := newTransformRPC(t)
+		r.inject("POST "+transformCollection, jsonReply(201, map[string]string{"kind": "kind-kixel_test", "id": "id-kixel_test"}))
+		r.inject("DELETE "+transformCollection+"/id-kixel_test", reply)
+		resp := r.apply(r.plan(nil, "first"), "unsupported transform kind")
+		if strings.Contains(errorText(resp.Diagnostics), "kixel_test") {
+			t.Fatal("cleanup diagnostic exposed the provider token")
+		}
+	}
+}
+
 func TestTransformInvalidResponse(t *testing.T) {
-	for _, kind := range []string{"transcode", "transcribe"} {
+	for _, kind := range []string{"transcode", "transcribe", "kind-kixel_test"} {
 		t.Run(kind, func(t *testing.T) {
 			r := newTransformRPC(t)
 			prior := r.apply(r.plan(nil, "first"), "")
@@ -255,6 +270,9 @@ func TestTransformInvalidResponse(t *testing.T) {
 			}
 			r.inject("PATCH "+transformItem, bad)
 			resp := r.apply(r.plan(prior, "next"), "API accepted the update")
+			if strings.Contains(errorText(read.Diagnostics)+errorText(resp.Diagnostics), "kixel_test") {
+				t.Fatal("diagnostic exposed the provider token")
+			}
 			if !reflect.DeepEqual(resp.NewState, prior.NewState) || !bytes.Equal(resp.Private, prior.Private) {
 				t.Fatal("invalid update replaced state")
 			}
