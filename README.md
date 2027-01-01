@@ -6,7 +6,8 @@ Manage [Kixel](https://kixel.ai) CDN resources with Terraform or OpenTofu using 
 terraform {
   required_providers {
     kixel = {
-      source = "kixel-ai/kixel"
+      source  = "kixel-ai/kixel"
+      version = "~> 0.1.0"
     }
   }
 }
@@ -22,7 +23,7 @@ resource "kixel_signing_key" "publish" {
 }
 ```
 
-Published on the [Terraform Registry](https://registry.terraform.io/providers/kixel-ai/kixel/latest). While the provider is `0.x`, only minor releases can break schemas, so pin `~> 0.1.0`. See [docs/index.md](docs/index.md) for authentication, behavior, secret rotation, and provider configuration. Agents can read the whole schema in [llms.txt](llms.txt).
+Published on the [Terraform Registry](https://registry.terraform.io/providers/kixel-ai/kixel/latest); the OpenTofu Registry listing is [pending](https://github.com/opentofu/registry/pull/7697). While the provider is `0.x`, only minor releases can break schemas, so pin `~> 0.1.0`. See [docs/index.md](docs/index.md) for authentication, behavior, secret rotation, and provider configuration. Agents can read the whole schema in [llms.txt](llms.txt).
 
 ## Resources and Data Sources
 
@@ -97,6 +98,8 @@ Use `KIXEL_ACC_ORG_TOKENS=1 just acc -run '^TestAcc(ProjectToken|OrgToken|OrgDat
 On pushes to `main` and manual runs on `main`, [Tests](.github/workflows/test.yml) runs project-scoped acceptance tests on staging with Terraform and OpenTofu using the least-privilege `acceptance` environment's `KIXEL_WTF_TOKEN`. The `acceptance-org` environment runs org- and token-scoped acceptance tests against an isolated CI-only staging organization with `KIXEL_WTF_ORG_TOKEN`, then sweeps it separately.
 
 ## Releasing
+
+Until `1.0`, bump the minor version if any schema break has landed since the last tag, and the patch version otherwise.
 
 Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which first requires the tagged commit to be on `main` with a green Tests run, then runs `just ci` and an unsigned GoReleaser snapshot. If Tests is still running, rerun the failed job once it passes. Only then does it run GoReleaser to build all target platforms, GPG-sign the checksums using the `release` environment, and publish a GitHub release with `terraform-registry-manifest.json` (Protocol 6.0).
 

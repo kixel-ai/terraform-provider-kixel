@@ -76,6 +76,8 @@ Done 2027-01-01:
   registry. `examples/quickstart/main.tf` applied against staging, planned no
   changes, and destroyed cleanly.
 - ✅ `README.md` and `AGENTS.md` describe the published `0.x` lifecycle.
+- ✅ [#110](https://github.com/kixel-ai/terraform-provider-kixel/issues/110)
+  tracks the `doc.kixel.ai` link and dogfooding feedback.
 
 Implementation (once OpenTofu merges
 [opentofu/registry#7697](https://github.com/opentofu/registry/pull/7697)):
@@ -84,7 +86,7 @@ Implementation (once OpenTofu merges
   against `kixel-ai/kixel` `version = "~> 0.1.0"`. Then apply
   `examples/quickstart/main.tf` against `https://api.kixel.wtf/v1`, confirm a
   follow-up `plan` reports no changes, and destroy.
-- Add the OpenTofu Registry beside the Terraform Registry link in `README.md`.
+- Replace the pending OpenTofu note in `README.md` with a registry link.
 
 Verification: `tofu init` resolves `kixel-ai/kixel` `0.1.0` from the public
 registry, and `just ci` passes with zero `docs/` or `examples/` drift.

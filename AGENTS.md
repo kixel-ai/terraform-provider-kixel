@@ -2,7 +2,7 @@ Terraform and OpenTofu provider (`kixel-ai/kixel`, Plugin Framework Protocol 6) 
 
 # Principles
 
-- **OpenAPI 3.1 is wire truth; co-evolve `/v1`:** Never hand-edit `api/openapi.json` or `internal/client/*_gen.go` (`just sync-spec`). Until `1.0`, keep patch releases backwards-compatible and break HCL schemas only in `0.x` minor bumps, never with compat shims; fix missing `/v1` verbs, fields, or ergonomics upstream in `moq-dev/moq.pro` instead of adding provider workarounds.
+- **OpenAPI 3.1 is wire truth; co-evolve `/v1`:** Never hand-edit `api/openapi.json` or `internal/client/*_gen.go` (`just sync-spec`). Until `1.0`, keep patch releases backwards-compatible and break HCL schemas only in `0.x` minor bumps, without HCL aliases or compat shims but with a state upgrader when saved state would stop loading; fix missing `/v1` verbs, fields, or ergonomics upstream in `moq-dev/moq.pro` instead of adding provider workarounds.
 - **Validate drift traps only; fail closed:** Let `/v1` own policy limits and extensible enums. Put client-side validators only on normalization/drift traps and destructive-misuse `ModifyPlan` guards; never expose volatile or caller-dependent state.
 - **Least-privilege CI acceptance:** Keep default CI project acceptance at `write:projects`; org- and token-scoped acceptance stays isolated in CI and opt-in locally (see `README.md`).
 
