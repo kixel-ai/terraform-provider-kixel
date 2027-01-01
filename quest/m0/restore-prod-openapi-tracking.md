@@ -59,4 +59,3 @@ and `Tests` on `main` passes both `Acceptance: terraform` and
 ## Related
 
 - [Publish v0.1.0 to the Terraform and OpenTofu registries](/quest/m0/publish-v0-1-0.md) - gated on this quest so `v0.1.0` tags a production-verified snapshot
-- [Auto-enter Nix dev shell in remaining justfile recipes and sync README drift note](/quest/m0/auto-nix-justfile-and-readme-sync.md) - aligns the `OpenAPI Drift` note in `README.md` with the temporary staging-only drift workflow until this quest restores production tracking
