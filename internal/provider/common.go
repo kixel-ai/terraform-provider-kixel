@@ -9,6 +9,8 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -65,11 +67,20 @@ func importParts(id string, names ...string) ([]string, error) {
 		return nil, fmt.Errorf("expected an import ID of the form %s, got %q", strings.Join(names, "/"), id)
 	}
 	for i, p := range parts {
-		if p == "" {
-			return nil, fmt.Errorf("the %s part of import ID %q is empty", names[i], id)
+		if !singlePathSegment(p) {
+			return nil, fmt.Errorf("the %s part of import ID %q must be non-empty and must not be '.' or '..'", names[i], id)
 		}
 	}
 	return parts, nil
+}
+
+// importSingleID imports a resource identified by one project or organization ID.
+func importSingleID(ctx context.Context, attribute string, v idValidator, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !singlePathSegment(req.ID) {
+		resp.Diagnostics.AddError("Invalid import ID", fmt.Sprintf("The import ID %q is not a valid %s. %s", req.ID, v.name, v.requirement()))
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(attribute), req.ID)...)
 }
 
 func projectIDAttribute() schema.StringAttribute {

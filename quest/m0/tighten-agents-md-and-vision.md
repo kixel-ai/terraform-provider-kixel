@@ -35,8 +35,7 @@ possible:
     fail-closed endpoint guard in `provider_test.go` in
     [mechanical-schema-and-safety-guards.md](/quest/m0/mechanical-schema-and-safety-guards.md).
   - Missing-tool `nix develop` caveats across `just` recipes → automatic Nix
-    shell entry in `justfile` in
-    [auto-nix-justfile-and-readme-sync.md](/quest/m0/auto-nix-justfile-and-readme-sync.md).
+    shell entry in `justfile` (landed).
   - Post-commit secret cleanup, independent `mockV1` normalizers, and semantic
     equality under respelling → `TestLifecycleSimulation` +
     [strengthen-sim-and-codegen-proofs.md](/quest/m1/strengthen-sim-and-codegen-proofs.md).
@@ -90,7 +89,6 @@ passes via `.githooks/pre-push` with zero drift.
 ## Required
 
 - [Convert recurring agent-context rules into mechanical schema and safety guards](/quest/m0/mechanical-schema-and-safety-guards.md) - enforces schema guards, `TestContractValidators` attribute coverage, non-empty `llmsgen` descriptions, and the fail-closed production acceptance guard before removing the corresponding prose
-- [Auto-enter Nix dev shell in remaining justfile recipes and sync README drift note](/quest/m0/auto-nix-justfile-and-readme-sync.md) - makes Nix dev-shell auto-entry universal across `just` recipes before removing the `nix develop` note
 
 ## Waiting
 

@@ -195,7 +195,6 @@ type RecordingRulePatch struct {
 	Enabled       Patch[bool]   `json:"enabled,omitzero"`
 	Format        Patch[string] `json:"format,omitzero"`
 	Name          Patch[string] `json:"name,omitzero"`
-	Prefix        Patch[string] `json:"prefix,omitzero"`
 	RetentionDays Patch[int64]  `json:"retentionDays,omitzero"`
 	Transcribe    Patch[bool]   `json:"transcribe,omitzero"`
 }

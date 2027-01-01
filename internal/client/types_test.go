@@ -35,7 +35,7 @@ func TestMergePatch(t *testing.T) {
 		{SessionLimitsPatch{Token: Set(int64(1))}, `{"token":1}`},
 		{BillingSettingsPatch{BillingContact: SetPtr[string](nil)}, `{"billingContact":null}`},
 		{KeyPatch{Enabled: Set(false)}, `{"enabled":false}`},
-		{RecordingRulePatch{Prefix: Set("")}, `{"prefix":""}`},
+		{RecordingRulePatch{Name: Set("")}, `{"name":""}`},
 		{WebhookPatch{Events: Set([]string{"recording.ready"})}, `{"events":["recording.ready"]}`},
 	} {
 		data, err := json.Marshal(tc.body)

@@ -48,19 +48,27 @@ var (
 	orgIDValidator     = idValidator{name: "organization ID"}
 )
 
+// singlePathSegment reports whether s survives as exactly one request path
+// segment. Servers and proxies resolve "." and ".." to a parent resource.
+func singlePathSegment(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.Contains(s, "/")
+}
+
 func (v idValidator) Description(context.Context) string {
-	return "a non-empty " + v.name + " without slash"
+	return "a non-empty " + v.name + " without '/', other than '.' or '..'"
 }
 func (v idValidator) MarkdownDescription(context.Context) string {
-	return "A non-empty " + v.name + " without slash."
+	return "A non-empty " + v.name + " without `/`, other than `.` or `..`."
+}
+func (v idValidator) requirement() string {
+	return "The " + v.name + " must be non-empty, must not contain '/', and must not be '.' or '..'."
 }
 func (v idValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
 	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
 		return
 	}
-	s := req.ConfigValue.ValueString()
-	if s == "" || strings.Contains(s, "/") {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid "+v.name, "The "+v.name+" must be non-empty and must not contain '/'.")
+	if !singlePathSegment(req.ConfigValue.ValueString()) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid "+v.name, v.requirement())
 	}
 }
 
@@ -84,8 +92,11 @@ func (canonicalEmailValidator) ValidateString(_ context.Context, req validator.S
 	if value != strings.ToLower(value) {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid email address", "The email address must be lowercase because the API stores it that way. Use lower(...) to convert it.")
 	}
-	domain := value[strings.LastIndex(value, "@")+1:]
-	if strings.ContainsFunc(domain, func(r rune) bool { return r > unicode.MaxASCII }) {
+	at := strings.LastIndex(value, "@")
+	if at < 0 {
+		return
+	}
+	if domain := value[at+1:]; strings.ContainsFunc(domain, func(r rune) bool { return r > unicode.MaxASCII }) {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid email address", "The email domain must be in ASCII (punycode) form, such as xn--bcher-kva.example, because the API stores it that way.")
 	}
 }
@@ -176,7 +187,7 @@ func (jsonEquivalentPlanModifier) MarkdownDescription(ctx context.Context) strin
 	return "Avoids replacement for equivalent JSON formatting."
 }
 func (jsonEquivalentPlanModifier) PlanModifyString(_ context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
-	if req.StateValue.IsNull() {
+	if req.Plan.Raw.IsNull() || req.StateValue.IsNull() {
 		return
 	}
 	if req.StateValue.IsUnknown() || req.PlanValue.IsNull() || req.PlanValue.IsUnknown() {
