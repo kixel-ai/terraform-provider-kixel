@@ -1,0 +1,82 @@
+# Each union shape with one and with two known branches. `One` names use the
+# shape /v1 serves today; `Two` names add the branch a second kind would.
+openapi: 3.1.0
+info: {title: Unions, version: "1"}
+paths:
+  /v1/one:
+    put:
+      operationId: putOne
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/OneInput'}}}}
+      responses: {"200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/One'}}}}}
+    patch:
+      operationId: patchOne
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/OnePatch'}}}}
+      responses: {"204": {description: OK}}
+  /v1/two:
+    put:
+      operationId: putTwo
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TwoInput'}}}}
+      responses: {"200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/Two'}}}}}
+    patch:
+      operationId: patchTwo
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TwoPatch'}}}}
+      responses: {"204": {description: OK}}
+components:
+  schemas:
+    OneInput:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind]
+          properties: {kind: {type: string, enum: [circle]}, radius: {type: integer, format: int64}}
+    TwoInput:
+      oneOf:
+        - type: object
+          required: [kind]
+          properties: {kind: {type: string, enum: [circle]}, radius: {type: integer, format: int64}}
+        - $ref: '#/components/schemas/SquareInput'
+    SquareInput:
+      type: object
+      required: [kind, side]
+      properties: {kind: {type: string, const: rounded-square}, side: {type: integer, format: int64}}
+    One:
+      oneOf:
+        - type: object
+          required: [kind, id]
+          properties: {kind: {type: string, const: circle}, id: {type: string}}
+        - type: object
+          additionalProperties: true
+          required: [kind]
+          properties: {kind: {type: string, not: {enum: [circle]}}}
+    Two:
+      oneOf:
+        - type: object
+          additionalProperties: true
+          required: [kind]
+          properties: {kind: {type: string, not: {enum: [circle, square]}}}
+        - type: object
+          required: [kind, id]
+          properties: {kind: {type: string, const: circle}, id: {type: string}}
+        - type: object
+          required: [kind, side]
+          properties: {kind: {type: string, const: square}, side: {type: integer, format: int64}}
+    OnePatch:
+      type: object
+      required: [revision]
+      properties: {revision: {type: string}, config: {$ref: '#/components/schemas/OneConfig'}}
+    OneConfig:
+      anyOf:
+        - type: object
+          properties: {label: {type: [string, "null"]}, tags: {type: array, items: {type: string}}}
+    TwoPatch:
+      type: object
+      required: [revision]
+      properties: {revision: {type: string}, config: {$ref: '#/components/schemas/TwoConfig'}}
+    TwoConfig:
+      anyOf:
+        - $ref: '#/components/schemas/CircleConfig'
+        - type: object
+          properties: {side: {type: integer, format: int64}}
+    CircleConfig:
+      type: object
+      properties: {label: {type: [string, "null"]}}
