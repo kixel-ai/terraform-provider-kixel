@@ -35,11 +35,20 @@ func TestKeysWebhooksWireContracts(t *testing.T) {
 	if key.Label != "key" || string(key.PublicKey) != `{"kty":"EC","alg":"ES256","kid":"k1"}` || key.PrivateKey == nil || *key.PrivateKey == "" {
 		t.Fatalf("decoded key: %+v", key)
 	}
+	const jwk = `{"kty":"EC","alg":"ES256","crv":"P-256","x":"x","y":"y"}`
+	input := client.ImportInput{Jwk: " " + base64.RawURLEncoding.EncodeToString([]byte(jwk)) + "\n"}
+	var imported client.SigningKey
+	if err := c.ImportKey(t.Context(), "p1", input, &imported); err != nil {
+		t.Fatal(err)
+	}
+	if string(imported.PublicKey) != jwk || imported.PrivateKey != nil {
+		t.Fatalf("imported key: %+v", imported)
+	}
 	var hook client.Webhook
 	if err := c.UpdateWebhook(t.Context(), "p1", "h1", client.WebhookPatch{URL: client.Set("https://hooks.example.com:443/path")}, &hook); err != nil {
 		t.Fatal(err)
 	}
-	if hook.Origin != "https://hooks.example.com:443" || hook.Secret != nil {
+	if hook.Origin != "https://hooks.example.com" || hook.Secret != nil {
 		t.Fatalf("decoded webhook: %+v", hook)
 	}
 	mock.checkBodies("POST /v1/projects/p1/keys", `{"algorithm":"ES256","custody":"client","label":"key"}`)
