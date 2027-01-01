@@ -280,6 +280,24 @@ func TestOfflineRecordingRuleForceDestroyStops(t *testing.T) {
 	}
 }
 
+func TestRecordingRuleDrainChecksContext(t *testing.T) {
+	mock, server := newMockV1(t)
+	c, err := client.New(server.URL+"/v1", "token", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var diags diag.Diagnostics
+	r := &recordingRuleResource{client: c}
+	if r.drain(ctx, "p", "r", &diags) || !diags.HasError() || !strings.Contains(diags[0].Detail(), ruleDisabled+"The operation stopped before every recording was deleted") {
+		t.Fatalf("diagnostics = %v", diags)
+	}
+	if calls := mock.routes(); len(calls) != 0 {
+		t.Fatalf("a canceled drain still called %v", calls)
+	}
+}
+
 func TestOfflineRecordingRuleDeleteRefusalDiagnostics(t *testing.T) {
 	const rule = "/v1/projects/p/recording/rules/r"
 	const drain = "/v1/projects/p/recordings?rule=r"
