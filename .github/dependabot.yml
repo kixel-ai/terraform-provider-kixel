@@ -1,13 +1,5 @@
 version: 2
 updates:
-  - package-ecosystem: gomod
-    directories: ["/", "/tools"]
-    schedule:
-      interval: weekly
-    groups:
-      go-minor-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -15,12 +7,3 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
-  - package-ecosystem: nix
-    directory: /
-    schedule:
-      interval: weekly
-    groups:
-      nix:
-        patterns: ["*"]
-    ignore:
-      - dependency-name: nixpkgs
